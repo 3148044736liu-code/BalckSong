@@ -8,7 +8,7 @@
 
 ## 组件与部署
 
-- Node.js 24，使用 npm ci --omit=dev --ignore-scripts，运行 node receiver.test.mjs。依赖按 package-lock.json 固定。复用 ../vendor/dyhub 的事件总线及其 MIT 声明。独立运行模块来自 DyHub dc887cc，提供方保留 LICENSE。ws、long 使用 MIT，pako 使用 MIT 和 Zlib，protobufjs 使用 BSD-3-Clause，playwright-core 使用 Apache-2.0。测试机本地后端有独立的运行目录和版本，使用自己的隔离浏览器。仓库中的 agent.mjs 消费其回环服务。
+- Node.js 24，使用 npm ci --omit=dev --ignore-scripts，运行 node receiver.test.mjs。依赖按 package-lock.json 固定。复用 ../vendor/dyhub 的事件总线及其 MIT 声明。独立运行模块来自 DyHub dc887cc，提供方保留 LICENSE。ws 使用 MIT，pako 使用 MIT 和 Zlib，protobufjs 使用 BSD-3-Clause，long、playwright-core 使用 Apache-2.0。测试机本地后端有独立的运行目录和版本，使用自己的隔离浏览器。仓库中的 agent.mjs 消费其回环服务。
 - 161 上 /opt/hai-apps/tide-copilot/studio/current 指向独立发布目录，保留 backend/studio 和 backend/vendor 布局。systemd 启用 hai-tide-copilot-studio.socket 与同名 service，Nginx 在项目已有域名中加载 studio.nginx.conf。网络隔离的接收器仅能使用 Unix 套接字。私有工作区接口使用 /run/hai-tide-copilot-studio/collector.sock。健康检查 GET /readyz 的 configured、sourceOnline、subscribed、active 分别表示配置存在、采集端在线、工作台订阅、活动房间数。示例命令 curl --unix-socket /run/hai-tide-copilot-studio/collector.sock http://localhost/readyz。
 - 工作台 hub.env 配置 TIDE_COLLECTOR_SOCKET 和一条 TIDE_HUB_BINDINGS，两个房间标识必须与专属采集端一致。接收器 studio.env 使用 TIDE_STUDIO_ROOM 和 TIDE_STUDIO_DIGEST，后者为采集端 32 字节随机令牌经小写十六进制编码后对字符串计算的 SHA-256。采集机仅把 TIDE_STUDIO_TOKEN 和 TIDE_STUDIO_ROOM 注入 agent.mjs 的进程环境。重启测试机后使用本地 Start-Tide.ps1 恢复连接。专用凭据由当前 Windows 用户加密存放，服务端只保留校验值。
 - main.mjs 是待验收的独立服务器浏览器入口，要求独立提供同版本受控的 DyHub dist、带沙箱的 Chromium 和私有 systemd 套接字。当前部署入口是 relay.mjs。切换之前先结束活动场次、确认浏览器和权限，暂停原接收端，确保同一房间只运行一个采集端。
