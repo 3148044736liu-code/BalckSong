@@ -1,0 +1,155 @@
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { WebSocketServer, WebSocket } from "ws";
+
+export async function receiver(listener, roomId, digest, bus) {
+  const expected = Buffer.from(digest, "hex");
+  if (expected.length !== 32 || !/^\d{1,24}$/.test(roomId))
+    throw Error("Invalid source configuration");
+  const server = createServer((req, res) => res.writeHead(404).end());
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: 8192,
+    perMessageDeflate: false,
+  });
+  let source;
+  let current;
+  let alive = false;
+  function setStatus(status) {
+    if (!current || current.status === status) return;
+    current.status = status;
+    bus.publish({
+      type: "roomStatus",
+      id: randomUUID(),
+      ts: Date.now(),
+      platform: "douyin",
+      roomId,
+      data: { status },
+    });
+  }
+  function notify() {
+    if (source?.readyState === WebSocket.OPEN)
+      source.send(JSON.stringify({ run: current?.id ?? null }));
+  }
+  server.on("upgrade", (req, socket, head) => {
+    const auth = req.headers.authorization ?? "";
+    if (
+      req.url !== "/studio" ||
+      req.headers.origin ||
+      !/^Bearer [0-9a-f]{64}$/.test(auth) ||
+      !timingSafeEqual(
+        expected,
+        createHash("sha256").update(auth.slice(7)).digest(),
+      )
+    ) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      source?.terminate();
+      source = ws;
+      alive = true;
+      ws.on("error", () => ws.terminate());
+      ws.on("pong", () => {
+        if (source === ws) alive = true;
+      });
+      ws.once("close", () => {
+        if (source !== ws) return;
+        source = undefined;
+        setStatus("error");
+      });
+      ws.on("message", (body, binary) => {
+        if (!current || ws !== source || binary) return;
+        let frame;
+        try {
+          frame = JSON.parse(body.toString());
+        } catch {
+          return;
+        }
+        if (frame?.run !== current.id) return;
+        if (
+          ["connecting", "live", "closed", "stopped", "error"].includes(
+            frame.status,
+          )
+        ) {
+          setStatus(frame.status);
+          return;
+        }
+        const e = frame.event;
+        if (
+          e?.roomId !== roomId ||
+          typeof e.id !== "string" ||
+          !e.id ||
+          e.id.length > 160 ||
+          !Number.isSafeInteger(e.ts) ||
+          e.ts < current.since - 1000 ||
+          e.ts > Date.now() + 60000
+        )
+          return;
+        let data;
+        if (
+          e.type === "chat" &&
+          typeof e.data?.content === "string" &&
+          e.data.content.length <= 500
+        )
+          data = { content: e.data.content };
+        else if (
+          e.type === "room" &&
+          Number.isSafeInteger(e.data?.total) &&
+          e.data.total >= 0
+        )
+          data = { total: e.data.total };
+        else return;
+        setStatus("live");
+        bus.publish({
+          platform: "douyin",
+          roomId,
+          id: e.id,
+          type: e.type,
+          ts: e.ts,
+          data,
+        });
+      });
+      setStatus("connecting");
+      notify();
+    });
+  });
+  const heart = setInterval(() => {
+    if (!source) return;
+    if (!alive) return source.terminate();
+    alive = false;
+    source.ping();
+  }, 15000);
+  server.listen(listener);
+  await once(server, "listening");
+  return {
+    online: () => source?.readyState === WebSocket.OPEN,
+    connect(id) {
+      if (id !== roomId) throw Error("Unknown room");
+      current = {
+        id: randomUUID(),
+        since: Date.now(),
+        status: source ? "connecting" : "error",
+      };
+      notify();
+      return this.getRoomInfo(id);
+    },
+    getRoomInfo(id) {
+      return id === roomId && current
+        ? { roomId, status: current.status }
+        : null;
+    },
+    removeRoom(id) {
+      if (id !== roomId) return;
+      current = undefined;
+      notify();
+    },
+    close() {
+      clearInterval(heart);
+      source?.terminate();
+      sockets.close();
+      server.close();
+    },
+  };
+}

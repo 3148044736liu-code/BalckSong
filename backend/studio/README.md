@@ -1,0 +1,31 @@
+# 潮汐副播采集端
+
+## 运行范围
+
+当前采用单个商家工作区、一个房间和一个专属来源。Windows 测试机运行 DyHub 0.3.1 访客浏览器后端和 agent.mjs，Ubuntu 单独运行 relay.mjs，主工作台保留网络隔离。网页用户只使用潮汐副播。采集机休眠会断开连接，访客无法看到的内容仍然不可用。绑定代表项目内的路由配置。平台授权范围需另行核实。
+
+从工作台输入网页房间号，点「检查接入」和「连接直播间」。开播端可在不同机器上。只有绑定的浏览器工作区能启动此房间。收到第一条真实评论才可验收弹幕，在线人数取决于上游 room 事件。完成后点「结束记录」。
+
+## 组件与部署
+
+- Node.js 24，使用 npm ci --omit=dev --ignore-scripts，运行 node receiver.test.mjs。依赖按 package-lock.json 固定。复用 ../vendor/dyhub 的事件总线及其 MIT 声明。独立运行模块来自 DyHub dc887cc，提供方保留 LICENSE。ws、long 使用 MIT，pako 使用 MIT 和 Zlib，protobufjs 使用 BSD-3-Clause，playwright-core 使用 Apache-2.0。测试机本地后端有独立的运行目录和版本，使用自己的隔离浏览器。仓库中的 agent.mjs 消费其回环服务。
+- 161 上 /opt/hai-apps/tide-copilot/studio/current 指向独立发布目录，保留 backend/studio 和 backend/vendor 布局。systemd 启用 hai-tide-copilot-studio.socket 与同名 service，Nginx 在项目已有域名中加载 studio.nginx.conf。网络隔离的接收器仅能使用 Unix 套接字。私有工作区接口使用 /run/hai-tide-copilot-studio/collector.sock。健康检查 GET /readyz 的 configured、sourceOnline、subscribed、active 分别表示配置存在、采集端在线、工作台订阅、活动房间数。示例命令 curl --unix-socket /run/hai-tide-copilot-studio/collector.sock http://localhost/readyz。
+- 工作台 hub.env 配置 TIDE_COLLECTOR_SOCKET 和一条 TIDE_HUB_BINDINGS，两个房间标识必须与专属采集端一致。接收器 studio.env 使用 TIDE_STUDIO_ROOM 和 TIDE_STUDIO_DIGEST，后者为采集端 32 字节随机令牌经小写十六进制编码后对字符串计算的 SHA-256。采集机仅把 TIDE_STUDIO_TOKEN 和 TIDE_STUDIO_ROOM 注入 agent.mjs 的进程环境。重启测试机后使用本地 Start-Tide.ps1 恢复连接。专用凭据由当前 Windows 用户加密存放，服务端只保留校验值。
+- main.mjs 是待验收的独立服务器浏览器入口，要求独立提供同版本受控的 DyHub dist、带沙箱的 Chromium 和私有 systemd 套接字。当前部署入口是 relay.mjs。切换之前先结束活动场次、确认浏览器和权限，暂停原接收端，确保同一房间只运行一个采集端。
+
+## 接口与测试
+
+GET /tide-copilot/api/studio 只处理 WebSocket 升级。专用客户端以 Authorization Bearer 发送 64 个小写十六进制字符，禁止携带浏览器 Origin。未认证的升级返回 403，常规 HTTP 返回 404。心跳每 15 秒一次。服务端仅下发 run（空值表示停止，UUID 表示当前任务）。采集机接受固定房间的任务，端点与房间均由本地配置决定。每帧最多 8192 字节。无效任务、其他房间、二进制和不支持的消息均忽略。连接失败连续重试最多 8 次，每次最多等 30 秒。再失败需重新启动采集端。
+
+帧示例（示意值，测试用当前 Unix 毫秒时刻）：
+
+~~~json
+{"run":"00000000-0000-4000-8000-000000000001","status":"live"}
+{"run":"00000000-0000-4000-8000-000000000001","event":{"id":"sample","roomId":"123456","ts":1700000000000,"type":"chat","data":{"content":"套餐多少钱"}}}
+~~~
+
+status 可选 connecting、live、closed、error、stopped。event.id 最长 160 字符，chat.content 最长 500 字符，room.total 为非负安全整数。服务端仅转发弹幕正文、在线人数及状态到既有分发链路，工作台按场次去重并存入 PostgreSQL。HTTP OpenAPI 见同目录 openapi.yaml。
+
+隔离验收覆盖拒绝未授权连接、过期任务、跨房消息、字段过滤、连接及释放。另用合成源在浏览器验证开场、刷新和归档。在生产验证 HTTPS、未认证升级 403、专用来源上线及工作区匹配。未验收真实抖音评论、粉丝限制场次、真实流量准确性、服务器独立浏览器。无新数据库表。
+
+回退前结束场次并停测试机采集端。按 DEPLOYMENT.md 恢复原 Nginx 片段和原工作台环境文件状态，检查 nginx -t 后重载，重启工作台，停用独立接收服务与套接字。保留历史数据及备份。

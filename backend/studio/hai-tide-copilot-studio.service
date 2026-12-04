@@ -1,0 +1,32 @@
+[Unit]
+Description=Tide Copilot private event receiver
+Requires=hai-tide-copilot-studio.socket
+After=hai-tide-copilot-studio.socket
+
+[Service]
+DynamicUser=yes
+User=tide-studio
+Group=tide_copilot
+WorkingDirectory=/run/tide-studio-app/backend/studio
+BindReadOnlyPaths=/opt/hai-apps/tide-copilot/studio/current:/run/tide-studio-app
+RuntimeDirectory=hai-tide-copilot-studio
+RuntimeDirectoryMode=0750
+UMask=0007
+EnvironmentFile=/etc/hai-apps/tide-copilot/studio.env
+ExecStart=/usr/local/bin/node relay.mjs
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+MemoryMax=160M
+TasksMax=32
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
