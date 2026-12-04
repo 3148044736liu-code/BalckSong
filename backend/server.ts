@@ -102,7 +102,11 @@ export function createApp(interval = 4000) {
 }
 if (import.meta.main) {
   const server = createApp();
-  if (process.env.TIDE_HUB_SOCKET && !process.env.TIDE_DYHUB_PORT) {
+  if (
+    process.env.TIDE_HUB_SOCKET &&
+    !process.env.TIDE_DYHUB_PORT &&
+    !process.env.TIDE_COLLECTOR_SOCKET
+  ) {
     const rooms = Array.from(bindings().values(), (entry) => entry.roomId);
     await startHub(process.env.TIDE_HUB_SOCKET, new Set(rooms));
   }

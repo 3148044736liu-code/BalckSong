@@ -1,3 +1,4 @@
+import { source } from "./collector.ts";
 import { bindings } from "./bindings.ts";
 import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
@@ -587,11 +588,10 @@ export async function databaseReady() {
 }
 export async function startAuthorized() {
   const approved = bindings();
-  const port = process.env.TIDE_DYHUB_PORT;
-  const target = port ? Number(port) : process.env.TIDE_HUB_SOCKET;
+  const target = source();
   if (!approved.size || !target) return;
   const { subscribe } = await import("./pipeline.ts");
-  const active = new Map<string, () => void>();
+  const active = new Map<string, () => Promise<void>>();
   const refresh = async () => {
     try {
       const sessions = await db.query(
@@ -602,12 +602,14 @@ export async function startAuthorized() {
         (s) => approved.get(s.owner)?.room === s.room,
       );
       const liveIds = new Set(current.map((s) => s.id));
+      const closures: Promise<void>[] = [];
       for (const [id, stop] of active) {
         if (!liveIds.has(id)) {
-          stop();
+          closures.push(stop());
           active.delete(id);
         }
       }
+      await Promise.all(closures);
       for (const s of current) {
         if (active.has(s.id)) continue;
         const { owner, roomId } = approved.get(s.owner)!;
@@ -623,23 +625,36 @@ export async function startAuthorized() {
             console.error("authorized stream: event could not be recorded"),
           );
         };
+        let statusWrite = Promise.resolve();
         const stop = subscribe(
           { roomId, merchant_id: owner, session_id: s.id, simulated: false },
           target,
           write,
           (status) => {
-            void transaction(async (c) => {
-              const valid = await c.query(
-                "SELECT 1 FROM sessions WHERE id=$1 AND ended IS NULL FOR UPDATE",
-                [s.id],
+            const occurred = new Date().toISOString();
+            statusWrite = statusWrite
+              .then(() =>
+                transaction(async (c) => {
+                  const valid = await c.query(
+                    "SELECT 1 FROM sessions WHERE id=$1 AND ended IS NULL FOR UPDATE",
+                    [s.id],
+                  );
+                  if (valid.rowCount)
+                    await record(
+                      c,
+                      s,
+                      crypto.randomUUID(),
+                      "connection",
+                      {
+                        status,
+                      },
+                      occurred,
+                    );
+                }),
+              )
+              .catch(() =>
+                console.error("authorized stream: status write failed"),
               );
-              if (valid.rowCount)
-                await record(c, s, crypto.randomUUID(), "connection", {
-                  status,
-                });
-            }).catch(() =>
-              console.error("authorized stream: status write failed"),
-            );
           },
         );
         active.set(s.id, stop);

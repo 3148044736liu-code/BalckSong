@@ -9,6 +9,20 @@ import {
 import { type Workspace, date, modes, time } from "@/lib/workspace";
 import { stages } from "@/lib/demo";
 
+// Accept the same room shortcuts as DyHub, but never forward arbitrary URLs.
+function roomNumber(input: string) {
+  const normalized = input
+    .trim()
+    .replace(/[０-９]/g, (digit) =>
+      String.fromCharCode(digit.charCodeAt(0) - 0xfee0),
+    );
+  const link = normalized.match(
+    /^https?:\/\/live\.douyin\.com\/([0-9]{1,24})\/?(?:[?#].*)?$/i,
+  );
+  if (link) return link[1];
+  return /^[0-9]{1,24}$/.test(normalized) ? normalized : "";
+}
+
 export function Rooms({
   w,
   enter,
@@ -24,11 +38,13 @@ export function Rooms({
 }) {
   const { act, busy, data, active, session, probe } = w;
   const [room, setRoom] = useState(prepared?.room ?? "");
-  const [mode, setMode] = useState("manual");
+  const [selection, setMode] = useState("");
   const [title, setTitle] = useState(prepared?.title ?? "荣山寮直播");
   const [show, setShow] = useState(false);
   const latest = data.sessions.find((s) => s.ended);
-  const checked = probe?.room === room.trim() ? probe : null;
+  const code = roomNumber(room);
+  const checked = probe?.room === code ? probe : null;
+  const mode = selection || (checked?.authorized ? "dyhub" : "manual");
   async function open(id: string, historical: boolean) {
     if (await act("read", { view: id })) {
       setShow(historical);
@@ -66,7 +82,7 @@ export function Rooms({
               className="stack"
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (await act("start", { room, mode, title })) {
+                if (await act("start", { room: code, mode, title })) {
                   setShow(false);
                   enter();
                 }
@@ -77,20 +93,19 @@ export function Rooms({
                 <input
                   aria-label="抖音直播间号"
                   required
-                  inputMode="numeric"
-                  maxLength={24}
-                  placeholder="请输入直播间号"
+                  maxLength={2048}
+                  placeholder="直播间号或抖音直播链接"
                   value={room}
                   onChange={(e) => {
                     setRoom(e.target.value);
-                    setMode("manual");
+                    setMode("");
                   }}
                 />
                 <Button
                   type="button"
                   variant="secondary"
                   disabled={busy}
-                  onClick={() => act("probe", { room })}
+                  onClick={() => act("probe", { room: code })}
                 >
                   检查接入
                 </Button>
@@ -98,7 +113,7 @@ export function Rooms({
               {checked && (
                 <div className="notice">
                   {checked.authorized
-                    ? "已配置授权映射，启动后等待首条事件。"
+                    ? "已绑定房间，开始后可查看连接状态和首条弹幕。"
                     : "房间号格式有效，尚未绑定 DyHub 数据源。可选「窗口识别」，再点「开始记录」。"}{" "}
                   <a
                     target="_blank"
@@ -138,14 +153,14 @@ export function Rooms({
                   ? "模拟弹幕与在线人数会独立保存。"
                   : mode === "manual"
                     ? "开始记录后，在「实时弹幕」旁点击「识别弹幕」。请在能看到弹幕的电脑上操作。"
-                    : "收到首条授权事件后显示来源状态。"}
+                    : "由服务器接入本场授权数据源，结束记录后自动停止订阅。"}
               </small>
               <Button
                 disabled={busy || !data.workspace}
                 type="submit"
                 trailingIcon={RiArrowRightLine}
               >
-                开始记录
+                {mode === "dyhub" ? "连接直播间" : "开始记录"}
               </Button>
             </form>
           )}

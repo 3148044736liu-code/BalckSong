@@ -1,3 +1,4 @@
+import { source } from "./collector.ts";
 type Binding = { owner: string; room: string; roomId: string };
 
 function validRoom(value: unknown) {
@@ -10,11 +11,17 @@ function validRoom(value: unknown) {
 export function bindings(env = process.env): Map<string, Binding> {
   const { TIDE_OWNER, TIDE_ROOM, TIDE_DYHUB_ROOM, TIDE_HUB_BINDINGS } = env;
   const result = new Map<string, Binding>();
-  if (!env.TIDE_HUB_SOCKET && !env.TIDE_DYHUB_PORT) return result;
+  const target = source(env);
+  if (!target) return result;
   let rows: Binding[];
   if (TIDE_HUB_BINDINGS !== undefined) {
-    if (TIDE_OWNER || TIDE_ROOM || TIDE_DYHUB_ROOM || env.TIDE_DYHUB_PORT)
-      throw Error("Use only the private socket for TIDE_HUB_BINDINGS");
+    if (
+      TIDE_OWNER ||
+      TIDE_ROOM ||
+      TIDE_DYHUB_ROOM ||
+      typeof target === "number"
+    )
+      throw Error("Use a dedicated endpoint for TIDE_HUB_BINDINGS");
     try {
       rows = JSON.parse(TIDE_HUB_BINDINGS);
     } catch {
@@ -33,6 +40,7 @@ export function bindings(env = process.env): Map<string, Binding> {
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.owner) ||
       !validRoom(row.room) ||
       !validRoom(row.roomId) ||
+      (typeof target === "object" && row.room !== row.roomId) ||
       result.has(row.owner) ||
       rooms.has(row.room) ||
       upstream.has(row.roomId)

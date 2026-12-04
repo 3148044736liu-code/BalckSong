@@ -9,7 +9,7 @@ Node.js 24.12.0，使用内置 HTTP、WebSocket、TypeScript 支持，先在 bac
   - src/pipeline/eventBus.ts · 093b6dd0a54376ce7b336926decc5d5b39fec3ab
   - src/pipeline/dedupe.ts · 520dfa1e477481f4a45dda5405bf7f29864ff906
 - 回放入口只生成固定模拟场次，每连接独立回放。后台复用 DyHub 的事件发布与过滤。未打包 DyHub UI、账号管理、浏览器采集、签名或 third_party。回放与管理场次独立。
-- 外部兼容接入点为 pipeline.ts 的 subscribe(scope, port, sink, state)。仅供受信后端消费独立且已授权的本机 DyHub 分发实例。使用其 /ws 并按类型筛选，省略 roomId 参数避免触发自动开房；在入口按已授权的房间过滤，实例须仅包含该调用方有权读取的房间。每场使用独立订阅，结束调用返回的停止函数。连接状态与开播状态独立。最多连续重连 5 次，不能补回上游未保留的断线数据。
+- 被动订阅兼容接入点为 pipeline.ts 的 subscribe(scope, port, sink, state)。仅供受信后端消费独立且已授权的本机 DyHub 分发实例。使用其 /ws 并按类型筛选，省略 roomId 参数避免触发自动开房；在入口按已授权的房间过滤，实例须仅包含该调用方有权读取的房间。每场使用独立订阅，结束调用返回的停止函数。连接状态与开播状态独立。最多连续重连 5 次，不能补回上游未保留的断线数据。
 - 接入真实商家前须取得平台、房间授权，完成商家鉴权、会话归属和私有存储，再把私有 sink 接到受保护的业务流。公共回放始终使用样例。回复由规则匹配，未接模型、未发送至平台。回放已答标记暂存当前页面，刷新后重置。复盘仍使用同场预设样例。
 
 ## HTTP 接口
@@ -47,19 +47,30 @@ if (snapshot.items[0]?.mime) {
 - save 传 category、name、detail，更新时传 id。可选 price（整数部分最多 8 位，小数最多两位），价格和优惠需 expiry。可附 file（纯 Base64，原文件 JPEG/PNG/PDF/MP4 至多 5 MiB），removeFile 可清除附件。remove、file 按 id 操作。下载同步返回附件。每工作区 100 项、25 MiB。
 - 参数、归属、凭证错误 400，数据库失败 503，均返回 error。来源或头错误 403，方法错误 405，网关可能返回 413。接口同步执行，无模型任务。详见 openapi.yaml。
 
+## 采集端房间管理
+
+根据 ymstar/dyhub dc887cc 的 collector/collector.ts、dispatch/wsServer.ts、api/server.ts、pipeline/normalizer.ts 拆分职责。Tide 的场次决定订阅生命周期，collector.ts 处理传输和连接进度，pipeline.ts 过滤、去重、分类，workspace.ts 负责工作区归属、持久化和恢复。商家只使用潮汐网页。采集内核由服务器端获准的专用 DyHub 兼容服务提供。仓库没有捆绑上游浏览器、账号、签名、第三方 AGPL 组件或控制台。
+
+- 默认保留内嵌分发模式。使用独占式采集服务时，配置 TIDE_COLLECTOR_SOCKET 为该服务的私有 Unix HTTP/WS 套接字路径，须与 TIDE_HUB_SOCKET 不同。此时由外部服务处理采集，内嵌分发器不启动。不要同时设置 TIDE_DYHUB_PORT。
+- 也可在同一隔离网络内设置 TIDE_DYHUB_PORT（本机回环端口 1–65535）及 TIDE_DYHUB_MANAGED=1。只设端口仍走旧的被动订阅。生产单元默认使用隔离网络，主机回环地址与服务回环地址不同。不要对外公开采集管理接口。
+- 两种托管配置均要求服务独占房间和经过许可的工作区映射。使用下文 TIDE_HUB_BINDINGS 或旧单店配置。按该版本 DyHub 的 WS 协议，托管模式 room 和 roomId 必须同为网页房间号字符串。工作台只将合法直播链接转换为数字，服务端再次核验。probe 只检查绑定，start 才创建场次。网页不能指定上游主机、端口或路径。
+- 服务启动和定时核对时只订阅已授权且尚未归档的场次。房间级订阅由 DyHub 自动发起连接。__connecting、__connected、__error 只更新连接状态，握手成功、房间上线和实际弹幕分别展示。上游明确拒绝后停止重试。网络异常最多连续重连五次，握手超时 10 秒，托管房间初始响应超时 45 秒。历史缺口取决于上游是否补投。
+- 归档关闭订阅，托管模式额外请求该房间 disconnect，每次最多 3 秒，最多三次，失败记录脱敏日志。若服务在归档和释放之间意外退出，运维需要检查专用采集端残留房间。切回旧模式前先结束活动场次并确认释放，恢复原环境配置后重启项目单元。无数据库迁移。
+- 隔离测试运行 node backend/collector.test.mjs，验证房间进度、重连去重、错误停止以及释放重试。另用原版 WS 分发器和模拟采集端验证网页、PG 和归档，未实测真实抖音采集。
+
 ## 内嵌 DyHub 后端
 
 在同一 Node 服务中启动独立的 Unix 套接字。使用 ymstar/dyhub 提交 dc887cc3daaf48c5324a22b7b1a79849015e5df9 的 src/dispatch/wsServer.ts（MIT，声明见 vendor/dyhub/LICENSE），适配 .ts 导入、订阅授权、结束释放、消息和背压上限。ws 8.21.3 为 MIT。采用上游事件总线、分发、过滤和去重。前端仅使用潮汐工作台。上游浏览器、直连、第三方签名和账号模块均未部署。
 
 systemd 设置 RuntimeDirectory 和 0700 权限，TIDE_HUB_SOCKET 指向其下专用 socket。管理员仅在获得平台许可、配置可信事件生产端后设置 TIDE_OWNER（直播间管理底部工作区 UUID）、TIDE_ROOM（展示房间号）、TIDE_DYHUB_ROOM（上游事件 roomId，保持字符串）。单店沿用以上配置。默认没有绑定。已有外部授权 WS 可单独设置 TIDE_DYHUB_PORT 替代内嵌通道，仅限可访问授权实例的隔离环境。
 
-多店使用同一私有 socket。管理员在服务环境文件中设置 TIDE_HUB_BINDINGS，值为 JSON 数组，例如以下占位格式。不要与旧的三个单店变量或 TIDE_DYHUB_PORT 混用。
+多店使用同一私有 socket。管理员在服务环境文件中设置 TIDE_HUB_BINDINGS，值为 JSON 数组，例如以下占位格式。不要与旧的三个单店变量或被动端口模式混用。
 
 ```dotenv
 TIDE_HUB_BINDINGS='[{"owner":"<工作区UUID>","room":"<展示房间号>","roomId":"<授权上游房间ID>"}]'
 ```
 
-每个工作区、展示房间号和上游房间 ID 各自唯一，两种房间号均为 1–24 位非全零数字字符串。重复或格式错误会阻止启动。变更前备份原配置，重启服务生效。每三秒核对活跃场次，以工作区和展示房间号匹配，按上游 ID 分发，归档后停止该房间订阅。readyz 中 subscribed 表示至少一个房间已订阅。商家只打开潮汐副播网页。绑定还需可信采集服务将平台允许的事件写入私有接口，房间号仅用于匹配。
+每个工作区、展示房间号和上游房间 ID 各自唯一，两种房间号均为 1–24 位非全零数字字符串。重复或格式错误会阻止启动。变更前备份原配置，重启服务生效。每三秒核对活跃场次，以工作区和展示房间号匹配，按上游 ID 分发，归档后停止该房间订阅。readyz 中 subscribed 表示至少一个房间已订阅。商家只打开潮汐副播网页。内嵌分发模式需可信采集服务将平台允许的事件写入私有接口。
 
 本机服务账号在专用 socket 上 GET /readyz 返回 configured、subscribed 布尔值，仅表示映射和订阅状态。POST /events 仅接收可信生产端的 application/json 单事件（最多 65536 字节），仅限已绑定房间。WebSocket 地址 /ws 按 roomId 过滤。禁止将这三个路径转发到公网。公网页面仍通过已有 /workspace 读取。事件结构详见 vendor/dyhub/types/events.ts。例如以下合成样本，ts 用当前毫秒时间戳替换。
 

@@ -1,4 +1,4 @@
-import WebSocket from "ws";
+import { listenRoom, type Source } from "./collector.ts";
 import { EventBus } from "./vendor/dyhub/pipeline/eventBus.ts";
 import { EventDeduplicator } from "./vendor/dyhub/pipeline/dedupe.ts";
 import type { DanmakuEvent } from "./vendor/dyhub/types/events.ts";
@@ -138,11 +138,9 @@ export function pipeline(scope: Scope, sink: (event: TideEvent) => void) {
   };
 }
 
-// Consume only an existing, authorized local DyHub distribution stream.
-// No room creation, login or upstream platform requests.
 export function subscribe(
   scope: Scope,
-  port: number | string,
+  target: Source,
   sink: (event: TideEvent) => void,
   state: (status: string) => void,
 ) {
@@ -151,65 +149,10 @@ export function subscribe(
     !scope.roomId ||
     !scope.session_id ||
     !scope.merchant_id ||
-    (typeof port === "string"
-      ? !port.startsWith("/")
-      : !Number.isInteger(port) || port < 1 || port > 65535)
+    (typeof target === "string" && !target.startsWith("/")) ||
+    (typeof target === "number" &&
+      (!Number.isInteger(target) || target < 1 || target > 65535))
   )
     throw Error("Invalid subscription");
-  const publish = pipeline(scope, sink);
-  let stopped = false;
-  let socket: WebSocket;
-  let timer: ReturnType<typeof setTimeout>;
-  let failures = 0;
-  function connect() {
-    state("connecting");
-    const target =
-      typeof port === "string"
-        ? "ws+unix://" +
-          port +
-          ":/ws?roomId=" +
-          encodeURIComponent(scope.roomId) +
-          "&types=chat,room,roomStatus"
-        : "ws://127.0.0.1:" + port + "/ws?types=chat,room,roomStatus";
-    socket = new WebSocket(target, {
-      maxPayload: 65536,
-      perMessageDeflate: false,
-    });
-    socket.on("error", () => socket.terminate());
-    const deadline = setTimeout(() => socket.close(), 10000);
-    socket.onopen = () => {
-      clearTimeout(deadline);
-      state("connected");
-    };
-    socket.onmessage = ({ data }) => {
-      if (stopped || typeof data !== "string" || data.length > 65536) return;
-      let raw;
-      try {
-        raw = JSON.parse(data);
-      } catch {
-        return;
-      }
-      if (raw?.type === "__hello") return;
-      if (raw?.roomId === scope.roomId) {
-        failures = 0;
-        publish(raw);
-      }
-    };
-    socket.onclose = () => {
-      clearTimeout(deadline);
-      if (stopped) return;
-      if (++failures > 5) {
-        state("offline");
-        return;
-      }
-      state("reconnecting");
-      timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** (failures - 1)));
-    };
-  }
-  connect();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-    socket.terminate();
-  };
+  return listenRoom(target, scope.roomId, pipeline(scope, sink), state);
 }

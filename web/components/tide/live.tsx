@@ -206,7 +206,8 @@ export function Live({
       (event) => event.kind === "connection" || event.kind === "roomStatus",
     );
   const labels: Record<string, string> = {
-    offline: "已断开",
+    joining: "正在连接房间",
+    offline: "已断开，重连次数已用完",
     error: "数据源异常",
     closed: "直播已结束",
     stopped: "数据源已停止",
@@ -215,9 +216,15 @@ export function Live({
   };
   const status =
     labels[streamState?.payload.status ?? ""] ??
-    (w?.messages.length || w?.metrics.length
-      ? "已收到授权事件"
-      : "等待授权事件");
+    (w?.messages.length
+      ? "已收到弹幕"
+      : w?.metrics.length
+        ? "已收到在线人数，等待弹幕"
+        : streamState?.payload.status === "live"
+          ? "房间已连接，等待弹幕"
+          : streamState?.payload.status === "connected"
+            ? "通道已连接，等待房间数据"
+            : "等待连接");
   return (
     <>
       <div className="heading">
