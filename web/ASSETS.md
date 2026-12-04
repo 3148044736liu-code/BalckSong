@@ -1,0 +1,20 @@
+# PC Web 资产索引
+
+新增 UI 前按功能搜索下表和源码。更新组件时同步维护使用位置、来源、变体和替代路径。
+
+| 资产 | 位置 | 使用范围 |
+| --- | --- | --- |
+| BoardUI 按钮 | components/base/buttons/button.tsx | 三个页面的主次操作，直接传入 variant、size、leadingIcon 或 trailingIcon |
+| BoardUI 分段控件 | components/base/segmented-control/segmented-control.tsx | 直播弹幕的全部、待回答与已回答筛选 |
+| 主题、排版、方向 | styles/globals.css、styles/theme.css、styles/typography.css、utils/、components/foundations/ | BoardUI 基础依赖，全站入口在 app/layout.tsx |
+| 海蓝视觉变量 | styles/tide.css | 品牌色、文本、间距、内容宽度、面板、流程与断点 |
+| 图标、字体 | @remixicon/react、@fontsource-variable/inter | 以组件名引入图标；Inter 本地加载，中文使用系统字体 |
+| 在线趋势 | components/tide/audience-chart.tsx | 直播与复盘共用 Recharts，传入 minute、onPick 启用复盘时间选择 |
+| 弹幕、诊断与复盘 | components/tide/live.tsx、components/tide/review.tsx | 两个业务视图，共用 lib/demo.ts 模拟时间轴 |
+| 营地海景 | public/demo/camp.png | AI 生成的 1672×941 示意素材，策划和直播预览共用，实际商家素材走鉴权存储 |
+
+## 来源和维护
+
+按 [BoardUI 安装指南](https://www.boardui.com/zh-hans/installation) 从官方 Free registry 取用 button、segmented-control 及其依赖 cx、direction、directional-icon、globals、theme、typography，文件随仓库版本固定。保留 [MIT 声明](BoardUI.LICENSE)。新增先检查官方组件页的免费标记，使用经核验的 CLI 版本按需添加，审查依赖与样式差异。组件升级保留现有改动。
+
+依赖版本以 pnpm-lock.yaml 为准。服务器可使用 pnpm licenses list 查看清单。Next.js、React、Tailwind 与 Recharts 等采用 MIT，React Aria 采用 Apache-2.0，Inter 采用 OFL-1.1，Remix Icon 按 Remix Icon License 1.0 使用。构建依赖涉及 lightningcss（MPL-2.0）、caniuse-lite（CC-BY-4.0）和 sharp 的 libvips 二进制（LGPL-3.0-or-later）。交付可执行包时保留所分发依赖的许可和署名，另核实对应分发义务。
