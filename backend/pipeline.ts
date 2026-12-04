@@ -1,3 +1,4 @@
+import WebSocket from "ws";
 import { EventBus } from "./vendor/dyhub/pipeline/eventBus.ts";
 import { EventDeduplicator } from "./vendor/dyhub/pipeline/dedupe.ts";
 import type { DanmakuEvent } from "./vendor/dyhub/types/events.ts";
@@ -55,7 +56,7 @@ function suggest(content: string) {
     : { intent: "互动", reply: "谢谢你来直播间！还想看看营地的哪个角落？" };
 }
 
-function parse(input: unknown, scope: Scope) {
+export function parse(input: unknown, scope: Scope) {
   if (!input || typeof input !== "object") return;
   const e = input as Partial<DanmakuEvent>;
   if (
@@ -70,6 +71,7 @@ function parse(input: unknown, scope: Scope) {
     typeof e.ts !== "number" ||
     !Number.isSafeInteger(e.ts) ||
     e.ts < 1e12 ||
+    e.ts > 8640000000000000 ||
     (!scope.simulated && e.ts > Date.now() + 60000)
   )
     return;
@@ -135,7 +137,7 @@ export function pipeline(scope: Scope, sink: (event: TideEvent) => void) {
 // No room creation, login or upstream platform requests.
 export function subscribe(
   scope: Scope,
-  port: number,
+  port: number | string,
   sink: (event: TideEvent) => void,
   state: (status: string) => void,
 ) {
@@ -144,9 +146,9 @@ export function subscribe(
     !scope.roomId ||
     !scope.session_id ||
     !scope.merchant_id ||
-    !Number.isInteger(port) ||
-    port < 1 ||
-    port > 65535
+    (typeof port === "string"
+      ? !port.startsWith("/")
+      : !Number.isInteger(port) || port < 1 || port > 65535)
   )
     throw Error("Invalid subscription");
   const publish = pipeline(scope, sink);
@@ -156,9 +158,19 @@ export function subscribe(
   let failures = 0;
   function connect() {
     state("connecting");
-    socket = new WebSocket(
-      "ws://127.0.0.1:" + port + "/ws?types=chat,room,roomStatus",
-    );
+    const target =
+      typeof port === "string"
+        ? "ws+unix://" +
+          port +
+          ":/ws?roomId=" +
+          encodeURIComponent(scope.roomId) +
+          "&types=chat,room,roomStatus"
+        : "ws://127.0.0.1:" + port + "/ws?types=chat,room,roomStatus";
+    socket = new WebSocket(target, {
+      maxPayload: 65536,
+      perMessageDeflate: false,
+    });
+    socket.on("error", () => socket.terminate());
     const deadline = setTimeout(() => socket.close(), 10000);
     socket.onopen = () => {
       clearTimeout(deadline);
@@ -172,6 +184,7 @@ export function subscribe(
       } catch {
         return;
       }
+      if (raw?.type === "__hello") return;
       if (raw?.roomId === scope.roomId) {
         failures = 0;
         publish(raw);
@@ -192,6 +205,6 @@ export function subscribe(
   return () => {
     stopped = true;
     clearTimeout(timer);
-    socket.close();
+    socket.terminate();
   };
 }

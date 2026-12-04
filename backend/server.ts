@@ -1,3 +1,4 @@
+import { startHub } from "./hub.ts";
 import { workspace, databaseReady, startAuthorized } from "./workspace.ts";
 import { createServer } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
@@ -100,6 +101,13 @@ export function createApp(interval = 4000) {
 }
 if (import.meta.main) {
   const server = createApp();
+  if (process.env.TIDE_HUB_SOCKET && !process.env.TIDE_DYHUB_PORT) {
+    const { TIDE_OWNER, TIDE_ROOM, TIDE_DYHUB_ROOM } = process.env;
+    await startHub(
+      process.env.TIDE_HUB_SOCKET,
+      TIDE_OWNER && TIDE_ROOM ? TIDE_DYHUB_ROOM : undefined,
+    );
+  }
   void startAuthorized();
   if (
     process.env.LISTEN_PID === String(process.pid) &&

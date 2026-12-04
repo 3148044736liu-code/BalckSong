@@ -8,6 +8,7 @@ const db = new pg.Pool({
   user: "tide_copilot",
   database: process.env.TIDE_DB ?? "tide_copilot",
   max: 6,
+  allowExitOnIdle: true,
   connectionTimeoutMillis: 2500,
   statement_timeout: 4500,
 });
@@ -45,7 +46,7 @@ function authorized(owner: string, code: string) {
     process.env.TIDE_OWNER === owner &&
     process.env.TIDE_ROOM === code &&
     !!process.env.TIDE_DYHUB_ROOM &&
-    !!Number(process.env.TIDE_DYHUB_PORT)
+    (!!Number(process.env.TIDE_DYHUB_PORT) || !!process.env.TIDE_HUB_SOCKET)
   );
 }
 function evidence(rows: pg.QueryResultRow[], intent: string, content: string) {
@@ -497,7 +498,8 @@ export async function startAuthorized() {
     TIDE_DYHUB_ROOM: roomId,
     TIDE_DYHUB_PORT: port,
   } = process.env;
-  if (!owner || !roomCode || !roomId || !port) return;
+  const target = port ? Number(port) : process.env.TIDE_HUB_SOCKET;
+  if (!owner || !roomCode || !roomId || !target) return;
   const { subscribe } = await import("./pipeline.ts");
   let active: string | undefined;
   let stop: (() => void) | undefined;
@@ -514,6 +516,8 @@ export async function startAuthorized() {
         active = undefined;
         if (s) {
           const write = (event: TideEvent) => {
+            if (Date.parse(event.timestamp) < s.started.getTime() - 1000)
+              return;
             void transaction(async (c) => {
               const valid = await c.query(
                 "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NULL FOR UPDATE",
@@ -526,7 +530,7 @@ export async function startAuthorized() {
           };
           stop = subscribe(
             { roomId, merchant_id: owner, session_id: s.id, simulated: false },
-            Number(port),
+            target,
             write,
             (status) => {
               void transaction(async (c) => {

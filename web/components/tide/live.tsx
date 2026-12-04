@@ -158,6 +158,25 @@ export function Live({
     }
   }
   const now = last.online;
+  const streamState = w?.data.events
+    .slice()
+    .reverse()
+    .find(
+      (event) => event.kind === "connection" || event.kind === "roomStatus",
+    );
+  const labels: Record<string, string> = {
+    offline: "已断开",
+    error: "数据源异常",
+    closed: "直播已结束",
+    stopped: "数据源已停止",
+    reconnecting: "重连中",
+    connecting: "连接中",
+  };
+  const status =
+    labels[streamState?.payload.status ?? ""] ??
+    (w?.messages.length || w?.metrics.length
+      ? "已收到授权事件"
+      : "等待授权事件");
   return (
     <>
       <div className="heading">
@@ -173,9 +192,7 @@ export function Live({
             </a>
             <small>
               {session.mode === "dyhub"
-                ? w.messages.length || w.metrics.length
-                  ? "已收到授权事件"
-                  : "等待授权事件"
+                ? "DyHub · " + status
                 : "记录中 · " + time(session.started)}
             </small>
             {session.mode === "demo" && (

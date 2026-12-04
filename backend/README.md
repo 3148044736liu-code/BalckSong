@@ -4,12 +4,12 @@ Node.js 24.12.0，使用内置 HTTP、WebSocket、TypeScript 支持，先在 bac
 
 ## 上游和隔离
 
-- 仅使用 [DyHub](https://github.com/ymstar/dyhub) 0.3.1 的 MIT 事件协议、事件总线和滑动去重器。保留 vendor/dyhub/LICENSE。原始 Git blob 如下，eventBus 的相对导入后缀改为 .ts 以供 Node 直接执行。
+- 使用 [DyHub](https://github.com/ymstar/dyhub) 0.3.1 的 MIT 事件协议、事件总线和滑动去重器。保留 vendor/dyhub/LICENSE。原始 Git blob 如下，eventBus 的相对导入后缀改为 .ts 以供 Node 直接执行。
   - src/types/events.ts · 6e0dbdbe39278d779f101052db8d4cb522604ed3
   - src/pipeline/eventBus.ts · 093b6dd0a54376ce7b336926decc5d5b39fec3ab
   - src/pipeline/dedupe.ts · 520dfa1e477481f4a45dda5405bf7f29864ff906
 - 回放入口只生成固定模拟场次，每连接独立回放。后台复用 DyHub 的事件发布与过滤。未打包 DyHub UI、账号管理、浏览器采集、签名或 third_party。回放与管理场次独立。
-- 私有接入点为 pipeline.ts 的 subscribe(scope, port, sink, state)。仅供受信后端消费独立且已授权的本机 DyHub 分发实例。使用其 /ws 并按类型筛选，省略 roomId 参数避免触发自动开房；在入口按已授权的房间过滤，实例须仅包含该调用方有权读取的房间。每场使用独立订阅，结束调用返回的停止函数。连接状态与开播状态独立。最多连续重连 5 次，不能补回上游未保留的断线数据。
+- 外部兼容接入点为 pipeline.ts 的 subscribe(scope, port, sink, state)。仅供受信后端消费独立且已授权的本机 DyHub 分发实例。使用其 /ws 并按类型筛选，省略 roomId 参数避免触发自动开房；在入口按已授权的房间过滤，实例须仅包含该调用方有权读取的房间。每场使用独立订阅，结束调用返回的停止函数。连接状态与开播状态独立。最多连续重连 5 次，不能补回上游未保留的断线数据。
 - 接入真实商家前须取得平台、房间授权，完成商家鉴权、会话归属和私有存储，再把私有 sink 接到受保护的业务流。公共回放始终使用样例。回复由规则匹配，未接模型、未发送至平台。回放已答标记暂存当前页面，刷新后重置。复盘仍使用同场预设样例。
 
 ## HTTP 接口
@@ -46,3 +46,19 @@ if (snapshot.items[0]?.mime) {
 - note、step、answer、stage、end 均需 session。note 至少提供 content 或 online 字符串之一，ocr 可标明窗口识别。answer 传 event 和 answered，stage 传 0 至 5，end 归档。
 - save 传 category、name、detail，更新时传 id。可选 price（整数部分最多 8 位，小数最多两位），价格和优惠需 expiry。可附 file（纯 Base64，原文件 JPEG/PNG/PDF/MP4 至多 5 MiB），removeFile 可清除附件。remove、file 按 id 操作。下载同步返回附件。每工作区 100 项、25 MiB。
 - 参数、归属、凭证错误 400，数据库失败 503，均返回 error。来源或头错误 403，方法错误 405，网关可能返回 413。接口同步执行，无模型任务。详见 openapi.yaml。
+
+## 内嵌 DyHub 后端
+
+在同一 Node 服务中启动独立的 Unix 套接字。使用 ymstar/dyhub 提交 dc887cc3daaf48c5324a22b7b1a79849015e5df9 的 src/dispatch/wsServer.ts（MIT，声明见 vendor/dyhub/LICENSE），适配 .ts 导入、订阅授权、结束释放、消息和背压上限。ws 8.21.3 为 MIT。采用上游事件总线、分发、过滤和去重。前端仅使用潮汐工作台。上游浏览器、直连、第三方签名和账号模块均未部署。
+
+systemd 设置 RuntimeDirectory 和 0700 权限，TIDE_HUB_SOCKET 指向其下专用 socket。管理员仅在获得平台许可、配置可信事件生产端后设置 TIDE_OWNER（直播间管理底部工作区 UUID）、TIDE_ROOM（展示房间号）、TIDE_DYHUB_ROOM（上游事件 roomId，保持字符串）。当前单实例单绑定，多个商家需独立实例。默认没有绑定。已有外部授权 WS 可单独设置 TIDE_DYHUB_PORT 替代内嵌通道，仅限可访问授权实例的隔离环境。
+
+本机服务账号在专用 socket 上 GET /readyz 返回 configured、subscribed 布尔值，仅表示映射和订阅状态。POST /events 仅接收可信生产端的 application/json 单事件（最多 65536 字节），仅限已绑定房间。WebSocket 地址 /ws 按 roomId 过滤。禁止将这三个路径转发到公网。公网页面仍通过已有 /workspace 读取。事件结构详见 vendor/dyhub/types/events.ts。例如以下合成样本，ts 用当前毫秒时间戳替换。
+
+```json
+{"platform":"douyin","roomId":"123456","type":"chat","ts":1796300000000,"id":"test-1","data":{"content":"双人套餐多少钱"}}
+```
+
+type 为 chat、room 或 roomStatus。房间人数为 data.total 非负整数，状态为 data.status（live、connecting、closed、error、stopped）。202 仅表示已提交分发，事务结果以工作区为准。400 格式或房间错误，409 尚无订阅，413 超出限制，415 类型错误，503 未配置。生产端应保留稳定事件 ID，断连时自行缓存并按场次补传。服务端会忽略开播前旧消息，订阅断线至多重试五次。
+
+在隔离库运行 TIDE_DB=tide_copilot_test node hub.test.mjs。合成数据覆盖真实分发器、工作区授权、跨房拒绝、重复事件、零在线、知识库命中和归档停止。平台评论采集需独立授权验证。

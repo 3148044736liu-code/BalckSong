@@ -94,7 +94,7 @@ export function Rooms({
                 <div className="notice">
                   {checked.authorized
                     ? "已配置授权映射，启动后等待首条事件。"
-                    : "房间号格式有效，尚未绑定授权数据源。可先用人工记录或模拟验收。"}{" "}
+                    : "房间号格式有效。此工作区尚未绑定 DyHub 授权源，可用窗口识别或模拟验收。"}{" "}
                   <a
                     target="_blank"
                     rel="noreferrer"
@@ -119,7 +119,7 @@ export function Rooms({
                   <option value="manual">人工记录</option>
                   <option value="demo">模拟验收</option>
                   <option value="dyhub" disabled={!checked?.authorized}>
-                    授权直播流{checked?.authorized ? "" : "（待授权）"}
+                    DyHub 授权直播流{checked?.authorized ? "" : "（待授权）"}
                   </option>
                 </select>
               </label>
@@ -170,7 +170,8 @@ export function Rooms({
       </div>
       {show && session?.ended && <Timeline w={w} />}
       <p className="footnote">
-        独立工作区 · 数据保存在服务器，当前浏览器凭证有效期 30
+        工作区 ID <code>{data.workspace}</code> ·
+        数据保存在服务器，当前浏览器凭证有效期 30
         天。清除站点数据后将失去访问权限。
       </p>
     </>
