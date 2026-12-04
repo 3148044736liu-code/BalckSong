@@ -77,10 +77,25 @@ try {
   });
   assert.doesNotMatch(m.events[1].payload.reply, /128/);
   assert.equal(m.events[2].payload.online, 0);
+  const corrected = await a("save", { ...item, id, price: "99" });
+  assert.match(corrected.events[1].payload.reply, /99.00/);
+  const aged = await a("save", { ...item, id, expiry: "2001-01-01" });
+  assert.doesNotMatch(aged.events[1].payload.reply, /99.00/);
+  assert.match((await a("read", { view: s })).events[2].payload.reply, /128/);
   await a("remove", { id });
   assert.equal((await a("read")).items.length, 0);
   await a("report", { session: s2 }, 400);
   await a("stage", { session: s2, stage: 3 });
+  const speech = {
+    session: s2,
+    method: "manual",
+    content: "想看哪一个套餐？",
+    request: crypto.randomUUID(),
+  };
+  await b("speech", speech, 400);
+  await a("speech", { ...speech, at: 0 }, 400);
+  await a("speech", speech);
+  await a("speech", speech);
   await a("note", { session: s2, online: "17" });
   await a("note", { session: s2, content: "怎么预约？" });
   await a("note", { session: s2, content: "你好" });
@@ -101,8 +116,31 @@ try {
   await a("savePlan", { ...draft, title: "新主题", revision: saved.revision });
   assert.equal((await a("open")).plan.title, "新主题");
   console.log("PASS plans, ownership, conflict, reload");
+  const fresh = {
+    source: null,
+    room: "123456",
+    basis: "预报样本",
+    slot: "2026-12-04T17:29:00+08:00",
+    title: "海边场",
+    opening: "开场白",
+    check: "清单",
+    test: "互动",
+  };
+  await b("savePlan", { ...fresh, slot: "非法时间" }, 400);
+  await b("savePlan", fresh);
+  const planned = (await b("open")).plan;
+  assert.equal(planned.source.mode, "forecast");
+  assert.equal(planned.source.started, fresh.slot);
+  assert.equal(planned.source.room, fresh.room);
+  assert.equal((await a("open")).plan.title, "新主题");
+  console.log("PASS independent first plan");
   const report = await a("report", { session: s2 });
   assert.equal(report.samples, 2);
+  assert.equal(report.host.segments, 1);
+  assert.equal(report.host.prompts, 1);
+  assert.equal(report.series[report.peak].speech.text, speech.content);
+  assert.equal(report.series[report.low].speech, undefined);
+  await a("speech", { ...speech, request: crypto.randomUUID() }, 400);
   assert.equal(report.comments, 3);
   assert.equal(report.questions, 2);
   assert.equal(report.series[report.low].online, 0);

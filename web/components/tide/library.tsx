@@ -1,3 +1,4 @@
+import { MenuReader } from "./menu-reader";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { RiBookOpenLine, RiAddLine, RiFileList3Line } from "@remixicon/react";
@@ -143,14 +144,7 @@ export function Library({ w }: { w: Workspace }) {
                 placeholder="可直接用于主播口播的套餐内容、预约条件或到店指引。"
               />
             </label>
-            <label>
-              关联素材
-              <input
-                type="file"
-                name="media"
-                accept="image/png,image/jpeg,video/mp4,application/pdf"
-              />
-            </label>
+            <MenuReader />
             <small>
               PNG、JPG、PDF 或 MP4，单份最大 5 MB，工作区总计 25 MB。
             </small>

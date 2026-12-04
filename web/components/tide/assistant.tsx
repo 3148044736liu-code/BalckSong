@@ -52,8 +52,7 @@ export function Assistant({
         feed.last.online +
         "，原因还需结合讲解内容和流量来源核实。";
     else if (/几点|开播|天气|日落/.test(query))
-      result =
-        "样例日落时间是 18:02，建议 17:30 开播，给观众留出看环境和提问的时间。";
+      result = "请前往播前策划查看荣山寮最近一次可用的日落预报与建议开播时间。";
     else if (/怎么回|话术|回答|回复/.test(query))
       result =
         page === 1 && selected !== null && questions[selected]

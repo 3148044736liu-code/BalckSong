@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1",
-    "build": "next build --webpack && node scripts/ocr.mjs",
+    "build": "next build --webpack && node scripts/ocr.mjs && node scripts/speech.mjs",
     "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit"
   },
@@ -16,7 +16,8 @@
     "react-dom": "19.3.1",
     "recharts": "3.11.3",
     "tailwind-merge": "3.7.3",
-    "tesseract.js": "^6.0.1"
+    "tesseract.js": "^6.0.1",
+    "vosk-browser": "0.0.8"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",

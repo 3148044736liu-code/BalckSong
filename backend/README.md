@@ -79,3 +79,21 @@ if (archive) {
   console.log(report.samples, report.questions)
 }
 ```
+
+## 天气、主播讲解和实时提醒
+
+- 开发环境先按顺序执行 schema.sql、next_plans.sql、forecast_plans.sql。已有 next_plans 的库在备份后只需执行 forecast_plans.sql，让第一场策划允许空的参考场次。服务端从登录工作区取 owner。归档来源仍验证场次归属。旧版回退时保留新增数据及可空列。
+- 直播间 POST /workspace，action=speech，带 request、session、method（manual 或 vosk）、content（1–1000 字）和可选 at（Unix 毫秒，默认服务端记录时刻，须在开播到当前时间范围内，容差五秒）。返回标准快照。浏览器采集的片段以开始时刻为准，录音最长 60 秒。默认在页面内核对，确认后发送文本，录音留在本机。手动记录使用保存时间。归档后拒绝修改。report 增加 host（segments、prompts、repeats、latest 最近五条）和 series[].speech（采样点前 90 秒最近一次已保存讲解）。
+- 首场天气计划 savePlan 指定 source 为 null，另传 room、slot（北京时间 YYYY-MM-DDTHH:mm:00+08:00）、basis（1–100 字），其他字段沿用版本规则。plan.source.mode 为 forecast，started 表示建议开播时间。若已有关联场次则继续传该场次 UUID。
+- 近五分钟最后三个在线样本连续升降且总变动至少 15% 时提示观察。近两分钟两条以上同类待答优先提示。基于工作区最近 500 个事件。近两分钟讲解与待答共享业务关键词时提示主播核对，已答状态由主播操作。分类与建议采用规则。正在直播的场次重新匹配有效资料，归档保留当时的回答。
+- 静态 GET /tide-copilot/weather.json 返回 Open-Meteo 两日预报与 updated 抓取时间（UTC），无参数、无身份信息，未初始化返回 404。forecast.py 限定荣山寮附近 20.02°N、110.15°E，时区 Asia/Shanghai。日落前 30 分钟作为开场建议，已过则计算次日。云量 25–70%、降雨概率不超过 20%、能见度至少 10 km 时给中等置信提示，其余低置信。降雨概率达到 50%、能见度低于 5 km 或云量超过 85% 时建议室内。缺字段或超过三小时不生成天气方案。来源 [Open-Meteo](https://open-meteo.com/)（CC BY 4.0），非商业参赛测试使用免费接口，商业服务需按[使用条款](https://open-meteo.com/en/terms)配置相应服务。
+- 单独运行 python3 forecast.py 目标文件，目录须存在。独立定时器按 45 分钟刷新，网络失败保留前次有效文件。Nginx 只映射 weather.json，模型与静态页面按同版本发布。验证命令 node --test backend/pipeline.test.ts backend/report.test.mjs web/lib/operations.test.mjs。使用独立 PostgreSQL 测试库复测 workspace.test.mjs、hub.test.mjs。
+
+```js
+// 同上文的 call，当前场次为当前工作区所有
+const current = (await (await call({action:'read'})).json()).sessions.find(s=>!s.ended)
+if (current) {
+  const saved = await call({action:'speech',request:crypto.randomUUID(),session:current.id,method:'manual',content:'现在展示门店入口'})
+  console.log(saved.status)
+}
+```

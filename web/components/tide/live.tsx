@@ -1,6 +1,8 @@
+import { Speech } from "./speech";
+import { diagnose } from "@/lib/diagnose";
 import { ScreenReader } from "./screen-reader";
 import { time, modes, type Workspace } from "@/lib/workspace";
-import { useState, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import {
   RiPulseLine,
   RiMessage3Line,
@@ -75,6 +77,13 @@ export function Live({
 }: LiveProps) {
   const { last, change } = feed;
   const session = w?.session;
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!active || !session) return;
+    const timer = setInterval(() => refresh(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [active, session?.id]);
+  const advice = w ? diagnose(w.data.events, Date.now()) : null;
   const stage = session?.stage ?? sampleStage;
   function select(stage: number) {
     if (w) void w.act("stage", { stage });
@@ -107,8 +116,12 @@ export function Live({
   const pending = questions
     .map((_, i) => i)
     .filter((i) => questions[i][2] !== "互动" && !answered.includes(i));
+  const priority = pending.filter((i) =>
+    ["购买意向", "售后", "预约"].includes(questions[i][2]),
+  );
   const all = questions.map((_, i) => i);
   function visible(group: string) {
+    if (group === "优先") return priority;
     if (group === "全部") return all;
     return group === "待回答" ? pending : answered;
   }
@@ -134,9 +147,37 @@ export function Live({
   }
   const question = selected === null ? null : questions[selected];
   const done = selected !== null && answered.includes(selected);
+  const candidates = filter === "优先" ? priority : pending;
   const next =
-    pending.find((id) => id > (selected ?? -1)) ??
-    pending.find((id) => id !== selected);
+    (w ? priority.find((i) => i !== selected) : undefined) ??
+    candidates.find((i) => i > (selected ?? -1)) ??
+    candidates.find((i) => i !== selected);
+  const speech = w?.data.events.filter((e) => e.kind === "speech").at(-1);
+  const mayHaveAnswered = !!(
+    speech &&
+    record &&
+    w &&
+    selected !== null &&
+    !done &&
+    Date.parse(speech.occurred) >= Date.parse(w.messages[selected].occurred) &&
+    Date.parse(speech.occurred) - Date.parse(w.messages[selected].occurred) <=
+      120000 &&
+    [
+      "套餐",
+      "停车",
+      "房型",
+      "预约",
+      "优惠",
+      "双人",
+      "露营",
+      "路线",
+      "价格",
+      "订房",
+    ].some(
+      (key) =>
+        record.content.includes(key) && speech.payload.content.includes(key),
+    )
+  );
   async function flag() {
     if (selected === null) return;
     if (
@@ -154,7 +195,7 @@ export function Live({
     } else {
       mark([...answered, selected]);
       if (next !== undefined) choose(next);
-      else if (filter === "待回答") choose(null);
+      else if (filter === "待回答" || filter === "优先") choose(null);
     }
   }
   const now = last.online;
@@ -264,10 +305,17 @@ export function Live({
               switchGroup(String(Array.from(keys)[0]))
             }
           >
-            {["全部", "待回答", "已回答"].map((label) => (
+            {(w
+              ? ["全部", "优先", "待回答", "已回答"]
+              : ["全部", "待回答", "已回答"]
+            ).map((label) => (
               <SegmentedControlItem key={label} id={label}>
                 {label}
-                {label === "待回答" ? " " + pending.length : ""}
+                {label === "优先"
+                  ? " " + priority.length
+                  : label === "待回答"
+                    ? " " + pending.length
+                    : ""}
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
@@ -365,6 +413,11 @@ export function Live({
                 >
                   {question[4]}
                 </blockquote>
+                {mayHaveAnswered && (
+                  <p className="notice">
+                    近期讲解和这条咨询有相同关键词，请确认是否已回答。
+                  </p>
+                )}
                 <div className="response-end">
                   <small>
                     {w
@@ -432,6 +485,25 @@ export function Live({
         <aside className="tools">
           {w ? (
             <>
+              {advice && (
+                <Card label="流量诊断" icon={<RiSparkling2Fill />}>
+                  <div className="diagnosis" data-highlight={advice.highlight}>
+                    <strong>{advice.action}</strong>
+                    <small>
+                      {advice.fact} · {advice.queue}
+                    </small>
+                    {advice.host && <p>同期讲解　{advice.host}</p>}
+                    <small>规则分析 · 低置信度　{advice.guess}</small>
+                  </div>
+                </Card>
+              )}
+              <Card
+                label="主播讲解"
+                icon={<RiChatQuoteLine />}
+                expanded={false}
+              >
+                <Speech w={w} active={active} />
+              </Card>
               <Card label="本场数据" icon={<RiPulseLine />}>
                 <div className="metrics">
                   <div>

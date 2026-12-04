@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh Tide Copilot regional weather
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=45min
+AccuracySec=1min
+[Install]
+WantedBy=timers.target

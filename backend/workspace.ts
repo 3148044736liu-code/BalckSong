@@ -2,7 +2,7 @@ import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { pipeline, type TideEvent } from "./pipeline.ts";
+import { pipeline, suggest, type TideEvent } from "./pipeline.ts";
 
 const db = new pg.Pool({
   host: "/var/run/postgresql",
@@ -55,6 +55,7 @@ function evidence(rows: pg.QueryResultRow[], intent: string, content: string) {
     价格: ["商品", "套餐"],
     套餐: ["套餐"],
     预约: ["预约规则"],
+    购买意向: ["预约规则"],
     交通: ["停车交通"],
     优惠: ["优惠"],
     环境: ["环境"],
@@ -174,7 +175,9 @@ async function record(
     [
       s.id,
       id,
-      ["stage", "start", "end", "answer"].includes(kind) ? "host" : s.mode,
+      ["stage", "start", "end", "answer", "speech"].includes(kind)
+        ? "host"
+        : s.mode,
       kind,
       payload,
       time,
@@ -211,13 +214,31 @@ async function mutate(
   );
   if (!saved.rowCount) return;
   if (b.action === "savePlan") {
-    const source = uuid(b.source);
-    const archive = await c.query(
-      "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NOT NULL",
-      [source, owner],
-    );
-    check(archive.rowCount, "参考场次不可用");
+    const source = b.source === null ? null : uuid(b.source);
+    let forecast;
+    if (source) {
+      const archive = await c.query(
+        "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NOT NULL",
+        [source, owner],
+      );
+      check(archive.rowCount, "参考场次不可用");
+    } else {
+      const started = field(b.slot, 32);
+      check(
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+08:00$/.test(started) &&
+          Number.isFinite(Date.parse(started)),
+        "请核对开播时间",
+      );
+      forecast = {
+        id: null,
+        mode: "forecast",
+        started,
+        room: room(b.room),
+        title: field(b.basis, 100),
+      };
+    }
     const draft = {
+      source: forecast,
       title: field(b.title, 80),
       opening: field(b.opening, 400),
       test: field(b.test, 400),
@@ -275,6 +296,26 @@ async function mutate(
   ).rows[0];
   check(s, "场次已结束或无权访问");
   switch (b.action) {
+    case "speech": {
+      const text = field(b.content, 1000);
+      check(b.method === "manual" || b.method === "vosk", "请选择讲解来源");
+      const at = b.at === undefined ? Date.now() : Number(b.at);
+      check(
+        Number.isSafeInteger(at) &&
+          at >= s.started.getTime() - 5000 &&
+          at <= Date.now() + 5000,
+        "时间超出本场范围，请核对设备时钟",
+      );
+      await record(
+        c,
+        s,
+        request,
+        "speech",
+        { content: text, method: b.method },
+        new Date(Math.max(at, s.started.getTime())).toISOString(),
+      );
+      break;
+    }
     case "end":
       await c.query("UPDATE sessions SET ended=now() WHERE id=$1", [s.id]);
       await record(c, s, request, "end", {});
@@ -397,20 +438,36 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       )
     ).rows;
   }
+  const items = await catalog(c, owner);
+  if (current && sessions.some((s) => s.id === current && !s.ended)) {
+    // Live answers must follow corrections and expiry. Archive payloads stay historical.
+    for (const event of events) {
+      if (event.kind !== "chat") continue;
+      const { intent, content } = event.payload;
+      const facts = evidence(items, intent, content);
+      event.payload = {
+        ...event.payload,
+        reference: undefined,
+        material: undefined,
+        reply: suggest(content).reply,
+        ...facts,
+      };
+    }
+  }
   return {
     workspace: owner,
     plan:
       (
         await c.query(
-          `SELECT p.draft || jsonb_build_object('revision',p.revision,'source',jsonb_build_object(
-    'id',s.id,'room',s.room,'mode',s.mode,'title',s.title,'started',s.started)) AS plan
-    FROM next_plans p JOIN sessions s ON p.source=s.id AND s.owner=p.owner WHERE p.owner=$1`,
+          `SELECT p.draft || jsonb_build_object('revision',p.revision,'source',CASE WHEN p.source IS NULL THEN p.draft->'source' ELSE jsonb_build_object(
+    'id',s.id,'room',s.room,'mode',s.mode,'title',s.title,'started',s.started) END) AS plan
+    FROM next_plans p LEFT JOIN sessions s ON p.source=s.id AND s.owner=p.owner WHERE p.owner=$1`,
           [owner],
         )
       ).rows[0]?.plan ?? null,
     sessions,
     events,
-    items: await catalog(c, owner),
+    items,
     view: current ?? null,
     configured: owner === process.env.TIDE_OWNER ? process.env.TIDE_ROOM : null,
   };

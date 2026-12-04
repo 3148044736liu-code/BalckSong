@@ -277,3 +277,117 @@
 .archive .history .between {
   row-gap: 12px;
 }
+.speech,
+.diagnosis {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.speech .row {
+  flex-wrap: wrap;
+}
+.speech textarea,
+.forecast :is(input, select) {
+  padding: 9px 12px;
+  min-width: 0;
+  width: 100%;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.diagnosis[data-highlight="true"] strong {
+  color: var(--ocean);
+}
+.speech textarea {
+  resize: vertical;
+}
+.forecast {
+  margin: 20px 0;
+  overflow-wrap: anywhere;
+}
+.forecast .between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.forecast-body {
+  display: grid;
+  grid-template-columns: 1.8fr 1fr;
+  gap: 20px;
+  align-items: center;
+  margin: 16px 0 20px;
+}
+.forecast-body .weather {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  max-width: 615px;
+  margin: 16px 0;
+}
+.forecast-body .weather strong {
+  font-size: 20px;
+}
+.forecast .tint {
+  padding: 20px;
+  border-radius: 12px;
+}
+.forecast small {
+  display: block;
+  margin: 12px 0 0;
+}
+.forecast a {
+  color: var(--ocean);
+  text-decoration: underline;
+}
+.forecast form {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  display: grid;
+  align-items: end;
+  gap: 14px;
+  grid-template-columns: 1fr 1fr 1.35fr auto;
+}
+.forecast label {
+  min-width: 0;
+}
+.forecast :is(input, select) {
+  display: block;
+  margin-top: 6px;
+  height: 42px;
+}
+@media (max-width: 1050px) {
+  .forecast-body {
+    grid-template-columns: 1fr;
+  }
+  .forecast form {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 640px) {
+  .forecast form {
+    grid-template-columns: 1fr;
+  }
+  .forecast .between {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+}
+.menu-lines {
+  display: grid;
+  gap: 6px;
+  max-height: 190px;
+  overflow: auto;
+}
+.menu-lines button {
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  background: var(--wash);
+  border-radius: 8px;
+}
+.menu-lines button:hover {
+  color: var(--ocean);
+}

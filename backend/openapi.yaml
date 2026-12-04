@@ -50,12 +50,16 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, report, savePlan, probe, save, remove, file, start, note, step, answer, stage, end]}
+                action: {enum: [open, read, report, savePlan, probe, save, remove, file, start, note, speech, step, answer, stage, end]}
                 request: {type: string, format: uuid, description: 写入必填}
                 id: {type: string, format: uuid}
                 session: {type: string, format: uuid}
                 view: {type: string, format: uuid}
-                source: {type: string, format: uuid}
+                source: {type: [string, "null"], format: uuid}
+                basis: {type: string, minLength: 1, maxLength: 100}
+                slot: {type: string, format: date-time, description: 北京时间含秒及 +08:00 时区}
+                method: {enum: [manual, vosk]}
+                at: {type: integer, description: 讲解起始毫秒时间戳}
                 revision: {type: string, format: uuid}
                 opening: {type: string, minLength: 1, maxLength: 400}
                 test: {type: string, minLength: 1, maxLength: 400}
@@ -63,7 +67,7 @@ paths:
                 room: {type: string, pattern: '^[0-9]{1,24}$'}
                 title: {type: string, maxLength: 80}
                 mode: {enum: [manual, demo, dyhub]}
-                content: {type: string, maxLength: 500}
+                content: {type: string, maxLength: 1000, description: note 最多 500 字，speech 最多 1000 字}
                 ocr: {type: boolean, default: false}
                 online: {type: string, pattern: '^[0-9]{1,9}$'}
                 stage: {type: integer, minimum: 0, maximum: 5}
@@ -85,7 +89,7 @@ paths:
                 oneOf:
                   - {type: object, required: [workspace, sessions, events, items, view, configured, plan]}
                   - {type: object, required: [room, authorized]}
-                  - {type: object, required: [session, comments, questions, answered, samples, series, peak, low, pending, intents, matches, stages]}
+                  - {type: object, required: [session, comments, questions, answered, samples, series, peak, low, pending, intents, matches, stages, host]}
             'image/*': {schema: {type: string, format: binary}}
             application/pdf: {schema: {type: string, format: binary}}
             video/mp4: {schema: {type: string, format: binary}}
@@ -94,3 +98,15 @@ paths:
         '405': {description: 仅支持 POST}
         '413': {description: 网关大小限制}
         '503': {description: 工作区暂时不可用}
+  /weather.json:
+    servers:
+      - url: /tide-copilot
+    get:
+      summary: 荣山寮区域天气预报缓存
+      responses:
+        '200':
+          description: 日出日落、小时数据及抓取时间
+          content:
+            application/json:
+              schema: {type: object, required: [timezone, updated, daily, hourly]}
+        '404': {description: 预报缓存尚未建立}

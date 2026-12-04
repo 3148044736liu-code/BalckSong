@@ -27,3 +27,9 @@
 components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR 和停止共享。scripts/ocr.mjs 在预览构建中从锁定依赖复制浏览器 worker、WASM 和简体中文模型。Tesseract.js-data 的 chi_sim 包为 MIT，Tesseract.js、Core 及上游 tessdata 的授权见上游 Apache-2.0 许可及随包声明。禁止提交二进制副本或上传屏幕帧。pnpm 显式关闭 Tesseract.js 的捐赠提示安装脚本。
 
 归档复盘与下一场策划复用 components/tide/archive.tsx、AudienceChart、BoardUI Button 和既有工作台布局。图表按样本序号定位同秒内的多个事件，时间使用北京时间。历史数据和默认回放样例各有来源标识。
+
+## 本机语音与菜单
+
+- components/tide/speech.tsx 与 scripts/host.js 使用 AudioWorklet 采集单声道 PCM，浏览器加载 vosk-browser 0.0.8，中文模型 [vosk-model-small-cn-0.22](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip) 来自 Alpha Cephei。引擎和模型 Apache-2.0，uuid 9.0.0 为 MIT，发布时复制许可。首次使用约 48 MB。scripts/speech.mjs 只复制构建资源，模型存放在独立工作区。下载 zip 的实测 SHA-256 为 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba。
+- 解压后执行 tar -czf model.tar.gz --transform='s,^vosk-model-small-cn-0.22,model,' vosk-model-small-cn-0.22。将 TIDE_SPEECH_MODEL 指向该压缩包并带 TIDE_PREVIEW=1 构建。部署 out/speech 及 out/ocr。没有语音资源时仍可手动记讲解。
+- lib/ocr.ts 为菜单和弹幕共用中文引擎。menu-reader.tsx 支持 JPG 和 PNG，从选中行提取名称和明确标注的金额，必须逐项校正后保存。forecast.tsx 共享播前计划表单，lib/weather.ts 和 lib/diagnose.ts 为可测试的估算和提示规则。

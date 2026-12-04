@@ -1,3 +1,4 @@
+import { chineseReader, lines as ocrLines } from "@/lib/ocr";
 import { useRef, useState, useEffect, type PointerEvent } from "react";
 import type { Worker } from "tesseract.js";
 import type { Workspace } from "@/lib/workspace";
@@ -101,38 +102,19 @@ export function ScreenReader({
     edit("");
     try {
       if (!worker.current) {
-        const { createWorker, OEM, PSM } = await import("tesseract.js");
-        const root = location.origin + "/tide-copilot/ocr";
-        const engine = await createWorker("chi_sim", OEM.LSTM_ONLY, {
-          workerPath: root + "/worker.min.js",
-          corePath: root + "/tesseract-core-lstm.wasm.js",
-          langPath: root,
-          errorHandler: () => {
-            if (current === generation.current)
-              status("识别引擎异常，请关闭并重试");
-          },
+        const engine = await chineseReader(() => {
+          if (current === generation.current)
+            status("识别引擎异常，请关闭并重试");
         });
         if (current !== generation.current) {
           await engine.terminate();
           return;
         }
         worker.current = engine;
-        await engine.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_BLOCK });
       }
       const { data } = await worker.current!.recognize(canvas);
       if (current !== generation.current) return;
-      const results = [
-        ...new Set(
-          data.text
-            .split("\n")
-            .map((t) =>
-              t
-                .trim()
-                .replace(/(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g, ""),
-            )
-            .filter(Boolean),
-        ),
-      ];
+      const results = [...new Set(ocrLines(data.text))];
       update(results);
       edit(results[0] || "");
       status(

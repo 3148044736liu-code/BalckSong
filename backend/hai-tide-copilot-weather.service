@@ -1,0 +1,17 @@
+[Unit]
+Description=Tide Copilot regional weather cache
+After=network-online.target
+[Service]
+Type=oneshot
+User=tide_copilot
+Group=tide_copilot
+BindReadOnlyPaths=/opt/hai-apps/tide-copilot/current/backend:/run/tide-forecast-code
+BindPaths=/var/lib/hai-apps/tide-copilot/forecast:/run/tide-forecast-cache
+ExecStart=/usr/bin/python3 -I -B /run/tide-forecast-code/forecast.py /run/tide-forecast-cache/weather.json
+TimeoutStartSec=25
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+MemoryMax=96M
+TasksMax=8

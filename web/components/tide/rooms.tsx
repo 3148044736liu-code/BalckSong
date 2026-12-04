@@ -227,6 +227,8 @@ export function Timeline({ w }: { w: Workspace }) {
             answer: p.answered ? "已回答" : "撤销已答",
             stage: stages[p.stage]?.[1],
             chat: p.content,
+            speech:
+              (p.method === "vosk" ? "语音转写 · " : "手动讲解 · ") + p.content,
             connection: p.status,
             roomStatus: p.status,
           };

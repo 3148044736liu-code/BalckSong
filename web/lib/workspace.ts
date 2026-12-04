@@ -31,6 +31,7 @@ export type Entry = {
   payload: {
     online: number;
     nickname: string;
+    method?: "manual" | "vosk";
     intent: string;
     reply: string;
     content: string;
@@ -42,7 +43,15 @@ export type Entry = {
   };
 };
 export type NextPlan = {
-  source: Pick<Session, "id" | "title" | "mode" | "room" | "started">;
+  source:
+    | Pick<Session, "id" | "title" | "mode" | "room" | "started">
+    | {
+        id: null;
+        title: string;
+        mode: "forecast";
+        room: string;
+        started: string;
+      };
   title: string;
   opening: string;
   test: string;
@@ -59,6 +68,7 @@ type Snapshot = {
   configured: string | null;
 };
 export const modes = {
+  forecast: "天气策划",
   manual: "人工记录",
   demo: "模拟验收",
   dyhub: "已授权数据源",

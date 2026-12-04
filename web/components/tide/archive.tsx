@@ -14,7 +14,14 @@ import { AudienceChart } from "./audience-chart";
 
 type Comment = { at: number; text: string; intent: string; answered: boolean };
 type Count = { name: string; count: number };
+type Speech = { at: number; text: string; method: string };
 type Report = {
+  host: {
+    segments: number;
+    prompts: number;
+    repeats: number;
+    latest: Speech[];
+  };
   session: string;
   comments: number;
   questions: number;
@@ -27,6 +34,7 @@ type Report = {
     online: number;
     stage: number | null;
     comment?: Comment;
+    speech?: Speech;
     index: number;
   }[];
   intents: Count[];
@@ -206,6 +214,17 @@ export function Archive({
                     <span>{point.online} 人在线</span>
                   </h2>
                   <p>
+                    {point.speech
+                      ? (point.speech.method === "vosk"
+                          ? "本机转写"
+                          : "手动讲解") +
+                        " · " +
+                        clock(point.speech.at) +
+                        "　" +
+                        point.speech.text
+                      : "此前 90 秒没有主播讲解记录"}
+                  </p>
+                  <p>
                     {point.comment
                       ? "最近弹幕 · " +
                         clock(point.comment.at) +
@@ -222,6 +241,32 @@ export function Archive({
                   </p>
                 </div>
               </>
+            )}
+          </section>
+          <section className="panel">
+            <h2>
+              <RiChat3Line />
+              主播讲解
+            </h2>
+            {r.host.segments ? (
+              <>
+                <p>
+                  共 {r.host.segments} 段 · 疑问或互动提示 {r.host.prompts} 段 ·
+                  相邻原文重复 {r.host.repeats} 次
+                </p>
+                <small>依据问号和互动关键词统计，展示最近五段。</small>
+                {r.host.latest.map((s, i) => (
+                  <p key={i}>
+                    <small>
+                      {clock(s.at)} ·{" "}
+                      {s.method === "vosk" ? "本机转写" : "手动记录"}
+                    </small>
+                    　{s.text}
+                  </p>
+                ))}
+              </>
+            ) : (
+              <p>缺少讲解记录。下次可在直播页开启语音识别或手动记录。</p>
             )}
           </section>
           <section className="panel">
@@ -254,7 +299,7 @@ export function Archive({
               <p>本场未切换环节。下场讲解前可在流程栏标记环节。</p>
             )}
             <small>
-              按各环节内的在线样本取算术平均。缺少主播转写、曝光、停留和订单数据。
+              按各环节内的在线样本取算术平均。缺少曝光、停留和订单数据。
             </small>
           </section>
         </div>
@@ -348,9 +393,11 @@ export function FollowUp({
         <span>
           {modes[source.mode]} · {date(source.started)}
         </span>
-        <Button className="ml-auto" variant="secondary" onClick={back}>
-          回看复盘
-        </Button>
+        {source.id && (
+          <Button className="ml-auto" variant="secondary" onClick={back}>
+            回看复盘
+          </Button>
+        )}
         <Button disabled={busy || saved} variant="secondary" onClick={save}>
           {saved ? "计划已保存" : "保存计划"}
         </Button>
@@ -394,13 +441,17 @@ export function FollowUp({
         </section>
         <aside>
           <section className="panel tint">
-            <h2>参考场次</h2>
+            <h2>{source.id ? "参考场次" : "开播安排"}</h2>
             <h3>{source.title}</h3>
             <p>房间 {source.room}</p>
-            <p>
-              上场于 {time(source.started)}{" "}
-              开播。单场数据不足以判断最佳开播时间。
-            </p>
+            {source.id ? (
+              <p>
+                上场于 {time(source.started)}{" "}
+                开播。单场数据不足以判断最佳开播时间。
+              </p>
+            ) : (
+              <p>建议时间 · {date(source.started)}，请在开播前核对最新预报。</p>
+            )}
           </section>
           <section className="panel">
             <h2>场次准备</h2>

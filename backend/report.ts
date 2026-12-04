@@ -1,7 +1,9 @@
 import type { PoolClient } from "pg";
 
 type Comment = { at: number; text: string; intent: string; answered: boolean };
+type Speech = { at: number; text: string; method: string };
 type Point = {
+  speech?: Speech;
   at: number;
   online: number;
   stage: number | null;
@@ -16,6 +18,7 @@ type Sample = {
     stage: number;
     intent: string;
     content: string;
+    method: string;
     online: number;
     reference?: string;
   };
@@ -44,6 +47,11 @@ export async function buildReport(c: PoolClient, session: string) {
   const points: Point[] = [];
   let peak: Point | undefined, low: Point | undefined, last: Point | undefined;
   let previous: Comment | undefined;
+  let lastSpeech: Speech | undefined;
+  let segments = 0,
+    prompts = 0,
+    repeats = 0;
+  const latest: Speech[] = [];
   let stage: number | null = null;
   let comments = 0,
     questions = 0,
@@ -54,7 +62,7 @@ export async function buildReport(c: PoolClient, session: string) {
     `DECLARE history NO SCROLL CURSOR FOR
  SELECT occurred AS at,kind,answered,payload,
  (count(*) FILTER (WHERE kind='room') OVER ())::int AS total
- FROM events WHERE session_id=$1 AND kind IN ('stage','room','chat')
+ FROM events WHERE session_id=$1 AND kind IN ('stage','room','chat','speech')
  ORDER BY occurred,seq`,
     [session],
   );
@@ -64,6 +72,15 @@ export async function buildReport(c: PoolClient, session: string) {
     for (const row of rows) {
       const p = row.payload;
       const at = row.at.getTime();
+      if (row.kind === "speech") {
+        segments++;
+        if (/[?？]|大家觉得|想看|哪一个|想听|有没有/.test(p.content)) prompts++;
+        if (lastSpeech?.text === p.content) repeats++;
+        lastSpeech = { at, text: p.content, method: p.method };
+        latest.push(lastSpeech);
+        if (latest.length > 5) latest.shift();
+        continue;
+      }
       if (row.kind === "stage") {
         stage = p.stage;
         if (!stages.has(stage))
@@ -104,6 +121,7 @@ export async function buildReport(c: PoolClient, session: string) {
         group.samples++;
         group.sum += p.online;
       }
+      if (lastSpeech && at - lastSpeech.at <= 90000) point.speech = lastSpeech;
       if (previous && at - previous.at <= 60000) point.comment = previous;
       if (!peak || p.online > peak.online) peak = point;
       if (!low || p.online < low.online) low = point;
@@ -124,6 +142,7 @@ export async function buildReport(c: PoolClient, session: string) {
     .sort((a, b) => a.index - b.index);
   return {
     session,
+    host: { segments, prompts, repeats, latest },
     comments,
     questions,
     answered,

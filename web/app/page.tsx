@@ -1,4 +1,5 @@
 "use client";
+import { ForecastPanel } from "@/components/tide/forecast";
 import { Archive, FollowUp } from "@/components/tide/archive";
 import type { NextPlan } from "@/lib/workspace";
 import { Rooms, Timeline } from "@/components/tide/rooms";
@@ -40,10 +41,12 @@ export default function Home() {
   const w = useWorkspace();
   const current = w.session && !w.session.ended ? w.session : null;
   const [archiveId, chooseArchive] = useState("");
+  const [liveLog, showLiveLog] = useState(false);
   const archives = w.data.sessions.filter((s) => s.ended);
   const archive = archives.find((s) => s.id === archiveId) ?? archives[0];
   const [draft, editDraft] = useState<NextPlan>();
   const plan = draft ?? w.data.plan;
+  const [samplePlan, showSample] = useState(false);
   const [prepared, prepare] = useState<{
     room: string;
     title: string;
@@ -62,6 +65,7 @@ export default function Home() {
     collapse(true);
   }
   async function navigate(next: number) {
+    showLiveLog(false);
     if (next === 1 && w.active && w.active.id !== current?.id) {
       if (await w.act("read")) enter();
       return;
@@ -76,7 +80,13 @@ export default function Home() {
   async function savePlan(start: boolean) {
     if (!plan) return;
     if (draft) {
-      const ok = await w.act("savePlan", { ...draft, source: draft.source.id });
+      const ok = await w.act("savePlan", {
+        ...draft,
+        source: draft.source.id,
+        room: draft.source.room,
+        slot: draft.source.started,
+        basis: draft.source.title,
+      });
       if (!ok) return;
       editDraft(undefined);
     }
@@ -94,7 +104,13 @@ export default function Home() {
     }
   }
   const source =
-    page === 2 ? (archive ?? current) : page === 1 ? current : plan?.source;
+    page === 2
+      ? liveLog
+        ? current
+        : (archive ?? current)
+      : page === 1
+        ? current
+        : plan?.source;
   return (
     <div className="workspace" data-compact={collapsed}>
       <nav aria-label="主导航">
@@ -132,7 +148,11 @@ export default function Home() {
             <b>{tabs[page][0]}</b>
             {page < 3 && (
               <span className="demo">
-                {source ? modes[source.mode] : "模拟演示"}
+                {page === 0 && !plan && !samplePlan
+                  ? "天气策划"
+                  : source
+                    ? modes[source.mode]
+                    : "模拟演示"}
               </span>
             )}
             {page === 1 && (
@@ -147,7 +167,7 @@ export default function Home() {
             <div className="account">
               {page < 3 &&
                 !(page === 2 && archive) &&
-                !(page === 0 && plan) && (
+                !(page === 0 && (plan || !samplePlan)) && (
                   <Assistant
                     feed={feed}
                     w={current && page !== 0 ? w : undefined}
@@ -157,7 +177,9 @@ export default function Home() {
                   />
                 )}
               <RiStore2Line size={18} />
-              {source || page >= 3 ? "我的工作区" : "海屿露营地"}
+              {source || page >= 3 || (page === 0 && !samplePlan)
+                ? "我的工作区"
+                : "海屿露营地"}
               <span className="avatar">林</span>
             </div>
           </div>
@@ -183,6 +205,24 @@ export default function Home() {
             <Library w={w} />
           </div>
           <div hidden={page !== 0}>
+            {page === 0 && (
+              <ForecastPanel
+                w={w}
+                change={(next) => {
+                  editDraft(next);
+                  showSample(false);
+                }}
+              />
+            )}
+            {!plan && (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() => showSample(!samplePlan)}
+              >
+                {samplePlan ? "收起模拟计划" : "查看模拟计划"}
+              </Button>
+            )}
             {plan ? (
               <FollowUp
                 draft={plan}
@@ -191,13 +231,17 @@ export default function Home() {
                 save={() => savePlan(false)}
                 saved={!draft}
                 busy={w.busy}
-                back={() => showArchive(plan.source.id)}
+                back={() => {
+                  if (plan.source.id) showArchive(plan.source.id);
+                }}
               />
             ) : (
-              <Plan
-                {...{ title, setTitle, experiment }}
-                start={() => navigate(1)}
-              />
+              samplePlan && (
+                <Plan
+                  {...{ title, setTitle, experiment }}
+                  start={() => navigate(1)}
+                />
+              )
             )}
           </div>
           <div hidden={page !== 1}>
@@ -212,11 +256,14 @@ export default function Home() {
               }}
               {...{ title, selected, choose, stage, select }}
               active={page === 1}
-              review={() => navigate(2)}
+              review={() => {
+                navigate(2);
+                showLiveLog(!!current);
+              }}
             />
           </div>
           <div hidden={page !== 2}>
-            {page === 2 && archive ? (
+            {page === 2 && archive && !liveLog ? (
               <>
                 <div className="archive-select">
                   <label>
@@ -255,6 +302,7 @@ export default function Home() {
               <Review
                 title={title}
                 plan={() => {
+                  showSample(true);
                   setExperiment(true);
                   navigate(0);
                 }}
