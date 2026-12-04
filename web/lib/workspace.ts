@@ -1,0 +1,144 @@
+import { useState, useEffect, useRef } from "react";
+export type Session = {
+  id: string;
+  title: string;
+  room: string;
+  mode: "manual" | "demo" | "dyhub";
+  started: string;
+  ended: string | null;
+  step: number;
+  stage: number;
+  chats: number;
+};
+export type Item = {
+  id: string;
+  name: string;
+  category: string;
+  price: string | null;
+  detail: string;
+  expiry: string | null;
+  mime: string | null;
+  valid: boolean;
+  updated: string;
+};
+export type Entry = {
+  event_id: string;
+  occurred: string;
+  received: string;
+  source: string;
+  kind: string;
+  answered: boolean;
+  payload: {
+    online: number;
+    nickname: string;
+    intent: string;
+    reply: string;
+    content: string;
+    reference?: string;
+    material?: string;
+    stage: number;
+    status: string;
+    answered: boolean;
+  };
+};
+type Snapshot = {
+  workspace: string;
+  items: Item[];
+  sessions: Session[];
+  events: Entry[];
+  view: string | null;
+  configured: string | null;
+};
+export const modes = {
+  manual: "人工记录",
+  demo: "模拟验收",
+  dyhub: "已授权数据源",
+};
+export const time = (value: string) =>
+  new Date(value).toLocaleTimeString("zh-CN", {
+    hourCycle: "h23",
+    timeZone: "Asia/Shanghai",
+  });
+export const date = (value: string) =>
+  new Date(value).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" }) +
+  " " +
+  time(value);
+async function api(action: string, params: Record<string, unknown> = {}) {
+  const res = await fetch("/tide-copilot/api/workspace", {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-Tide": "1" },
+    body: JSON.stringify({ action, request: crypto.randomUUID(), ...params }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw Error(data.error || "服务连接失败，请重试");
+  }
+  return res;
+}
+export function useWorkspace() {
+  const [data, set] = useState<Snapshot>({
+    workspace: "",
+    items: [],
+    sessions: [],
+    events: [],
+    configured: null,
+    view: null,
+  });
+  const [error, fail] = useState("");
+  const [busy, loading] = useState(false);
+  const lock = useRef(false);
+  const active = data.sessions.find((s) => !s.ended);
+  const session = data.sessions.find((s) => s.id === data.view);
+  const [probe, setProbe] = useState<{ room: string; authorized: boolean }>();
+  async function act(action: string, params: Record<string, unknown> = {}) {
+    if (lock.current) return false;
+    lock.current = true;
+    loading(true);
+    fail("");
+    try {
+      const r = await api(action, { session: session?.id, ...params });
+      if (action === "probe") setProbe(await r.json());
+      else if (action === "file") {
+        const blob = await r.blob();
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download =
+          "tide-" + params.id + "." + (blob.type.split("/")[1] || "bin");
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      } else set(await r.json());
+      return true;
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "操作失败");
+      return false;
+    } finally {
+      loading(false);
+      lock.current = false;
+    }
+  }
+  useEffect(() => {
+    void act("open");
+  }, []);
+  useEffect(() => {
+    if (session?.mode !== "dyhub" || session.ended) return;
+    const timer = setInterval(() => void act("read"), 3000);
+    return () => clearInterval(timer);
+  }, [session?.id, session?.ended]);
+  const messages = data.events.filter((e) => e.kind === "chat");
+  const metrics = data.events.filter((e) => e.kind === "room");
+  return {
+    data,
+    act,
+    active,
+    session,
+    messages,
+    metrics,
+    probe,
+    busy,
+    error,
+    fail,
+  };
+}
+export type Workspace = ReturnType<typeof useWorkspace>;

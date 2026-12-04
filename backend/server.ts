@@ -1,3 +1,4 @@
+import { workspace, databaseReady, startAuthorized } from "./workspace.ts";
 import { createServer } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
 import { trend } from "../web/lib/demo.ts";
@@ -44,6 +45,14 @@ export function replay() {
 export function createApp(interval = 4000) {
   return createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    if (req.url === "/workspace") {
+      void workspace(req, res, replay);
+      return;
+    }
+    if (req.url === "/dbready") {
+      void databaseReady().then((ok) => res.writeHead(ok ? 204 : 503).end());
+      return;
+    }
     if (req.method !== "GET") {
       res.writeHead(405, { Allow: "GET" }).end();
       return;
@@ -91,6 +100,7 @@ export function createApp(interval = 4000) {
 }
 if (import.meta.main) {
   const server = createApp();
+  void startAuthorized();
   if (
     process.env.LISTEN_PID === String(process.pid) &&
     process.env.LISTEN_FDS === "1"

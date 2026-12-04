@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Tide Copilot 模拟弹幕
+  title: Tide Copilot 直播工作区
   version: 1.0.0
 servers:
   - url: /tide-copilot/api
@@ -31,3 +31,60 @@ paths:
       responses:
         '204': {description: 回放管道就绪}
         '503': {description: 样例数量异常}
+  /dbready:
+    get:
+      responses:
+        '204': {description: PostgreSQL 就绪}
+        '503': {description: 数据库不可用}
+  /workspace:
+    post:
+      summary: 浏览器工作区，首次 open 发放凭证，后续操作需 tide_space
+      parameters:
+        - {in: header, name: X-Tide, required: true, schema: {type: string, const: "1"}}
+        - {in: cookie, name: tide_space, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {enum: [open, read, probe, save, remove, file, start, note, step, answer, stage, end]}
+                request: {type: string, format: uuid, description: 写入必填}
+                id: {type: string, format: uuid}
+                session: {type: string, format: uuid}
+                view: {type: string, format: uuid}
+                room: {type: string, pattern: '^[0-9]{1,24}$'}
+                title: {type: string, maxLength: 80}
+                mode: {enum: [manual, demo, dyhub]}
+                content: {type: string, maxLength: 500}
+                ocr: {type: boolean, default: false}
+                online: {type: string, pattern: '^[0-9]{1,9}$'}
+                stage: {type: integer, minimum: 0, maximum: 5}
+                event: {type: string, maxLength: 160}
+                answered: {type: boolean}
+                category: {enum: [商品, 套餐, 房型, 预约规则, 停车交通, 环境, 优惠, 其他]}
+                name: {type: string, maxLength: 60}
+                detail: {type: string, maxLength: 1000}
+                price: {type: string, maxLength: 11}
+                expiry: {type: string, format: date}
+                file: {type: string, contentEncoding: base64, maxLength: 7000000}
+                removeFile: {type: boolean, default: false}
+      responses:
+        '200':
+          description: 工作区快照、接入检查或附件
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: object, required: [workspace, sessions, events, items, view, configured]}
+                  - {type: object, required: [room, authorized]}
+            'image/*': {schema: {type: string, format: binary}}
+            application/pdf: {schema: {type: string, format: binary}}
+            video/mp4: {schema: {type: string, format: binary}}
+        '400': {description: 参数或归属错误}
+        '403': {description: 来源或请求头错误}
+        '405': {description: 仅支持 POST}
+        '413': {description: 网关大小限制}
+        '503': {description: 工作区暂时不可用}

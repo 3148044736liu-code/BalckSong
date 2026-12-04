@@ -1,0 +1,232 @@
+import { useState } from "react";
+import { Button } from "@/components/base/buttons/button";
+import {
+  RiLiveLine,
+  RiHistoryLine,
+  RiArrowRightLine,
+  RiBookOpenLine,
+} from "@remixicon/react";
+import { type Workspace, date, modes, time } from "@/lib/workspace";
+import { stages } from "@/lib/demo";
+
+export function Rooms({
+  w,
+  enter,
+  library,
+}: {
+  w: Workspace;
+  enter: () => void;
+  library: () => void;
+}) {
+  const { act, busy, data, active, session, probe } = w;
+  const [room, setRoom] = useState("");
+  const [mode, setMode] = useState("manual");
+  const [title, setTitle] = useState("荣山寮直播");
+  const [show, setShow] = useState(false);
+  const checked = probe?.room === room.trim() ? probe : null;
+  async function open(id: string, historical: boolean) {
+    if (await act("read", { view: id })) {
+      setShow(historical);
+      if (!historical) enter();
+    }
+  }
+  return (
+    <>
+      <div className="heading">
+        <h1>直播间管理</h1>
+        <span>最近 {data.sessions.length} 场</span>
+        <Button variant="secondary" className="ml-auto" onClick={library}>
+          商家知识库
+        </Button>
+      </div>
+      <div className="manager">
+        <section className="panel">
+          <h2>
+            <RiLiveLine />
+            {active ? "当前场次" : "新建场次"}
+          </h2>
+          {active ? (
+            <div className="stack">
+              <h3>{active.title}</h3>
+              <p>
+                房间号 {active.room} · {modes[active.mode]}
+              </p>
+              <p>
+                {date(active.started)} 开始 · {active.chats} 条弹幕
+              </p>
+              <Button onClick={() => open(active.id, false)}>继续本场</Button>
+            </div>
+          ) : (
+            <form
+              className="stack"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (await act("start", { room, mode, title })) {
+                  setShow(false);
+                  enter();
+                }
+              }}
+            >
+              <label>抖音直播间号</label>
+              <div className="row">
+                <input
+                  aria-label="抖音直播间号"
+                  required
+                  inputMode="numeric"
+                  maxLength={24}
+                  placeholder="请输入直播间号"
+                  value={room}
+                  onChange={(e) => {
+                    setRoom(e.target.value);
+                    setMode("manual");
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => act("probe", { room })}
+                >
+                  检查接入
+                </Button>
+              </div>
+              {checked && (
+                <div className="notice">
+                  {checked.authorized
+                    ? "已配置授权映射，启动后等待首条事件。"
+                    : "房间号格式有效，尚未绑定授权数据源。可先用人工记录或模拟验收。"}{" "}
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href={"https://live.douyin.com/" + checked.room}
+                  >
+                    打开抖音房间 ↗
+                  </a>
+                </div>
+              )}
+              <label>
+                场次名称
+                <input
+                  required
+                  maxLength={80}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </label>
+              <label>
+                数据来源
+                <select value={mode} onChange={(e) => setMode(e.target.value)}>
+                  <option value="manual">人工记录</option>
+                  <option value="demo">模拟验收</option>
+                  <option value="dyhub" disabled={!checked?.authorized}>
+                    授权直播流{checked?.authorized ? "" : "（待授权）"}
+                  </option>
+                </select>
+              </label>
+              <small>
+                {mode === "demo"
+                  ? "模拟弹幕与在线人数会独立保存。"
+                  : mode === "manual"
+                    ? "在工作台手动录入咨询和在线人数。开启记录只操作本系统。"
+                    : "收到首条授权事件后显示来源状态。"}
+              </small>
+              <Button
+                disabled={busy || !data.workspace}
+                type="submit"
+                trailingIcon={RiArrowRightLine}
+              >
+                开始记录
+              </Button>
+            </form>
+          )}
+        </section>
+        <section className="panel">
+          <h2>
+            <RiHistoryLine />
+            历史场次
+          </h2>
+          {!data.sessions.length && (
+            <div className="empty">
+              结束一场记录后，可在这里回看弹幕、在线人数和主播操作。
+            </div>
+          )}
+          {data.sessions.map((s) => (
+            <button
+              className="history-row"
+              key={s.id}
+              onClick={() => open(s.id, !!s.ended)}
+            >
+              <span>
+                <b>{s.title}</b>
+                <small>
+                  {s.room} · {modes[s.mode]} · {date(s.started)}
+                </small>
+              </span>
+              <span>{s.chats} 条弹幕</span>
+              <strong>{s.ended ? "查看记录" : "继续本场"}</strong>
+            </button>
+          ))}
+        </section>
+      </div>
+      {show && session?.ended && <Timeline w={w} />}
+      <p className="footnote">
+        独立工作区 · 数据保存在服务器，当前浏览器凭证有效期 30
+        天。清除站点数据后将失去访问权限。
+      </p>
+    </>
+  );
+}
+export function Timeline({ w }: { w: Workspace }) {
+  const { session, messages, metrics, data } = w;
+  if (!session) return null;
+  return (
+    <section className="panel timeline">
+      <h2>
+        <RiBookOpenLine />
+        {session.title} · {modes[session.mode]}
+      </h2>
+      <p>
+        {date(session.started)} 至{" "}
+        {session.ended ? date(session.ended) : "现在"} · 最近{" "}
+        {data.events.length} 条事件 ·{" "}
+        {messages.filter((m) => m.answered).length} 条已回答 · 在线峰值{" "}
+        {metrics.length
+          ? Math.max(...metrics.map((x) => x.payload.online))
+          : "—"}
+      </p>
+      {data.events
+        .slice()
+        .reverse()
+        .map((e) => {
+          const p = e.payload;
+          const summary: Record<string, string> = {
+            start: "开始记录",
+            end: "结束记录",
+            room: "在线 " + p.online + " 人",
+            answer: p.answered ? "已回答" : "撤销已答",
+            stage: stages[p.stage]?.[1],
+            chat: p.content,
+            connection: p.status,
+            roomStatus: p.status,
+          };
+          return (
+            <div key={e.event_id} className="event">
+              <time>{time(e.occurred)}</time>
+              <span>
+                {summary[e.kind]}
+                {e.kind === "chat" && (
+                  <small>
+                    {p.nickname} · {p.intent} · {e.answered ? "已答" : "未答"} ·{" "}
+                    {p.reply} {p.reference}
+                  </small>
+                )}
+              </span>
+              <small>
+                {e.source === "host" ? "主播操作" : modes[session.mode]}
+              </small>
+            </div>
+          );
+        })}
+    </section>
+  );
+}

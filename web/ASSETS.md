@@ -21,3 +21,7 @@
 按 [BoardUI 安装指南](https://www.boardui.com/zh-hans/installation) 从官方 Free registry 取用 button、segmented-control 及其依赖 cx、direction、directional-icon、globals、theme、typography，文件随仓库版本固定。保留 [MIT 声明](BoardUI.LICENSE)。新增先检查官方组件页的免费标记，使用经核验的 CLI 版本按需添加，审查依赖与样式差异。组件升级保留现有改动。
 
 依赖版本以 pnpm-lock.yaml 为准。服务器可使用 pnpm licenses list 查看清单。Next.js、React、Tailwind 与 Recharts 等采用 MIT，React Aria 采用 Apache-2.0，Inter 采用 OFL-1.1，Remix Icon 按 Remix Icon License 1.0 使用。构建依赖涉及 lightningcss（MPL-2.0）、caniuse-lite（CC-BY-4.0）和 sharp 的 libvips 二进制（LGPL-3.0-or-later）。交付可执行包时保留所分发依赖的许可和署名，另核实对应分发义务。
+
+## 窗口文字识别
+
+components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR 和停止共享。scripts/ocr.mjs 在预览构建中从锁定依赖复制浏览器 worker、WASM 和简体中文模型。Tesseract.js-data 的 chi_sim 包为 MIT，Tesseract.js、Core 及上游 tessdata 的授权见上游 Apache-2.0 许可及随包声明。禁止提交二进制副本或上传屏幕帧。pnpm 显式关闭 Tesseract.js 的捐赠提示安装脚本。

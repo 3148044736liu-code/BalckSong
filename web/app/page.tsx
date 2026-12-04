@@ -1,4 +1,8 @@
 "use client";
+import { Rooms, Timeline } from "@/components/tide/rooms";
+import { Library } from "@/components/tide/library";
+import { useWorkspace, modes } from "@/lib/workspace";
+import { RiVideoAddLine, RiBookOpenLine } from "@remixicon/react";
 import { useState } from "react";
 import {
   RiSideBarLine,
@@ -25,17 +29,31 @@ const tabs = [
   ["播前策划", RiCalendarScheduleLine],
   ["直播工作台", RiLiveLine],
   ["播后复盘", RiBarChartBoxLine],
+  ["直播间管理", RiVideoAddLine],
+  ["商家知识库", RiBookOpenLine],
 ] as const;
 
 export default function Home() {
   const feed = useDanmaku();
+  const w = useWorkspace();
+  const current = w.session && !w.session.ended ? w.session : null;
   const [page, setPage] = useState(1);
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
   const [collapsed, collapse] = useState(true);
   const [selected, choose] = useState<number | null>(0);
   const [stage, select] = useState(2);
-  function navigate(next: number) {
+  function enter() {
+    feed.stop();
+    choose(0);
+    setPage(1);
+    collapse(true);
+  }
+  async function navigate(next: number) {
+    if (next === 1 && w.active && w.active.id !== current?.id) {
+      if (await w.act("read")) enter();
+      return;
+    }
     if (next !== page) collapse(next === 1);
     setPage(next);
   }
@@ -74,20 +92,49 @@ export default function Home() {
         <header>
           <div className="wrap bar">
             <b>{tabs[page][0]}</b>
-            <span className="demo">模拟演示</span>
+            {page < 3 && (
+              <span className="demo">
+                {current && page !== 0 ? modes[current.mode] : "模拟演示"}
+              </span>
+            )}
+            {page === 1 && (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() => navigate(3)}
+              >
+                直播间管理
+              </Button>
+            )}
             <div className="account">
-              <Assistant
-                feed={feed}
-                page={page}
-                selected={selected}
-                stage={stage}
-              />
+              {page < 3 && (
+                <Assistant
+                  feed={feed}
+                  w={current && page !== 0 ? w : undefined}
+                  page={page}
+                  selected={selected}
+                  stage={stage}
+                />
+              )}
               <RiStore2Line size={18} />
-              海屿露营地<span className="avatar">林</span>
+              {current || page >= 3 ? "我的工作区" : "海屿露营地"}
+              <span className="avatar">林</span>
             </div>
           </div>
         </header>
         <main className="wrap">
+          {w.error && (
+            <div className="notice" role="alert">
+              {w.error}
+              <button onClick={() => w.fail("")}>关闭</button>
+            </div>
+          )}
+          <div hidden={page !== 3}>
+            <Rooms w={w} enter={enter} library={() => navigate(4)} />
+          </div>
+          <div hidden={page !== 4}>
+            <Library w={w} />
+          </div>
           <div hidden={page !== 0}>
             <Plan
               {...{ title, setTitle, experiment }}
@@ -96,20 +143,30 @@ export default function Home() {
           </div>
           <div hidden={page !== 1}>
             <Live
+              key={current?.id ?? "demo"}
               feed={feed}
+              w={current ? w : undefined}
+              finish={() => {
+                choose(0);
+                navigate(3);
+              }}
               {...{ title, selected, choose, stage, select }}
               active={page === 1}
               review={() => navigate(2)}
             />
           </div>
           <div hidden={page !== 2}>
-            <Review
-              title={title}
-              plan={() => {
-                setExperiment(true);
-                navigate(0);
-              }}
-            />
+            {current ? (
+              <Timeline w={w} />
+            ) : (
+              <Review
+                title={title}
+                plan={() => {
+                  setExperiment(true);
+                  navigate(0);
+                }}
+              />
+            )}
           </div>
         </main>
       </div>

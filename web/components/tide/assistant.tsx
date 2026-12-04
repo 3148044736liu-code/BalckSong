@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { RiSparkling2Fill, RiCloseLine, RiArrowUpLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import type { Feed } from "@/lib/use-danmaku";
+import type { Workspace } from "@/lib/workspace";
 import { stages } from "@/lib/demo";
 
 export function Assistant({
@@ -9,13 +10,17 @@ export function Assistant({
   selected,
   stage,
   feed,
+  w,
 }: {
+  w?: Workspace;
   feed: Feed;
   page: number;
   selected: number | null;
   stage: number;
 }) {
-  const { questions } = feed;
+  const questions = w
+    ? w.messages.map((e) => ["", e.payload.content, "", "", e.payload.reply])
+    : feed.questions;
   const dialog = useRef<HTMLDialogElement>(null);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
@@ -24,7 +29,18 @@ export function Assistant({
     const query = text.trim();
     if (!query) return;
     let result = "演示助手支持回复话术、流量变化、开播时机和复盘建议。";
-    if (/下场|下次|下一场|复盘/.test(query))
+    if (w) {
+      const msg = selected === null ? undefined : w.messages[selected];
+      result = /流量|下降|在线/.test(query)
+        ? w.metrics.length
+          ? "本场最近记录的在线人数为 " +
+            w.metrics.at(-1)?.payload.online +
+            "。无法仅凭在线人数判断原因。"
+          : "本场暂无在线人数记录。"
+        : /讲什么|互动/.test(query)
+          ? "可以介绍当前环节：" + stages[w.session?.stage ?? 0][1]
+          : (msg?.payload.reply ?? "请选择本场的一条弹幕。");
+    } else if (/下场|下次|下一场|复盘/.test(query))
       result =
         "试着在 17:35 开始展示营地，比原计划提前 5 分钟。用开播后前十分钟的平均停留做对比。";
     else if (/流量|下降|在线|下滑/.test(query))
@@ -40,7 +56,7 @@ export function Assistant({
         "样例日落时间是 18:02，建议 17:30 开播，给观众留出看环境和提问的时间。";
     else if (/怎么回|话术|回答|回复/.test(query))
       result =
-        page === 1 && selected !== null
+        page === 1 && selected !== null && questions[selected]
           ? questions[selected][4]
           : stages[page === 1 ? stage : 0][3];
     else if (/讲什么|接下来|互动/.test(query)) result = stages[stage][3];
@@ -73,9 +89,11 @@ export function Assistant({
             onClick={() => dialog.current?.close()}
           />
         </div>
-        <small>模拟演示 · 根据当前页面的样例数据回答</small>
+        <small>
+          {w ? "本场记录 · 规则匹配" : "模拟演示 · 根据当前页面的样例数据回答"}
+        </small>
         <h3>
-          {page === 1 && selected !== null
+          {page === 1 && selected !== null && questions[selected]
             ? questions[selected][1]
             : prompts[page]}
         </h3>
