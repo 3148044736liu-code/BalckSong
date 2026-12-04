@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import {
+  RiSideBarLine,
   RiWaterFlashFill,
   RiCalendarScheduleLine,
   RiLiveLine,
@@ -15,6 +16,7 @@ import {
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { stages, sessionTitle } from "@/lib/demo";
+import { Assistant } from "@/components/tide/assistant";
 import { Live } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
 
@@ -28,53 +30,82 @@ export default function Home() {
   const [page, setPage] = useState(1);
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
+  const [collapsed, collapse] = useState(true);
+  const [selected, choose] = useState<number | null>(0);
+  const [stage, select] = useState(2);
+  function navigate(next: number) {
+    if (next !== page) collapse(next === 1);
+    setPage(next);
+  }
   return (
-    <>
-      <header>
-        <div className="wrap bar">
-          <div className="brand">
-            <i>
-              <RiWaterFlashFill size={24} />
-            </i>
-            潮汐副播
-          </div>
-          <nav>
-            {tabs.map(([label, Icon], i) => (
-              <button
-                key={label}
-                aria-current={page === i ? "page" : undefined}
-                onClick={() => setPage(i)}
-              >
-                <Icon size={18} />
-                {label}
-              </button>
-            ))}
-          </nav>
-          <div className="account">
+    <div className="workspace" data-compact={collapsed}>
+      <nav aria-label="主导航">
+        <div className="brand" title="潮汐副播">
+          <i>
+            <RiWaterFlashFill size={25} />
+          </i>
+          {!collapsed && "潮汐副播"}
+        </div>
+        {tabs.map(([label, Icon], i) => (
+          <button
+            key={label}
+            title={label}
+            aria-label={label}
+            aria-current={page === i ? "page" : undefined}
+            onClick={() => navigate(i)}
+          >
+            <Icon size={21} />
+            {!collapsed && label}
+          </button>
+        ))}
+        <button
+          aria-label={collapsed ? "展开导航" : "收起导航"}
+          title={collapsed ? "展开导航" : "收起导航"}
+          aria-expanded={!collapsed}
+          onClick={() => collapse(!collapsed)}
+        >
+          <RiSideBarLine size={20} />
+          {!collapsed && "收起导航"}
+        </button>
+      </nav>
+      <div className="desk">
+        <header>
+          <div className="wrap bar">
+            <b>{tabs[page][0]}</b>
             <span className="demo">模拟演示</span>
-            <RiStore2Line size={18} />
-            海屿露营地<span className="avatar">林</span>
+            <div className="account">
+              <Assistant page={page} selected={selected} stage={stage} />
+              <RiStore2Line size={18} />
+              海屿露营地<span className="avatar">林</span>
+            </div>
           </div>
-        </div>
-      </header>
-      <main className="wrap">
-        <div hidden={page !== 0}>
-          <Plan {...{ title, setTitle, experiment }} start={() => setPage(1)} />
-        </div>
-        <div hidden={page !== 1}>
-          <Live title={title} review={() => setPage(2)} />
-        </div>
-        <div hidden={page !== 2}>
-          <Review
-            title={title}
-            plan={() => {
-              setExperiment(true);
-              setPage(0);
-            }}
-          />
-        </div>
-      </main>
-    </>
+        </header>
+        <main className="wrap">
+          <div hidden={page !== 0}>
+            <Plan
+              {...{ title, setTitle, experiment }}
+              start={() => navigate(1)}
+            />
+          </div>
+          <div hidden={page !== 1}>
+            <Live
+              {...{ title, selected, choose, stage, select }}
+              active={page === 1}
+              review={() => navigate(2)}
+            />
+          </div>
+          <div hidden={page !== 2}>
+            <Review
+              title={title}
+              plan={() => {
+                setExperiment(true);
+                navigate(0);
+              }}
+            />
+          </div>
+        </main>
+      </div>
+    </div>
   );
 }
 
@@ -97,7 +128,7 @@ function Plan({
   return (
     <>
       <div className="heading">
-        <h1>播前策划</h1>
+        <h1>今日直播计划</h1>
         <span>12 月 4 日 · 周五</span>
         <Button
           className="ml-auto"
@@ -158,9 +189,6 @@ function Plan({
             ))}
           </div>
         </div>
-        <div className="scene">
-          <span>AI 示意图</span>
-        </div>
       </section>
       <div className="plan-grid">
         <section className="panel">
@@ -208,7 +236,7 @@ function Plan({
             <p>
               {experiment
                 ? "已带入复盘建议：提前 5 分钟展示海景，对比前十分钟停留。"
-                : "点击左侧环节，查看对应话术。"}
+                : "根据观众回答，选择下一个镜头或讲解重点。"}
             </p>
           </section>
         </aside>

@@ -11,7 +11,9 @@
 | 图标、字体 | @remixicon/react、@fontsource-variable/inter | 以组件名引入图标；Inter 本地加载，中文使用系统字体 |
 | 在线趋势 | components/tide/audience-chart.tsx | 直播与复盘共用 Recharts，传入 minute、onPick 启用复盘时间选择 |
 | 弹幕、诊断与复盘 | components/tide/live.tsx、components/tide/review.tsx | 两个业务视图，共用 lib/demo.ts 模拟时间轴 |
-| 营地海景 | public/demo/camp.png | AI 生成的 1672×941 示意素材，策划和直播预览共用，实际商家素材走鉴权存储 |
+| 全局导航与助手 | app/page.tsx、components/tide/assistant.tsx | 三页共用，右侧抽屉用原生 dialog，Esc 关闭。当前根据样例上下文匹配演示问答 |
+| 可折叠卡片 | components/tide/live.tsx 中的 Card | 直播页流量、诊断、流程、画面。按 expanded 传默认值，收起时卸载内容 |
+| 直播窗口预览 | components/tide/preview.tsx | 浏览器主动选择窗口，本地无声预览，收起、切页或停止时释放视频轨道。已淘汰静态营地照片 |
 
 ## 来源和维护
 

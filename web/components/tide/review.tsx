@@ -30,7 +30,7 @@ export function Review({ title, plan }: { title: string; plan: () => void }) {
   return (
     <>
       <div className="heading">
-        <h1>播后复盘</h1>
+        <h1>本场表现</h1>
         <span>{title} · 17:30 – 18:30</span>
         <Button
           className="ml-auto"

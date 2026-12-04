@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   RiPulseLine,
   RiMessage3Line,
   RiSparkling2Fill,
   RiCheckLine,
   RiArrowRightLine,
-  RiMovieLine,
-  RiChatQuoteLine,
+  RiLiveLine,
   RiTimeLine,
-  RiCheckboxCircleFill,
+  RiArrowDownSLine,
   RiArrowDownLine,
+  RiChatQuoteLine,
+  RiArrowGoBackLine,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import {
@@ -18,24 +19,84 @@ import {
 } from "@/components/base/segmented-control/segmented-control";
 import { trend, questions, stages } from "@/lib/demo";
 import { AudienceChart } from "./audience-chart";
+import { Preview } from "./preview";
 
-export function Live({ title, review }: { title: string; review: () => void }) {
+function Card({
+  label,
+  icon,
+  children,
+  expanded = true,
+}: {
+  label: string;
+  icon: ReactNode;
+  children: ReactNode;
+  expanded?: boolean;
+}) {
+  const [open, toggle] = useState(expanded);
+  return (
+    <section className="panel fold">
+      <h2>
+        <button aria-expanded={open} onClick={() => toggle(!open)}>
+          {icon}
+          {label}
+          <RiArrowDownSLine className="arrow" />
+        </button>
+      </h2>
+      {open && children}
+    </section>
+  );
+}
+type LiveProps = {
+  title: string;
+  review: () => void;
+  active: boolean;
+  selected: number | null;
+  choose: (i: number | null) => void;
+  stage: number;
+  select: (i: number) => void;
+};
+export function Live({
+  title,
+  review,
+  active,
+  selected,
+  choose,
+  stage,
+  select,
+}: LiveProps) {
   const [filter, filterBy] = useState("全部");
   const [answered, mark] = useState<number[]>([]);
-  const [chosen, choose] = useState(0);
-  const [stage, select] = useState(2);
+  const [large, zoom] = useState(false);
   const pending = questions
     .map((_, i) => i)
     .filter((i) => questions[i][2] !== "互动" && !answered.includes(i));
-  const ids = questions
-    .map((_, i) => i)
-    .filter(
-      (i) =>
-        filter === "全部" ||
-        (filter === "待回答" ? pending : answered).includes(i),
-    );
-  const question = questions[chosen];
-  const done = answered.includes(chosen);
+  const all = questions.map((_, i) => i);
+  function visible(group: string) {
+    if (group === "全部") return all;
+    return group === "待回答" ? pending : answered;
+  }
+  const ids = visible(filter);
+  function switchGroup(group: string) {
+    filterBy(group);
+    choose(visible(group)[0] ?? null);
+  }
+  const question = selected === null ? null : questions[selected];
+  const done = selected !== null && answered.includes(selected);
+  const next =
+    pending.find((id) => id > (selected ?? -1)) ??
+    pending.find((id) => id !== selected);
+  function flag() {
+    if (selected === null) return;
+    if (done) {
+      const remaining = answered.filter((id) => id !== selected);
+      mark(remaining);
+      if (filter === "已回答") choose(remaining[0] ?? null);
+    } else {
+      mark([...answered, selected]);
+      if (next !== undefined) choose(next);
+      else if (filter === "待回答") choose(null);
+    }
+  }
   const now = trend[24].online;
   const change = trend[19].online - now;
   return (
@@ -48,8 +109,8 @@ export function Live({ title, review }: { title: string; review: () => void }) {
         </span>
         <time>00:24:18</time>
         <Button
-          variant="secondary"
           className="ml-auto"
+          variant="secondary"
           trailingIcon={RiArrowRightLine}
           onClick={review}
         >
@@ -57,19 +118,135 @@ export function Live({ title, review }: { title: string; review: () => void }) {
         </Button>
       </div>
       <div className="live-grid">
-        <div className="monitor panel">
-          <div className="scene">
-            <span>AI 示意图</span>
-            <b>
-              <RiMovieLine size={16} />
-              {stages[stage][1]}
-            </b>
-          </div>
-          <div className="panel-body">
+        <section className="panel chat">
+          <div className="between">
             <h2>
-              <RiPulseLine />
-              实时流量
+              <RiMessage3Line />
+              实时弹幕
             </h2>
+            <small>最近 {questions.length} 条</small>
+          </div>
+          <SegmentedControl
+            aria-label="筛选弹幕"
+            selectedKeys={[filter]}
+            onSelectionChange={(keys) =>
+              switchGroup(String(Array.from(keys)[0]))
+            }
+          >
+            {["全部", "待回答", "已回答"].map((label) => (
+              <SegmentedControlItem key={label} id={label}>
+                {label}
+                {label === "待回答" ? " " + pending.length : ""}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <div className="messages">
+            {ids.map((i) => {
+              const [name, text, kind, time] = questions[i];
+              return (
+                <button
+                  key={name}
+                  className="message"
+                  aria-pressed={selected === i}
+                  onClick={() => choose(i)}
+                >
+                  <span className={"avatar color" + i}>{name[0]}</span>
+                  <span className="content">
+                    <span className="row">
+                      <b>{name}</b>
+                      <em data-kind={kind}>
+                        {answered.includes(i) ? "已回答" : kind}
+                      </em>
+                      <time>{time}</time>
+                    </span>
+                    <span>{text}</span>
+                  </span>
+                </button>
+              );
+            })}
+            {!ids.length && <p>暂无{filter}的消息</p>}
+          </div>
+        </section>
+        <div className="focus-stack">
+          <section className="panel prompt">
+            <div className="between">
+              <h2>
+                <RiSparkling2Fill />
+                AI 回复建议
+              </h2>
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() => zoom(!large)}
+              >
+                {large ? "标准字号" : "放大字号"}
+              </Button>
+            </div>
+            {question ? (
+              <>
+                <div className="quoted">
+                  <div className="row">
+                    <RiChatQuoteLine size={17} />
+                    {question[0]}
+                    <em data-kind={question[2]}>{question[2]}</em>
+                  </div>
+                  <p>{question[1]}</p>
+                </div>
+                <blockquote
+                  aria-live="polite"
+                  className={large ? "enlarged" : ""}
+                >
+                  {question[4]}
+                </blockquote>
+                <div className="response-end">
+                  <small>
+                    {selected === 0
+                      ? "预约规则 · 具体余位待核实"
+                      : "演示话术 · 请核对实际情况"}
+                  </small>
+                  <div className="row">
+                    {question[2] !== "互动" && (
+                      <Button
+                        leadingIcon={done ? RiArrowGoBackLine : RiCheckLine}
+                        onClick={flag}
+                      >
+                        {done
+                          ? "撤销已回答"
+                          : next === undefined
+                            ? "标记已回答"
+                            : "已回答，下一条"}
+                      </Button>
+                    )}
+                    {next !== undefined && !done && (
+                      <Button variant="secondary" onClick={() => choose(next)}>
+                        稍后回答
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p>暂无{filter}的咨询。可从全部弹幕中选择消息。</p>
+            )}
+          </section>
+          <Card label="直播流程" icon={<RiTimeLine />}>
+            <div className="flow">
+              {stages.map(([time, name], i) => (
+                <button
+                  key={name}
+                  aria-pressed={stage === i}
+                  onClick={() => select(i)}
+                >
+                  <time>{time}</time>
+                  {name}
+                </button>
+              ))}
+            </div>
+            <p>{stages[stage][2]}</p>
+          </Card>
+        </div>
+        <aside className="tools">
+          <Card label="实时流量" icon={<RiPulseLine />}>
             <div className="metrics">
               <div>
                 当前在线
@@ -93,132 +270,27 @@ export function Live({ title, review }: { title: string; review: () => void }) {
               <small>近 24 分钟</small>
             </div>
             <AudienceChart />
-          </div>
-        </div>
-        <section className="panel chat">
-          <div className="between">
-            <h2>
-              <RiMessage3Line />
-              实时弹幕
-            </h2>
-            <small>最近 {questions.length} 条</small>
-          </div>
-          <SegmentedControl
-            aria-label="筛选弹幕"
-            selectedKeys={[filter]}
-            onSelectionChange={(keys) => filterBy(String(Array.from(keys)[0]))}
-          >
-            {["全部", "待回答", "已回答"].map((label) => (
-              <SegmentedControlItem key={label} id={label}>
-                {label}
-                {label === "待回答" ? " " + pending.length : ""}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
-          <div className="messages">
-            {ids.map((i) => {
-              const [name, text, kind, time] = questions[i];
-              return (
-                <button
-                  key={name}
-                  className="message"
-                  aria-pressed={chosen === i}
-                  onClick={() => choose(i)}
-                >
-                  <span className={"avatar color" + i}>{name[0]}</span>
-                  <span className="content">
-                    <span className="row">
-                      <b>{name}</b>
-                      <em data-kind={kind}>
-                        {answered.includes(i) ? "已回答" : kind}
-                      </em>
-                      <time>{time}</time>
-                    </span>
-                    <span>{text}</span>
-                  </span>
-                </button>
-              );
-            })}
-            {!ids.length && <p>暂无{filter}的消息</p>}
-          </div>
-        </section>
-        <aside>
-          <section className="panel tint diagnosis">
-            <div className="between">
-              <h2>
-                <RiSparkling2Fill />
-                AI 流量诊断
-              </h2>
-              <small>17:54</small>
-            </div>
+          </Card>
+          <Card label="AI 流量诊断" icon={<RiSparkling2Fill />}>
             <h3>近 5 分钟在线减少 {change} 人</h3>
             <p>
-              17:49 至 17:54，在线从 {trend[19].online} 降至 {now}
-              。17:50 转讲套餐，随后出现到店咨询，部分观众可能更想看现场。
+              17:50
+              转讲套餐后，有观众想看营位。可以切到现场边展示边答疑，观察接下来一分钟的变化。
             </p>
-            <div className="advice">
-              <b>建议切换海景，边展示边答疑</b>
-              <p>“我带大家看一下，坐在这里看海是什么视角。”</p>
-            </div>
             <Button
-              leadingIcon={stage === 1 ? RiCheckLine : RiMovieLine}
+              variant="secondary"
+              size="small"
               onClick={() => select(1)}
               disabled={stage === 1}
             >
-              {stage === 1 ? "已标记海景展示" : "标记切换到海景"}
+              {stage === 1 ? "已切到海景漫游" : "标记海景漫游"}
             </Button>
-          </section>
-          <section className="panel answer">
-            <h2>
-              <RiChatQuoteLine />
-              推荐回复
-            </h2>
-            <p>
-              @{question[0]} · {question[2]}咨询
-            </p>
-            <blockquote>{question[4]}</blockquote>
-            <small>
-              {chosen === 0
-                ? "预约规则 · 余位待商家核实"
-                : "模拟话术 · 请主播核实"}
-            </small>
-            {question[2] !== "互动" && (
-              <Button
-                variant="secondary"
-                leadingIcon={RiCheckLine}
-                onClick={() =>
-                  mark(
-                    done
-                      ? answered.filter((i) => i !== chosen)
-                      : [...answered, chosen],
-                  )
-                }
-              >
-                {done ? "撤销已回答" : "标记已回答"}
-              </Button>
-            )}
-          </section>
+          </Card>
+          <Card label="直播画面" icon={<RiLiveLine />} expanded={false}>
+            {active && <Preview />}
+          </Card>
         </aside>
       </div>
-      <section className="panel flow">
-        <h2>
-          <RiTimeLine />
-          直播流程
-        </h2>
-        {stages.map(([time, name], i) => (
-          <button
-            key={name}
-            aria-pressed={stage === i}
-            onClick={() => select(i)}
-          >
-            {i < stage ? <RiCheckboxCircleFill size={17} /> : <i />}
-            <span>
-              {name}
-              <time>{time}</time>
-            </span>
-          </button>
-        ))}
-      </section>
     </>
   );
 }

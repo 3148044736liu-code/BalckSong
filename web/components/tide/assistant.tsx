@@ -1,0 +1,119 @@
+import { useRef, useState } from "react";
+import { RiSparkling2Fill, RiCloseLine, RiArrowUpLine } from "@remixicon/react";
+import { Button } from "@/components/base/buttons/button";
+import { questions, stages, trend } from "@/lib/demo";
+
+export function Assistant({
+  page,
+  selected,
+  stage,
+}: {
+  page: number;
+  selected: number | null;
+  stage: number;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [input, setInput] = useState("");
+  const [answer, setAnswer] = useState("");
+  const prompts = ["今天几点开播？", "这条怎么回？", "下场怎么调整？"];
+  function ask(text: string) {
+    const query = text.trim();
+    if (!query) return;
+    let result = "演示助手支持回复话术、流量变化、开播时机和复盘建议。";
+    if (/下场|下次|下一场|复盘/.test(query))
+      result =
+        "试着在 17:35 开始展示营地，比原计划提前 5 分钟。用开播后前十分钟的平均停留做对比。";
+    else if (/流量|下降|在线|下滑/.test(query))
+      result =
+        "17:49 到 17:54 在线从 " +
+        trend[19].online +
+        " 降到 " +
+        trend[24].online +
+        "。期间开始讲套餐，无法确定下滑原因。可以展示营位，观察下一分钟的数据。";
+    else if (/几点|开播|天气|日落/.test(query))
+      result =
+        "样例日落时间是 18:02，建议 17:30 开播，给观众留出看环境和提问的时间。";
+    else if (/怎么回|话术|回答|回复/.test(query))
+      result =
+        page === 1 && selected !== null
+          ? questions[selected][4]
+          : stages[page === 1 ? stage : 0][3];
+    else if (/讲什么|接下来|互动/.test(query)) result = stages[stage][3];
+    setAnswer(result);
+    setInput("");
+  }
+  return (
+    <>
+      <Button
+        variant="secondary"
+        leadingIcon={RiSparkling2Fill}
+        onClick={() => {
+          setAnswer("");
+          dialog.current?.showModal();
+        }}
+      >
+        AI 助手
+      </Button>
+      <dialog ref={dialog} aria-label="AI 助手" className="helper">
+        <div className="between">
+          <h2>
+            <RiSparkling2Fill />
+            AI 助手
+          </h2>
+          <Button
+            variant="ghost"
+            iconOnly
+            leadingIcon={RiCloseLine}
+            aria-label="关闭助手"
+            onClick={() => dialog.current?.close()}
+          />
+        </div>
+        <small>模拟演示 · 根据当前页面的样例数据回答</small>
+        <h3>
+          {page === 1 && selected !== null
+            ? questions[selected][1]
+            : prompts[page]}
+        </h3>
+        <div className="prompts">
+          {[
+            prompts[page],
+            "在线为什么下降？",
+            page === 1 ? "接下来讲什么？" : "开播话术",
+          ].map((text) => (
+            <Button
+              key={text}
+              variant="secondary"
+              size="small"
+              onClick={() => ask(text)}
+            >
+              {text}
+            </Button>
+          ))}
+        </div>
+        <p role="status">{answer}</p>
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask(input);
+          }}
+        >
+          <input
+            autoFocus
+            aria-label="提问"
+            placeholder="输入想问的问题…"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+          />
+          <Button
+            type="submit"
+            iconOnly
+            aria-label="提问助手"
+            leadingIcon={RiArrowUpLine}
+            disabled={!input.trim()}
+          />
+        </form>
+      </dialog>
+    </>
+  );
+}
