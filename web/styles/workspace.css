@@ -11,8 +11,7 @@
   gap: 14px;
   margin-top: 20px;
 }
-.manager :is(input, select, textarea),
-.manual input {
+.manager :is(input, select, textarea) {
   background: white;
   border: 1px solid #ccd8e5;
   border-radius: 9px;
@@ -47,8 +46,7 @@
 .fields label {
   min-width: 0;
 }
-.manager .row button,
-.manual button {
+.manager .row button {
   flex: none;
 }
 .entry,
@@ -121,13 +119,6 @@
   font-size: 13px;
   margin: 16px 0;
   color: var(--muted);
-}
-.manual {
-  display: grid;
-  gap: 7px;
-}
-.manual input {
-  padding: 7px 10px;
 }
 .heading {
   flex-wrap: wrap;

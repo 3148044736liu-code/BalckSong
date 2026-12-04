@@ -124,14 +124,14 @@ export function ScreenReader({
       );
     } catch {
       if (current === generation.current)
-        status("识别失败，请关闭后重试或手动录入");
+        status("识别失败，请关闭后重新选择清晰的弹幕窗口");
     } finally {
       if (current === generation.current) setScanning(false);
     }
   }
   return (
     <>
-      <Button size="small" variant="secondary" onClick={share}>
+      <Button size="small" onClick={share}>
         识别弹幕
       </Button>
       <dialog ref={modal} className="ocr-window" onClose={stop}>

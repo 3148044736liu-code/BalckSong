@@ -69,7 +69,7 @@ type Snapshot = {
 };
 export const modes = {
   forecast: "天气策划",
-  manual: "人工记录",
+  manual: "本地采集",
   demo: "模拟验收",
   dyhub: "已授权数据源",
 };

@@ -296,7 +296,17 @@ export function Live({
               <RiMessage3Line />
               实时弹幕
             </h2>
-            <small>最近 {questions.length} 条</small>
+            {w && session?.mode === "manual" ? (
+              <ScreenReader
+                w={w}
+                added={() => {
+                  filterBy("全部");
+                  choose(questions.length);
+                }}
+              />
+            ) : (
+              <small>最近 {questions.length} 条</small>
+            )}
           </div>
           <SegmentedControl
             aria-label="筛选弹幕"
@@ -319,42 +329,6 @@ export function Live({
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
-          {w && session?.mode !== "dyhub" && (
-            <form
-              className="manual"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const form = e.currentTarget;
-                const input = Object.fromEntries(new FormData(form));
-                if (await w.act("note", input)) {
-                  form.reset();
-                  if (input.content) {
-                    filterBy("全部");
-                    choose(questions.length);
-                  }
-                }
-              }}
-            >
-              <input
-                aria-label="录入弹幕"
-                name="content"
-                placeholder="录入观众问题"
-                maxLength={500}
-              />
-              <div className="row">
-                <input
-                  aria-label="在线人数"
-                  name="online"
-                  inputMode="numeric"
-                  maxLength={9}
-                  placeholder="在线人数（可选）"
-                />
-                <Button type="submit" disabled={w.busy} size="small">
-                  记录
-                </Button>
-              </div>
-            </form>
-          )}
           <div className="messages">
             {ids.map((i) => {
               const [name, text, kind, time] = questions[i];
@@ -536,20 +510,11 @@ export function Live({
                   </Card>
                 )}
               <Card label="记录方式" icon={<RiSparkling2Fill />}>
-                {w && session?.mode === "manual" && (
-                  <ScreenReader
-                    w={w}
-                    added={() => {
-                      filterBy("全部");
-                      choose(questions.length);
-                    }}
-                  />
-                )}
                 <p>
                   {session?.mode === "demo"
-                    ? "推送六组模拟弹幕与在线人数，也可录入自定义问题测试知识库。"
+                    ? "点击「推送模拟弹幕」查看六组弹幕和在线人数样例。"
                     : session?.mode === "manual"
-                      ? "共享已获授权的直播窗口，框选并核对弹幕。也可在左侧录入问题或在线人数。"
+                      ? "点击「实时弹幕」旁的「识别弹幕」，共享本机窗口并框选弹幕区。每次识别一帧，核对后提交。"
                       : "仅显示授权流事件。请在本场记录中核对连接状态。"}{" "}
                 </p>
               </Card>

@@ -99,7 +99,7 @@ export function Rooms({
                 <div className="notice">
                   {checked.authorized
                     ? "已配置授权映射，启动后等待首条事件。"
-                    : "房间号格式有效。此工作区尚未绑定 DyHub 授权源，可用窗口识别或模拟验收。"}{" "}
+                    : "房间号格式有效，尚未绑定 DyHub 数据源。可选「窗口识别」，再点「开始记录」。"}{" "}
                   <a
                     target="_blank"
                     rel="noreferrer"
@@ -121,10 +121,15 @@ export function Rooms({
               <label>
                 数据来源
                 <select value={mode} onChange={(e) => setMode(e.target.value)}>
-                  <option value="manual">人工记录</option>
+                  <option value="manual">窗口识别</option>
                   <option value="demo">模拟验收</option>
                   <option value="dyhub" disabled={!checked?.authorized}>
-                    DyHub 授权直播流{checked?.authorized ? "" : "（待授权）"}
+                    DyHub 授权直播流
+                    {checked?.authorized
+                      ? ""
+                      : checked
+                        ? "（未绑定）"
+                        : "（请先检查接入）"}
                   </option>
                 </select>
               </label>
@@ -132,7 +137,7 @@ export function Rooms({
                 {mode === "demo"
                   ? "模拟弹幕与在线人数会独立保存。"
                   : mode === "manual"
-                    ? "在工作台手动录入咨询和在线人数。开启记录只操作本系统。"
+                    ? "开始记录后，在「实时弹幕」旁点击「识别弹幕」。请在能看到弹幕的电脑上操作。"
                     : "收到首条授权事件后显示来源状态。"}
               </small>
               <Button
