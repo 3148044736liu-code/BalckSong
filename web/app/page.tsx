@@ -1,7 +1,9 @@
 "use client";
+import { Archive, FollowUp } from "@/components/tide/archive";
+import type { NextPlan } from "@/lib/workspace";
 import { Rooms, Timeline } from "@/components/tide/rooms";
 import { Library } from "@/components/tide/library";
-import { useWorkspace, modes } from "@/lib/workspace";
+import { useWorkspace, modes, date } from "@/lib/workspace";
 import { RiVideoAddLine, RiBookOpenLine } from "@remixicon/react";
 import { useState } from "react";
 import {
@@ -37,6 +39,16 @@ export default function Home() {
   const feed = useDanmaku();
   const w = useWorkspace();
   const current = w.session && !w.session.ended ? w.session : null;
+  const [archiveId, chooseArchive] = useState("");
+  const archives = w.data.sessions.filter((s) => s.ended);
+  const archive = archives.find((s) => s.id === archiveId) ?? archives[0];
+  const [draft, editDraft] = useState<NextPlan>();
+  const plan = draft ?? w.data.plan;
+  const [prepared, prepare] = useState<{
+    room: string;
+    title: string;
+    key: string;
+  }>();
   const [page, setPage] = useState(1);
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
@@ -57,6 +69,32 @@ export default function Home() {
     if (next !== page) collapse(next === 1);
     setPage(next);
   }
+  function showArchive(id: string) {
+    chooseArchive(id);
+    navigate(2);
+  }
+  async function savePlan(start: boolean) {
+    if (!plan) return;
+    if (draft) {
+      const ok = await w.act("savePlan", { ...draft, source: draft.source.id });
+      if (!ok) return;
+      editDraft(undefined);
+    }
+    if (start) {
+      if (w.active) {
+        w.fail("计划已保存。请先结束当前场次，再准备新场次。");
+        return;
+      }
+      prepare({
+        room: plan.source.room,
+        title: plan.title.trim(),
+        key: crypto.randomUUID(),
+      });
+      navigate(3);
+    }
+  }
+  const source =
+    page === 2 ? (archive ?? current) : page === 1 ? current : plan?.source;
   return (
     <div className="workspace" data-compact={collapsed}>
       <nav aria-label="主导航">
@@ -94,7 +132,7 @@ export default function Home() {
             <b>{tabs[page][0]}</b>
             {page < 3 && (
               <span className="demo">
-                {current && page !== 0 ? modes[current.mode] : "模拟演示"}
+                {source ? modes[source.mode] : "模拟演示"}
               </span>
             )}
             {page === 1 && (
@@ -107,17 +145,19 @@ export default function Home() {
               </Button>
             )}
             <div className="account">
-              {page < 3 && (
-                <Assistant
-                  feed={feed}
-                  w={current && page !== 0 ? w : undefined}
-                  page={page}
-                  selected={selected}
-                  stage={stage}
-                />
-              )}
+              {page < 3 &&
+                !(page === 2 && archive) &&
+                !(page === 0 && plan) && (
+                  <Assistant
+                    feed={feed}
+                    w={current && page !== 0 ? w : undefined}
+                    page={page}
+                    selected={selected}
+                    stage={stage}
+                  />
+                )}
               <RiStore2Line size={18} />
-              {current || page >= 3 ? "我的工作区" : "海屿露营地"}
+              {source || page >= 3 ? "我的工作区" : "海屿露营地"}
               <span className="avatar">林</span>
             </div>
           </div>
@@ -130,16 +170,35 @@ export default function Home() {
             </div>
           )}
           <div hidden={page !== 3}>
-            <Rooms w={w} enter={enter} library={() => navigate(4)} />
+            <Rooms
+              key={prepared?.key ?? "default"}
+              prepared={prepared}
+              review={showArchive}
+              w={w}
+              enter={enter}
+              library={() => navigate(4)}
+            />
           </div>
           <div hidden={page !== 4}>
             <Library w={w} />
           </div>
           <div hidden={page !== 0}>
-            <Plan
-              {...{ title, setTitle, experiment }}
-              start={() => navigate(1)}
-            />
+            {plan ? (
+              <FollowUp
+                draft={plan}
+                change={editDraft}
+                prepare={() => savePlan(true)}
+                save={() => savePlan(false)}
+                saved={!draft}
+                busy={w.busy}
+                back={() => showArchive(plan.source.id)}
+              />
+            ) : (
+              <Plan
+                {...{ title, setTitle, experiment }}
+                start={() => navigate(1)}
+              />
+            )}
           </div>
           <div hidden={page !== 1}>
             <Live
@@ -148,6 +207,7 @@ export default function Home() {
               w={current ? w : undefined}
               finish={() => {
                 choose(0);
+                chooseArchive(current?.id ?? "");
                 navigate(3);
               }}
               {...{ title, selected, choose, stage, select }}
@@ -156,7 +216,40 @@ export default function Home() {
             />
           </div>
           <div hidden={page !== 2}>
-            {current ? (
+            {page === 2 && archive ? (
+              <>
+                <div className="archive-select">
+                  <label>
+                    复盘场次
+                    <select
+                      value={archive.id}
+                      onChange={(e) => chooseArchive(e.target.value)}
+                    >
+                      {archives.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title} · {modes[s.mode]} · {date(s.started)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    onClick={() => navigate(3)}
+                  >
+                    历史记录
+                  </Button>
+                </div>
+                <Archive
+                  key={archive.id}
+                  session={archive}
+                  plan={(next) => {
+                    editDraft({ ...next, revision: w.data.plan?.revision });
+                    navigate(0);
+                  }}
+                />
+              </>
+            ) : current ? (
               <Timeline w={w} />
             ) : (
               <Review

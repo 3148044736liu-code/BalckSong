@@ -41,7 +41,16 @@ export type Entry = {
     answered: boolean;
   };
 };
+export type NextPlan = {
+  source: Pick<Session, "id" | "title" | "mode" | "room" | "started">;
+  title: string;
+  opening: string;
+  test: string;
+  check: string;
+  revision?: string;
+};
 type Snapshot = {
+  plan: NextPlan | null;
   workspace: string;
   items: Item[];
   sessions: Session[];
@@ -63,7 +72,10 @@ export const date = (value: string) =>
   new Date(value).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai" }) +
   " " +
   time(value);
-async function api(action: string, params: Record<string, unknown> = {}) {
+export async function api(
+  action: string,
+  params: Record<string, unknown> = {},
+) {
   const res = await fetch("/tide-copilot/api/workspace", {
     method: "POST",
     cache: "no-store",
@@ -80,6 +92,7 @@ async function api(action: string, params: Record<string, unknown> = {}) {
 export function useWorkspace() {
   const [data, set] = useState<Snapshot>({
     workspace: "",
+    plan: null,
     items: [],
     sessions: [],
     events: [],

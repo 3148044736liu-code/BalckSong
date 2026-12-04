@@ -25,3 +25,5 @@
 ## 窗口文字识别
 
 components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR 和停止共享。scripts/ocr.mjs 在预览构建中从锁定依赖复制浏览器 worker、WASM 和简体中文模型。Tesseract.js-data 的 chi_sim 包为 MIT，Tesseract.js、Core 及上游 tessdata 的授权见上游 Apache-2.0 许可及随包声明。禁止提交二进制副本或上传屏幕帧。pnpm 显式关闭 Tesseract.js 的捐赠提示安装脚本。
+
+归档复盘与下一场策划复用 components/tide/archive.tsx、AudienceChart、BoardUI Button 和既有工作台布局。图表按样本序号定位同秒内的多个事件，时间使用北京时间。历史数据和默认回放样例各有来源标识。

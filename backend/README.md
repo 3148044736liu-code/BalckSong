@@ -62,3 +62,20 @@ systemd 设置 RuntimeDirectory 和 0700 权限，TIDE_HUB_SOCKET 指向其下�
 type 为 chat、room 或 roomStatus。房间人数为 data.total 非负整数，状态为 data.status（live、connecting、closed、error、stopped）。202 仅表示已提交分发，事务结果以工作区为准。400 格式或房间错误，409 尚无订阅，413 超出限制，415 类型错误，503 未配置。生产端应保留稳定事件 ID，断连时自行缓存并按场次补传。服务端会忽略开播前旧消息，订阅断线至多重试五次。
 
 在隔离库运行 TIDE_DB=tide_copilot_test node hub.test.mjs。合成数据覆盖真实分发器、工作区授权、跨房拒绝、重复事件、零在线、知识库命中和归档停止。平台评论采集需独立授权验证。
+
+## 归档复盘与计划
+
+新库在 schema.sql 后执行 next_plans.sql，已有库先做 pg_dump 备份，用管理员角色在目标库执行 next_plans.sql。旧版本回退保留新增表。集成测试先在独立库执行上述脚本，随后执行 TIDE_DB=tide_copilot_test node workspace.test.mjs 和 node --test report.test.mjs。
+
+沿用同源 /workspace 与上方 call 函数。report 传本工作区已归档的 session UUID。返回 session、comments 弹幕数、questions 咨询数（排除普通互动）、answered 已答咨询、samples 在线采样总数、series 曲线、peak 与 low 数组索引（缺失为 -1）、pending 前 20 条未答、intents 分类计数、matches 前 5 个知识库匹配项和 stages 已标记环节统计。按发生时间和事件序号遍历整场，曲线等间隔抽样并保留峰谷和最后一点，最多 183 点。at 为毫秒时间戳，comment 为前后 60 秒内最近一条弹幕。阶段以主播标记为准，平均在线取样本算术均值。关联度提示采用规则，数据缺失显示空值。
+
+savePlan 传唯一 request、参考场次 source、title（1–80 字符）、opening、test、check（各 1–400 字符）。首次省略 revision，更新必须使用已加载版本的 revision。工作区快照的 plan 为 null 或含上述四个文本字段、参考场次摘要 source 和版本 revision 的对象。重复提交复用 request。归属、场次状态或编辑冲突返回 400，刷新后核对再编辑。
+
+```js
+const state = await (await call({action:'open'})).json()
+const archive = state.sessions.find(s=>s.ended)
+if (archive) {
+  const report = await (await call({action:'report',session:archive.id})).json()
+  console.log(report.samples, report.questions)
+}
+```

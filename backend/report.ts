@@ -1,0 +1,144 @@
+import type { PoolClient } from "pg";
+
+type Comment = { at: number; text: string; intent: string; answered: boolean };
+type Point = {
+  at: number;
+  online: number;
+  stage: number | null;
+  index: number;
+  comment?: Comment;
+};
+type Sample = {
+  at: Date;
+  kind: string;
+  answered: boolean;
+  payload: {
+    stage: number;
+    intent: string;
+    content: string;
+    online: number;
+    reference?: string;
+  };
+  total: number;
+};
+
+function increment(counts: Map<string, number>, key: string) {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+function sorted(counts: Map<string, number>) {
+  return [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => ({ name, count }));
+}
+
+// Read an immutable archive in event time order. Keep the full-session extrema
+// and a bounded set of samples so the live feed's 500-event limit never skews totals.
+export async function buildReport(c: PoolClient, session: string) {
+  const intents = new Map<string, number>();
+  const products = new Map<string, number>();
+  const stages = new Map<
+    number,
+    { stage: number; samples: number; sum: number; questions: number }
+  >();
+  const pending: Comment[] = [];
+  const points: Point[] = [];
+  let peak: Point | undefined, low: Point | undefined, last: Point | undefined;
+  let previous: Comment | undefined;
+  let stage: number | null = null;
+  let comments = 0,
+    questions = 0,
+    answered = 0,
+    samples = 0;
+  let waiting = new Set<Point>();
+  await c.query(
+    `DECLARE history NO SCROLL CURSOR FOR
+ SELECT occurred AS at,kind,answered,payload,
+ (count(*) FILTER (WHERE kind='room') OVER ())::int AS total
+ FROM events WHERE session_id=$1 AND kind IN ('stage','room','chat')
+ ORDER BY occurred,seq`,
+    [session],
+  );
+  for (;;) {
+    const { rows } = await c.query<Sample>("FETCH FORWARD 512 FROM history");
+    if (!rows.length) break;
+    for (const row of rows) {
+      const p = row.payload;
+      const at = row.at.getTime();
+      if (row.kind === "stage") {
+        stage = p.stage;
+        if (!stages.has(stage))
+          stages.set(stage, { stage, samples: 0, sum: 0, questions: 0 });
+        continue;
+      }
+      const group = stage === null ? undefined : stages.get(stage);
+      if (row.kind === "chat") {
+        comments++;
+        const comment = {
+          at,
+          text: p.content,
+          intent: p.intent,
+          answered: row.answered,
+        };
+        for (const point of waiting) {
+          const distance = at - point.at;
+          if (
+            distance <= 60000 &&
+            (!point.comment || distance < point.at - point.comment.at)
+          )
+            point.comment = comment;
+        }
+        waiting.clear();
+        previous = comment;
+        if (p.intent === "互动") continue;
+        questions++;
+        if (group) group.questions++;
+        increment(intents, p.intent);
+        if (p.reference)
+          increment(products, p.reference.split(" · 商家确认 · ")[0]);
+        if (row.answered) answered++;
+        else if (pending.length < 20) pending.push(comment);
+        continue;
+      }
+      const point: Point = { at, online: p.online, stage, index: samples++ };
+      if (group) {
+        group.samples++;
+        group.sum += p.online;
+      }
+      if (previous && at - previous.at <= 60000) point.comment = previous;
+      if (!peak || p.online > peak.online) peak = point;
+      if (!low || p.online < low.online) low = point;
+      waiting.add(point);
+      last = point;
+      if (point.index % Math.ceil(row.total / 180) === 0) points.push(point);
+    }
+    // Only retained points need the next chat for comparison.
+    waiting = new Set(
+      [...points, peak, low, last].filter(
+        (p): p is Point => !!p && waiting.has(p),
+      ),
+    );
+  }
+  await c.query("CLOSE history");
+  const series = [...new Set([...points, peak, low, last])]
+    .filter((p): p is Point => !!p)
+    .sort((a, b) => a.index - b.index);
+  return {
+    session,
+    comments,
+    questions,
+    answered,
+    samples,
+    series,
+    peak: peak ? series.indexOf(peak) : -1,
+    low: low ? series.indexOf(low) : -1,
+    pending,
+    intents: sorted(intents),
+    matches: sorted(products).slice(0, 5),
+    stages: [...stages.values()].map(({ stage, samples, sum, questions }) => ({
+      stage,
+      samples,
+      questions,
+      average: samples ? Math.round(sum / samples) : null,
+    })),
+  };
+}

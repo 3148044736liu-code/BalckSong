@@ -450,6 +450,19 @@ export function Live({
                 </small>
                 {points.length > 1 && <AudienceChart points={points} />}
               </Card>
+              {w.data.plan &&
+                session?.room === w.data.plan.source.room &&
+                session.title === w.data.plan.title && (
+                  <Card label="本场计划" icon={<RiTimeLine />} expanded={false}>
+                    <small>
+                      参考 · {modes[w.data.plan.source.mode]} ·{" "}
+                      {w.data.plan.source.title}
+                    </small>
+                    <blockquote>{w.data.plan.opening}</blockquote>
+                    <p>{w.data.plan.test}</p>
+                    <p>{w.data.plan.check}</p>
+                  </Card>
+                )}
               <Card label="记录方式" icon={<RiSparkling2Fill />}>
                 {w && session?.mode === "manual" && (
                   <ScreenReader

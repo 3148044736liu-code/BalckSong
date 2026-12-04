@@ -79,7 +79,46 @@ try {
   assert.equal(m.events[2].payload.online, 0);
   await a("remove", { id });
   assert.equal((await a("read")).items.length, 0);
+  await a("report", { session: s2 }, 400);
+  await a("stage", { session: s2, stage: 3 });
+  await a("note", { session: s2, online: "17" });
+  await a("note", { session: s2, content: "怎么预约？" });
+  await a("note", { session: s2, content: "你好" });
   await a("end", { session: s2 });
+  await b("report", { session: s2 }, 400);
+  const draft = {
+    source: s2,
+    title: "下场测试",
+    opening: "开场",
+    test: "对比",
+    check: "确认",
+  };
+  await b("savePlan", draft, 400);
+  const saved = (await a("savePlan", draft)).plan;
+  assert.equal(saved.source.id, s2);
+  assert.equal((await b("read")).plan, null);
+  await a("savePlan", draft, 400);
+  await a("savePlan", { ...draft, title: "新主题", revision: saved.revision });
+  assert.equal((await a("open")).plan.title, "新主题");
+  console.log("PASS plans, ownership, conflict, reload");
+  const report = await a("report", { session: s2 });
+  assert.equal(report.samples, 2);
+  assert.equal(report.comments, 3);
+  assert.equal(report.questions, 2);
+  assert.equal(report.series[report.low].online, 0);
+  assert.equal(report.series[report.peak].stage, 3);
+  assert.equal(report.stages[0].average, 17);
+  assert.equal(report.pending.length, 2);
+  const demo = await a("report", { session: s });
+  assert.equal(demo.answered, 1);
+  assert.equal(demo.matches[0].name, "双人套餐");
+  const empty = (await a("start", { ...create, request: crypto.randomUUID() }))
+    .view;
+  await a("end", { session: empty });
+  assert.equal((await a("report", { session: empty })).peak, -1);
+  console.log(
+    "PASS reports, stage evidence, empty, active, isolation, answered, matches",
+  );
   console.log(
     "PASS room, session, idempotency, ownership, materials, expiry, reply, history, actions, zero metrics",
   );

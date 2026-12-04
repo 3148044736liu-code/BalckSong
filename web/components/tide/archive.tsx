@@ -1,0 +1,415 @@
+import { useState, useEffect } from "react";
+import {
+  RiPulseLine,
+  RiFocus3Line,
+  RiChat3Line,
+  RiArrowRightLine,
+  RiSparkling2Fill,
+  RiTimeLine,
+} from "@remixicon/react";
+import { Button } from "@/components/base/buttons/button";
+import { date, modes, time, api, type Session } from "@/lib/workspace";
+import { stages } from "@/lib/demo";
+import { AudienceChart } from "./audience-chart";
+
+type Comment = { at: number; text: string; intent: string; answered: boolean };
+type Count = { name: string; count: number };
+type Report = {
+  session: string;
+  comments: number;
+  questions: number;
+  answered: number;
+  samples: number;
+  peak: number;
+  low: number;
+  series: {
+    at: number;
+    online: number;
+    stage: number | null;
+    comment?: Comment;
+    index: number;
+  }[];
+  intents: Count[];
+  matches: Count[];
+  pending: Comment[];
+  stages: {
+    stage: number;
+    samples: number;
+    average: number | null;
+    questions: number;
+  }[];
+};
+import type { NextPlan } from "@/lib/workspace";
+const clock = (at: number) => time(new Date(at).toISOString());
+function nextPlan(source: Session, r: Report): NextPlan {
+  const topic = r.intents[0]?.name;
+  const peak = r.series[r.peak];
+  const scene =
+    peak?.stage != null && r.samples > 1 && peak.online > r.series[r.low].online
+      ? stages[peak.stage][1]
+      : null;
+  const focus = topic ? topic + "答疑" : "到店体验";
+  return {
+    source,
+    title: source.title.slice(0, 64) + " · " + focus,
+    opening: topic
+      ? "今天先聊上次有朋友问到的" +
+        topic +
+        "问题。准备来荣山寮的朋友，最想先确认哪一点？"
+      : "准备来荣山寮的朋友，你想先看现场环境，还是先了解怎么到店？",
+    test: scene
+      ? "把「" +
+        scene +
+        "」放进前十分钟，在相同时间点记录在线人数，和上一场对比。"
+      : topic
+        ? "开播前三分钟先讲" + topic + "，对比两场相同主题的未答咨询占比。"
+        : "开场邀请观众二选一，每五分钟记录在线人数和咨询量，建立对照。",
+    check: r.pending.length
+      ? "提前准备" + r.pending[0].intent + "答复，核对有效期和适用条件。"
+      : "核对在售项目和预约规则，收尾前清点待答咨询。",
+  };
+}
+export function Archive({
+  session,
+  plan,
+}: {
+  session: Session;
+  plan: (draft: NextPlan) => void;
+}) {
+  const [report, set] = useState<Report>();
+  const [error, fail] = useState("");
+  const [retry, again] = useState(0);
+  const [selected, pick] = useState<number>();
+  useEffect(() => {
+    let active = true;
+    fail("");
+    api("report", { session: session.id })
+      .then((res) => res.json())
+      .then((data) => {
+        if (active) set(data);
+      })
+      .catch((e) => {
+        if (active) fail(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.id, retry]);
+  if (error)
+    return (
+      <div className="notice" role="alert">
+        {error}
+        <Button onClick={() => again(retry + 1)}>重试</Button>
+      </div>
+    );
+  if (!report || report.session !== session.id)
+    return (
+      <div role="status" className="panel">
+        正在读取整场记录…
+      </div>
+    );
+  const r = report;
+  const draft = nextPlan(session, r);
+  const index = selected ?? r.peak;
+  const point = r.series[index];
+  const peak = r.series[r.peak],
+    low = r.series[r.low];
+  const labels = r.series.map((p) => clock(p.at));
+  const trend = r.series.map((p, i) => ({
+    minute: i,
+    time:
+      labels[i - 1] === labels[i] || labels[i + 1] === labels[i]
+        ? labels[i] + " · " + (p.index + 1)
+        : labels[i],
+    stage: p.stage ?? 0,
+    online: p.online,
+  }));
+  const unanswered = r.questions - r.answered;
+  const metrics = [
+    ["在线峰值", peak?.online ?? "—"],
+    ["在线低谷", low?.online ?? "—"],
+    ["弹幕总数", r.comments],
+    ["咨询条数", r.questions],
+    ["未答咨询", unanswered],
+  ];
+  return (
+    <div className="archive">
+      <div className="heading">
+        <h1>本场表现</h1>
+        <span>
+          {date(session.started)} – {date(session.ended!)} ·{" "}
+          {modes[session.mode]}
+        </span>
+        <Button
+          className="ml-auto"
+          trailingIcon={RiArrowRightLine}
+          onClick={() => plan(draft)}
+        >
+          带入下一场策划
+        </Button>
+      </div>
+      <section className="panel summary">
+        {metrics.map(([label, value]) => (
+          <div key={label}>
+            {label}
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </section>
+      <div className="review-grid">
+        <div className="stack">
+          <section className="panel history">
+            <div className="between">
+              <h2>
+                <RiPulseLine />
+                在线人数趋势
+              </h2>
+              {peak && (
+                <div className="row">
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    onClick={() => pick(r.peak)}
+                  >
+                    峰值 {trend[r.peak].time}
+                  </Button>
+                  {peak.online !== low.online && (
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onClick={() => pick(r.low)}
+                    >
+                      低谷 {trend[r.low].time}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+            {!point ? (
+              <div className="empty">本场缺少在线人数记录，无法比较峰谷。</div>
+            ) : (
+              <>
+                {trend.length > 1 && (
+                  <AudienceChart points={trend} minute={index} onPick={pick} />
+                )}
+                <small>
+                  按采样顺序显示 {trend.length} / {r.samples} 个点
+                  {r.samples === 1 ? "，仅一个样本，无法判断趋势" : ""}
+                </small>
+                <div className="evidence" aria-live="polite">
+                  <h2>
+                    <RiFocus3Line />
+                    {trend[index].time} ·{" "}
+                    {point.stage === null
+                      ? "环节未标记"
+                      : stages[point.stage][1]}
+                    <span>{point.online} 人在线</span>
+                  </h2>
+                  <p>
+                    {point.comment
+                      ? "最近弹幕 · " +
+                        clock(point.comment.at) +
+                        "　" +
+                        point.comment.text
+                      : "前后 60 秒内没有弹幕记录"}
+                  </p>
+                  <p>
+                    {point.comment && point.stage !== null
+                      ? "推测 · 置信度低　该环节与「" +
+                        point.comment.intent +
+                        "」弹幕在时间上接近，可在下场复测。"
+                      : "缺少同期弹幕或环节标记，暂无法判断关联。"}
+                  </p>
+                </div>
+              </>
+            )}
+          </section>
+          <section className="panel">
+            <h2>
+              <RiTimeLine />
+              环节表现
+            </h2>
+            {r.stages.length ? (
+              <table>
+                <thead>
+                  <tr>
+                    <th>已标记环节</th>
+                    <th>采样点</th>
+                    <th>平均在线</th>
+                    <th>咨询</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {r.stages.map((s) => (
+                    <tr key={s.stage}>
+                      <td>{stages[s.stage][1]}</td>
+                      <td>{s.samples}</td>
+                      <td>{s.average ?? "—"}</td>
+                      <td>{s.questions}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p>本场未切换环节。下场讲解前可在流程栏标记环节。</p>
+            )}
+            <small>
+              按各环节内的在线样本取算术平均。缺少主播转写、曝光、停留和订单数据。
+            </small>
+          </section>
+        </div>
+        <aside>
+          <section className="panel">
+            <h2>
+              <RiChat3Line />
+              观众在问什么
+            </h2>
+            {!r.questions && <p>暂无咨询，普通互动 {r.comments} 条。</p>}
+            {r.intents.map((i) => (
+              <div key={i.name} className="demand">
+                {i.name}
+                <div>
+                  <i
+                    style={{
+                      width: (i.count / r.intents[0].count) * 100 + "%",
+                    }}
+                  />
+                </div>
+                <b>{i.count}</b>
+              </div>
+            ))}
+            {r.matches.length > 0 && (
+              <p>
+                知识库命中 ·{" "}
+                {r.matches
+                  .map((i) => i.name + " " + i.count + " 次")
+                  .join("、")}
+              </p>
+            )}
+          </section>
+          <section className="panel tint">
+            <h2>
+              <RiSparkling2Fill />
+              下一场建议
+            </h2>
+            <h3>{r.intents[0] ? r.intents[0].name + "答疑" : "到店体验"}</h3>
+            <p>{draft.test}</p>
+            <p>{draft.check}</p>
+            <small>按整场记录生成 · 规则分析</small>
+          </section>
+          <section className="panel">
+            <h2>未答咨询 · {unanswered}</h2>
+            {!unanswered && (
+              <p>
+                {r.questions ? "已标记全部咨询为已答。" : "暂无待处理问题。"}
+              </p>
+            )}
+            {r.pending.map((q, i) => (
+              <p key={i}>
+                <small>
+                  {clock(q.at)} · {q.intent}
+                </small>
+                <br />
+                {q.text}
+              </p>
+            ))}
+            {unanswered > r.pending.length && (
+              <small>按时间顺序显示前 {r.pending.length} 条</small>
+            )}
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+export function FollowUp({
+  draft,
+  change,
+  prepare,
+  back,
+  save,
+  busy,
+  saved,
+}: {
+  draft: NextPlan;
+  change: (next: NextPlan) => void;
+  prepare: () => void;
+  back: () => void;
+  save: () => void;
+  busy: boolean;
+  saved: boolean;
+}) {
+  const { source } = draft;
+  return (
+    <div className="archive">
+      <div className="heading">
+        <h1>下一场策划</h1>
+        <span>
+          {modes[source.mode]} · {date(source.started)}
+        </span>
+        <Button className="ml-auto" variant="secondary" onClick={back}>
+          回看复盘
+        </Button>
+        <Button disabled={busy || saved} variant="secondary" onClick={save}>
+          {saved ? "计划已保存" : "保存计划"}
+        </Button>
+        <Button disabled={busy} onClick={prepare}>
+          准备新场次
+        </Button>
+      </div>
+      <div className="plan-grid">
+        <section className="panel stack">
+          <h2>
+            <RiTimeLine />
+            执行计划
+          </h2>
+          <label>
+            直播主题
+            <input
+              disabled={busy}
+              value={draft.title}
+              maxLength={80}
+              onChange={(e) => change({ ...draft, title: e.target.value })}
+            />
+          </label>
+          {(
+            [
+              ["opening", "开场 · 0–3 分钟"],
+              ["test", "重点验证 · 3–10 分钟"],
+              ["check", "答疑准备与收尾"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <textarea
+                rows={3}
+                disabled={busy}
+                value={draft[key]}
+                maxLength={400}
+                onChange={(e) => change({ ...draft, [key]: e.target.value })}
+              />
+            </label>
+          ))}
+        </section>
+        <aside>
+          <section className="panel tint">
+            <h2>参考场次</h2>
+            <h3>{source.title}</h3>
+            <p>房间 {source.room}</p>
+            <p>
+              上场于 {time(source.started)}{" "}
+              开播。单场数据不足以判断最佳开播时间。
+            </p>
+          </section>
+          <section className="panel">
+            <h2>场次准备</h2>
+            <p>
+              准备新场次时会带入房间号和主题。保存后可在本工作区继续编辑，同房间、同主题开播后可在直播页展开计划。
+            </p>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

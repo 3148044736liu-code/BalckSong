@@ -185,3 +185,95 @@
   border: 1px solid #cfdcec;
   border-radius: 8px;
 }
+.archive-select,
+.archive-select label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.archive-select {
+  margin: 20px 0 0;
+  justify-content: space-between;
+}
+.archive-select label {
+  white-space: nowrap;
+}
+.archive-select select,
+.archive :is(input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 12px;
+  background: white;
+}
+.archive-select select {
+  max-width: min(58vw, 620px);
+  text-overflow: ellipsis;
+}
+.archive :is(input, textarea) {
+  width: 100%;
+  resize: vertical;
+}
+.archive :is(.heading, .between, .row) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.archive :is(aside, .review-grid, .stack) {
+  align-content: start;
+  align-items: stretch;
+}
+.archive :is(p, h3, span) {
+  overflow-wrap: anywhere;
+}
+.archive table {
+  width: 100%;
+  margin: 12px 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.archive :is(th, td) {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.archive :is(th, td):first-child {
+  text-align: left;
+}
+.archive p,
+.archive .history > small {
+  display: block;
+  margin-top: 12px;
+}
+.archive .history .between {
+  justify-content: space-between;
+}
+.archive .stack {
+  min-width: 0;
+}
+@media (max-width: 650px) {
+  .archive-select {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .archive .heading {
+    height: auto;
+  }
+  .archive table {
+    font-size: 13px;
+  }
+}
+
+.archive .stack {
+  margin-top: 0;
+}
+.archive .review-grid {
+  align-items: start;
+}
+.archive .heading span {
+  max-width: 100%;
+}
+.archive .history .between {
+  row-gap: 12px;
+}

@@ -1,3 +1,4 @@
+import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -209,6 +210,28 @@ async function mutate(
     [owner, request],
   );
   if (!saved.rowCount) return;
+  if (b.action === "savePlan") {
+    const source = uuid(b.source);
+    const archive = await c.query(
+      "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NOT NULL",
+      [source, owner],
+    );
+    check(archive.rowCount, "参考场次不可用");
+    const draft = {
+      title: field(b.title, 80),
+      opening: field(b.opening, 400),
+      test: field(b.test, 400),
+      check: field(b.check, 400),
+    };
+    const result = await c.query(
+      `INSERT INTO next_plans(owner,source,draft,revision) VALUES($1,$2,$3,$4)
+    ON CONFLICT(owner) DO UPDATE SET source=excluded.source,draft=excluded.draft,revision=excluded.revision
+    WHERE next_plans.revision=$5`,
+      [owner, source, draft, request, b.revision ? uuid(b.revision) : null],
+    );
+    check(result.rowCount, "计划已在其他页面更新，请刷新后重试");
+    return;
+  }
   if (b.action === "save") return saveItem(c, owner, b);
   if (b.action === "remove") {
     const result = await c.query(
@@ -376,6 +399,15 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
   }
   return {
     workspace: owner,
+    plan:
+      (
+        await c.query(
+          `SELECT p.draft || jsonb_build_object('revision',p.revision,'source',jsonb_build_object(
+    'id',s.id,'room',s.room,'mode',s.mode,'title',s.title,'started',s.started)) AS plan
+    FROM next_plans p JOIN sessions s ON p.source=s.id AND s.owner=p.owner WHERE p.owner=$1`,
+          [owner],
+        )
+      ).rows[0]?.plan ?? null,
     sessions,
     events,
     items: await catalog(c, owner),
@@ -429,6 +461,15 @@ export async function workspace(
       ).rows[0];
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
+      if (b.action === "report") {
+        const id = uuid(b.session);
+        const archive = await c.query(
+          "SELECT 1 FROM sessions WHERE owner=$1 AND id=$2 AND ended IS NOT NULL",
+          [owner, id],
+        );
+        check(archive.rowCount, "只能复盘自己已结束的场次");
+        return { data: await buildReport(c, id) };
+      }
       if (b.action === "file") {
         const file = (
           await c.query(
@@ -485,7 +526,7 @@ export async function workspace(
 }
 export async function databaseReady() {
   try {
-    await db.query("SELECT 1 FROM sessions LIMIT 1");
+    await db.query("SELECT 1 FROM sessions, next_plans LIMIT 0");
     return true;
   } catch {
     return false;

@@ -13,16 +13,21 @@ export function Rooms({
   w,
   enter,
   library,
+  review,
+  prepared,
 }: {
   w: Workspace;
   enter: () => void;
   library: () => void;
+  review: (id: string) => void;
+  prepared?: { room: string; title: string };
 }) {
   const { act, busy, data, active, session, probe } = w;
-  const [room, setRoom] = useState("");
+  const [room, setRoom] = useState(prepared?.room ?? "");
   const [mode, setMode] = useState("manual");
-  const [title, setTitle] = useState("荣山寮直播");
+  const [title, setTitle] = useState(prepared?.title ?? "荣山寮直播");
   const [show, setShow] = useState(false);
+  const latest = data.sessions.find((s) => s.ended);
   const checked = probe?.room === room.trim() ? probe : null;
   async function open(id: string, historical: boolean) {
     if (await act("read", { view: id })) {
@@ -144,6 +149,16 @@ export function Rooms({
           <h2>
             <RiHistoryLine />
             历史场次
+            {latest && !show && (
+              <Button
+                size="small"
+                className="ml-auto"
+                variant="secondary"
+                onClick={() => review(latest.id)}
+              >
+                最近一场复盘
+              </Button>
+            )}
           </h2>
           {!data.sessions.length && (
             <div className="empty">
@@ -168,7 +183,12 @@ export function Rooms({
           ))}
         </section>
       </div>
-      {show && session?.ended && <Timeline w={w} />}
+      {show && session?.ended && (
+        <>
+          <Button onClick={() => review(session.id)}>查看完整复盘</Button>
+          <Timeline w={w} />
+        </>
+      )}
       <p className="footnote">
         工作区 ID <code>{data.workspace}</code> ·
         数据保存在服务器，当前浏览器凭证有效期 30

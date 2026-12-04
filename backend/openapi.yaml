@@ -50,11 +50,16 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, probe, save, remove, file, start, note, step, answer, stage, end]}
+                action: {enum: [open, read, report, savePlan, probe, save, remove, file, start, note, step, answer, stage, end]}
                 request: {type: string, format: uuid, description: 写入必填}
                 id: {type: string, format: uuid}
                 session: {type: string, format: uuid}
                 view: {type: string, format: uuid}
+                source: {type: string, format: uuid}
+                revision: {type: string, format: uuid}
+                opening: {type: string, minLength: 1, maxLength: 400}
+                test: {type: string, minLength: 1, maxLength: 400}
+                check: {type: string, minLength: 1, maxLength: 400}
                 room: {type: string, pattern: '^[0-9]{1,24}$'}
                 title: {type: string, maxLength: 80}
                 mode: {enum: [manual, demo, dyhub]}
@@ -73,13 +78,14 @@ paths:
                 removeFile: {type: boolean, default: false}
       responses:
         '200':
-          description: 工作区快照、接入检查或附件
+          description: 工作区快照、场次报告、接入检查或附件
           content:
             application/json:
               schema:
                 oneOf:
-                  - {type: object, required: [workspace, sessions, events, items, view, configured]}
+                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan]}
                   - {type: object, required: [room, authorized]}
+                  - {type: object, required: [session, comments, questions, answered, samples, series, peak, low, pending, intents, matches, stages]}
             'image/*': {schema: {type: string, format: binary}}
             application/pdf: {schema: {type: string, format: binary}}
             video/mp4: {schema: {type: string, format: binary}}
