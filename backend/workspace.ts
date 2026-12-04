@@ -1,3 +1,4 @@
+import { bindings } from "./bindings.ts";
 import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
@@ -43,12 +44,7 @@ function room(input: unknown) {
   return digits;
 }
 function authorized(owner: string, code: string) {
-  return (
-    process.env.TIDE_OWNER === owner &&
-    process.env.TIDE_ROOM === code &&
-    !!process.env.TIDE_DYHUB_ROOM &&
-    (!!Number(process.env.TIDE_DYHUB_PORT) || !!process.env.TIDE_HUB_SOCKET)
-  );
+  return bindings().get(owner)?.room === code;
 }
 function evidence(rows: pg.QueryResultRow[], intent: string, content: string) {
   const category: Record<string, string[]> = {
@@ -268,7 +264,7 @@ async function mutate(
     if (b.mode === "dyhub")
       check(
         authorized(owner, code),
-        "此房间尚未绑定授权数据源，请选择人工记录或模拟验收。",
+        "此房间尚未绑定授权数据源，请选择窗口识别或模拟验收。",
       );
     check(
       !(
@@ -469,7 +465,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     events,
     items,
     view: current ?? null,
-    configured: owner === process.env.TIDE_OWNER ? process.env.TIDE_ROOM : null,
+    configured: bindings().get(owner)?.room ?? null,
   };
 }
 export async function workspace(
@@ -590,63 +586,63 @@ export async function databaseReady() {
   }
 }
 export async function startAuthorized() {
-  const {
-    TIDE_OWNER: owner,
-    TIDE_ROOM: roomCode,
-    TIDE_DYHUB_ROOM: roomId,
-    TIDE_DYHUB_PORT: port,
-  } = process.env;
+  const approved = bindings();
+  const port = process.env.TIDE_DYHUB_PORT;
   const target = port ? Number(port) : process.env.TIDE_HUB_SOCKET;
-  if (!owner || !roomCode || !roomId || !target) return;
+  if (!approved.size || !target) return;
   const { subscribe } = await import("./pipeline.ts");
-  let active: string | undefined;
-  let stop: (() => void) | undefined;
+  const active = new Map<string, () => void>();
   const refresh = async () => {
     try {
-      const s = (
-        await db.query(
-          "SELECT * FROM sessions WHERE owner=$1 AND room=$2 AND mode='dyhub' AND ended IS NULL",
-          [owner, roomCode],
-        )
-      ).rows[0];
-      if (s?.id !== active) {
-        stop?.();
-        active = undefined;
-        if (s) {
-          const write = (event: TideEvent) => {
-            if (Date.parse(event.timestamp) < s.started.getTime() - 1000)
-              return;
+      const sessions = await db.query(
+        "SELECT * FROM sessions WHERE owner=ANY($1::uuid[]) AND mode='dyhub' AND ended IS NULL",
+        [Array.from(approved.keys())],
+      );
+      const current = sessions.rows.filter(
+        (s) => approved.get(s.owner)?.room === s.room,
+      );
+      const liveIds = new Set(current.map((s) => s.id));
+      for (const [id, stop] of active) {
+        if (!liveIds.has(id)) {
+          stop();
+          active.delete(id);
+        }
+      }
+      for (const s of current) {
+        if (active.has(s.id)) continue;
+        const { owner, roomId } = approved.get(s.owner)!;
+        const write = (event: TideEvent) => {
+          if (Date.parse(event.timestamp) < s.started.getTime() - 1000) return;
+          void transaction(async (c) => {
+            const valid = await c.query(
+              "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NULL FOR UPDATE",
+              [s.id, owner],
+            );
+            if (valid.rowCount) await persist(c, s, event);
+          }).catch(() =>
+            console.error("authorized stream: event could not be recorded"),
+          );
+        };
+        const stop = subscribe(
+          { roomId, merchant_id: owner, session_id: s.id, simulated: false },
+          target,
+          write,
+          (status) => {
             void transaction(async (c) => {
               const valid = await c.query(
-                "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NULL FOR UPDATE",
-                [s.id, owner],
+                "SELECT 1 FROM sessions WHERE id=$1 AND ended IS NULL FOR UPDATE",
+                [s.id],
               );
-              if (valid.rowCount) await persist(c, s, event);
+              if (valid.rowCount)
+                await record(c, s, crypto.randomUUID(), "connection", {
+                  status,
+                });
             }).catch(() =>
-              console.error("authorized stream: event could not be recorded"),
+              console.error("authorized stream: status write failed"),
             );
-          };
-          stop = subscribe(
-            { roomId, merchant_id: owner, session_id: s.id, simulated: false },
-            target,
-            write,
-            (status) => {
-              void transaction(async (c) => {
-                const valid = await c.query(
-                  "SELECT 1 FROM sessions WHERE id=$1 AND ended IS NULL FOR UPDATE",
-                  [s.id],
-                );
-                if (valid.rowCount)
-                  await record(c, s, crypto.randomUUID(), "connection", {
-                    status,
-                  });
-              }).catch(() =>
-                console.error("authorized stream: status write failed"),
-              );
-            },
-          );
-          active = s.id;
-        }
+          },
+        );
+        active.set(s.id, stop);
       }
     } catch {
       console.error("authorized stream: refresh failed");

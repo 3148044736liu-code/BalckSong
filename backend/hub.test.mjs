@@ -1,3 +1,4 @@
+import { bindings } from "./bindings.ts";
 import { createApp } from "./server.ts";
 import assert from "node:assert/strict";
 import { startHub } from "./hub.ts";
@@ -11,7 +12,8 @@ const dir = await mkdtemp(tmpdir() + "/dyhub-");
 const socketPath = dir + "/hub.sock";
 const room = "123456",
   roomId = "9876543210000000123";
-const close = await startHub(socketPath, roomId);
+const second = { room: "654321", roomId: "9876543210000000124" };
+const close = await startHub(socketPath, new Set([roomId, second.roomId]));
 function send(body) {
   return new Promise((resolve, reject) => {
     const req = request(
@@ -51,7 +53,7 @@ try {
   const a = browser(),
     b = browser();
   const owner = (await a("open")).workspace;
-  await b("open");
+  const other = (await b("open")).workspace;
   delete process.env.TIDE_DYHUB_PORT;
   Object.assign(process.env, {
     TIDE_OWNER: owner,
@@ -61,6 +63,29 @@ try {
   });
   assert.equal((await a("probe", { room })).authorized, true);
   assert.equal((await b("probe", { room })).authorized, false);
+  const entries = [
+    { owner, room, roomId },
+    { owner: other, ...second },
+  ];
+  delete process.env.TIDE_OWNER;
+  delete process.env.TIDE_ROOM;
+  delete process.env.TIDE_DYHUB_ROOM;
+  process.env.TIDE_HUB_BINDINGS = JSON.stringify(entries);
+  for (const field of ["roomId", "owner", "room"]) {
+    const invalid = [entries[0], { ...entries[1], [field]: entries[0][field] }];
+    assert.throws(
+      () =>
+        bindings({
+          ...process.env,
+          TIDE_HUB_BINDINGS: JSON.stringify(invalid),
+        }),
+      /duplicate/,
+    );
+  }
+  await b("start", { room, mode: "dyhub", title: "跨店拒绝" }, 400);
+  const otherSession = (
+    await b("start", { room: second.room, mode: "dyhub", title: "第二家店" })
+  ).view;
   const chat = {
     id: "test-1",
     ts: Date.now(),
@@ -83,6 +108,12 @@ try {
   await startAuthorized();
   await wait(200);
   chat.ts = Date.now();
+  const otherChat = {
+    ...chat,
+    roomId: second.roomId,
+    data: { content: "停车在哪里" },
+  };
+  assert.equal(await send(otherChat), 202);
   assert.equal(await send({ ...chat, roomId: room }), 400);
   assert.equal(await send(chat), 202);
   assert.equal(await send(chat), 202);
@@ -103,10 +134,24 @@ try {
   assert.equal(events.filter((e) => e.kind === "chat").length, 1);
   assert.match(events.find((e) => e.kind === "chat").payload.reply, /128/);
   assert.equal(events.find((e) => e.kind === "room").payload.online, 0);
+  const otherEvents = (await b("read")).events;
+  assert.equal(otherEvents.filter((e) => e.kind === "chat").length, 1);
+  assert.equal(
+    otherEvents.some((e) => e.kind === "room"),
+    false,
+  );
+  assert.match(JSON.stringify(otherEvents), /停车在哪里/);
+  assert.doesNotMatch(JSON.stringify(events), /停车在哪里/);
   await b("read", { view: session }, 400);
   await a("end", { session });
   await wait(3300);
   assert.equal(await send(chat), 409);
+  assert.equal(await send({ ...otherChat, id: "last", ts: Date.now() }), 202);
+  await b("end", { session: otherSession });
+  await wait(3200);
+  console.log(
+    "PASS independent subscriptions, duplicate config rejection, cross-store isolation",
+  );
   console.log(
     "PASS private DyHub dispatch -> WebSocket -> PG -> workspace, authorized mapping, dedupe, isolation, zero, knowledge, stop",
   );

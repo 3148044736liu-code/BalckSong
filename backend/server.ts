@@ -1,3 +1,4 @@
+import { bindings } from "./bindings.ts";
 import { startHub } from "./hub.ts";
 import { workspace, databaseReady, startAuthorized } from "./workspace.ts";
 import { createServer } from "node:http";
@@ -102,11 +103,8 @@ export function createApp(interval = 4000) {
 if (import.meta.main) {
   const server = createApp();
   if (process.env.TIDE_HUB_SOCKET && !process.env.TIDE_DYHUB_PORT) {
-    const { TIDE_OWNER, TIDE_ROOM, TIDE_DYHUB_ROOM } = process.env;
-    await startHub(
-      process.env.TIDE_HUB_SOCKET,
-      TIDE_OWNER && TIDE_ROOM ? TIDE_DYHUB_ROOM : undefined,
-    );
+    const rooms = Array.from(bindings().values(), (entry) => entry.roomId);
+    await startHub(process.env.TIDE_HUB_SOCKET, new Set(rooms));
   }
   void startAuthorized();
   if (

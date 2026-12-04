@@ -51,7 +51,15 @@ if (snapshot.items[0]?.mime) {
 
 在同一 Node 服务中启动独立的 Unix 套接字。使用 ymstar/dyhub 提交 dc887cc3daaf48c5324a22b7b1a79849015e5df9 的 src/dispatch/wsServer.ts（MIT，声明见 vendor/dyhub/LICENSE），适配 .ts 导入、订阅授权、结束释放、消息和背压上限。ws 8.21.3 为 MIT。采用上游事件总线、分发、过滤和去重。前端仅使用潮汐工作台。上游浏览器、直连、第三方签名和账号模块均未部署。
 
-systemd 设置 RuntimeDirectory 和 0700 权限，TIDE_HUB_SOCKET 指向其下专用 socket。管理员仅在获得平台许可、配置可信事件生产端后设置 TIDE_OWNER（直播间管理底部工作区 UUID）、TIDE_ROOM（展示房间号）、TIDE_DYHUB_ROOM（上游事件 roomId，保持字符串）。当前单实例单绑定，多个商家需独立实例。默认没有绑定。已有外部授权 WS 可单独设置 TIDE_DYHUB_PORT 替代内嵌通道，仅限可访问授权实例的隔离环境。
+systemd 设置 RuntimeDirectory 和 0700 权限，TIDE_HUB_SOCKET 指向其下专用 socket。管理员仅在获得平台许可、配置可信事件生产端后设置 TIDE_OWNER（直播间管理底部工作区 UUID）、TIDE_ROOM（展示房间号）、TIDE_DYHUB_ROOM（上游事件 roomId，保持字符串）。单店沿用以上配置。默认没有绑定。已有外部授权 WS 可单独设置 TIDE_DYHUB_PORT 替代内嵌通道，仅限可访问授权实例的隔离环境。
+
+多店使用同一私有 socket。管理员在服务环境文件中设置 TIDE_HUB_BINDINGS，值为 JSON 数组，例如以下占位格式。不要与旧的三个单店变量或 TIDE_DYHUB_PORT 混用。
+
+```dotenv
+TIDE_HUB_BINDINGS='[{"owner":"<工作区UUID>","room":"<展示房间号>","roomId":"<授权上游房间ID>"}]'
+```
+
+每个工作区、展示房间号和上游房间 ID 各自唯一，两种房间号均为 1–24 位非全零数字字符串。重复或格式错误会阻止启动。变更前备份原配置，重启服务生效。每三秒核对活跃场次，以工作区和展示房间号匹配，按上游 ID 分发，归档后停止该房间订阅。readyz 中 subscribed 表示至少一个房间已订阅。商家只打开潮汐副播网页。绑定还需可信采集服务将平台允许的事件写入私有接口，房间号仅用于匹配。
 
 本机服务账号在专用 socket 上 GET /readyz 返回 configured、subscribed 布尔值，仅表示映射和订阅状态。POST /events 仅接收可信生产端的 application/json 单事件（最多 65536 字节），仅限已绑定房间。WebSocket 地址 /ws 按 roomId 过滤。禁止将这三个路径转发到公网。公网页面仍通过已有 /workspace 读取。事件结构详见 vendor/dyhub/types/events.ts。例如以下合成样本，ts 用当前毫秒时间戳替换。
 
