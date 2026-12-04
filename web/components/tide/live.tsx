@@ -17,7 +17,8 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
-import { trend, questions, stages } from "@/lib/demo";
+import type { Feed } from "@/lib/use-danmaku";
+import { questions as sample, stages } from "@/lib/demo";
 import { AudienceChart } from "./audience-chart";
 import { Preview } from "./preview";
 
@@ -47,6 +48,7 @@ function Card({
   );
 }
 type LiveProps = {
+  feed: Feed;
   title: string;
   review: () => void;
   active: boolean;
@@ -56,6 +58,7 @@ type LiveProps = {
   select: (i: number) => void;
 };
 export function Live({
+  feed,
   title,
   review,
   active,
@@ -64,6 +67,7 @@ export function Live({
   stage,
   select,
 }: LiveProps) {
+  const { questions, last, points, change } = feed;
   const [filter, filterBy] = useState("全部");
   const [answered, mark] = useState<number[]>([]);
   const [large, zoom] = useState(false);
@@ -75,7 +79,22 @@ export function Live({
     if (group === "全部") return all;
     return group === "待回答" ? pending : answered;
   }
-  const ids = visible(filter);
+  const ids = visible(filter)
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.max(b - sample.length + 1, 0) - Math.max(a - sample.length + 1, 0),
+    );
+  function play() {
+    if (feed.running) {
+      feed.stop();
+      return;
+    }
+    mark(answered.filter((i) => i < sample.length));
+    filterBy("全部");
+    choose(0);
+    feed.start();
+  }
   function switchGroup(group: string) {
     filterBy(group);
     choose(visible(group)[0] ?? null);
@@ -97,8 +116,7 @@ export function Live({
       else if (filter === "待回答") choose(null);
     }
   }
-  const now = trend[24].online;
-  const change = trend[19].online - now;
+  const now = last.online;
   return (
     <>
       <div className="heading">
@@ -107,7 +125,19 @@ export function Live({
           <i />
           直播中
         </span>
-        <time>00:24:18</time>
+        <time>
+          {last.minute === 24 ? "00:24:18" : "00:" + last.minute + ":00"}
+        </time>
+        <Button variant="secondary" size="small" onClick={play}>
+          {feed.running
+            ? "停止回放"
+            : feed.state === "未开始"
+              ? "体验弹幕流"
+              : "重新回放"}
+        </Button>
+        {feed.state !== "未开始" && (
+          <small role="status">DyHub · {feed.state}</small>
+        )}
         <Button
           className="ml-auto"
           variant="secondary"
@@ -145,12 +175,12 @@ export function Live({
               const [name, text, kind, time] = questions[i];
               return (
                 <button
-                  key={name}
+                  key={i}
                   className="message"
                   aria-pressed={selected === i}
                   onClick={() => choose(i)}
                 >
-                  <span className={"avatar color" + i}>{name[0]}</span>
+                  <span className={"avatar color" + (i % 7)}>{name[0]}</span>
                   <span className="content">
                     <span className="row">
                       <b>{name}</b>
@@ -200,9 +230,11 @@ export function Live({
                 </blockquote>
                 <div className="response-end">
                   <small>
-                    {selected === 0
-                      ? "预约规则 · 具体余位待核实"
-                      : "演示话术 · 请核对实际情况"}
+                    {selected !== null && selected >= sample.length
+                      ? "DyHub 模拟流 · 规则建议，请核实"
+                      : selected === 0
+                        ? "预约规则 · 具体余位待核实"
+                        : "演示话术 · 请核对实际情况"}
                   </small>
                   <div className="row">
                     {question[2] !== "互动" && (
@@ -253,29 +285,37 @@ export function Live({
                 <strong>
                   {now}{" "}
                   <small>
-                    <RiArrowDownLine size={13} />
-                    {change}
+                    {change < 0 ? <RiArrowDownLine size={13} /> : "+"}
+                    {Math.abs(change)}
                   </small>
                 </strong>
               </div>
               <div>
-                累计看播<strong>1,862</strong>
+                累计看播<strong>{points.length === 25 ? "1,862" : "—"}</strong>
               </div>
               <div>
-                平均停留<strong>52 秒</strong>
+                平均停留<strong>{points.length === 25 ? "52 秒" : "—"}</strong>
               </div>
             </div>
             <div className="between">
               <small>在线人数</small>
-              <small>近 24 分钟</small>
+              <small>近 {last.minute} 分钟</small>
             </div>
-            <AudienceChart />
+            <AudienceChart points={points} />
           </Card>
           <Card label="AI 流量诊断" icon={<RiSparkling2Fill />}>
-            <h3>近 5 分钟在线减少 {change} 人</h3>
+            <h3>{feed.diagnosis}</h3>
             <p>
-              17:50
-              转讲套餐后，有观众想看营位。可以切到现场边展示边答疑，观察接下来一分钟的变化。
+              {points.length === 25
+                ? "17:50 转讲套餐后，有观众想看营位。可以切到现场边展示边答疑，观察接下来一分钟的变化。"
+                : feed.before.time +
+                  " 至 " +
+                  last.time +
+                  " 在线从 " +
+                  feed.before.online +
+                  " 变为 " +
+                  now +
+                  "。可优先回答预约和价格问题，再观察停留变化。"}
             </p>
             <Button
               variant="secondary"

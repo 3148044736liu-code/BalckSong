@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info:
+  title: Tide Copilot 模拟弹幕
+  version: 1.0.0
+servers:
+  - url: /tide-copilot/api
+security: []
+paths:
+  /demo/events:
+    get:
+      summary: 订阅固定模拟场次，末尾为 complete
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: {type: integer, minimum: 0, maximum: 12, default: 0}
+      responses:
+        '200':
+          description: SSE，data 为 JSON 事件，见 README.md
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '400': {description: 无效游标}
+        '404': {description: 未知路径或参数}
+        '405': {description: 仅支持 GET}
+  /livez:
+    get:
+      responses:
+        '204': {description: 服务存活}
+  /readyz:
+    get:
+      responses:
+        '204': {description: 回放管道就绪}
+        '503': {description: 样例数量异常}

@@ -1,0 +1,197 @@
+import { EventBus } from "./vendor/dyhub/pipeline/eventBus.ts";
+import { EventDeduplicator } from "./vendor/dyhub/pipeline/dedupe.ts";
+import type { DanmakuEvent } from "./vendor/dyhub/types/events.ts";
+
+export type Scope = {
+  merchant_id: string;
+  session_id: string;
+  roomId: string;
+  simulated: boolean;
+};
+
+function suggest(content: string) {
+  const rules: [RegExp, string, string][] = [
+    [
+      /投诉|退款|差评|不满意/,
+      "售后",
+      "我先把问题记下来，请通过平台订单联系店铺客服，别在弹幕里发个人信息。",
+    ],
+    [
+      /价格|多少钱|怎么卖|几块|多少元/,
+      "价格",
+      "想问的是哪一款？我先核对一下今天的价格，再给你准确答复。",
+    ],
+    [
+      /订|预约|预留|余位|还有位置|空位/,
+      "预约",
+      "你们哪天来、几个人？我先核实那天的余位。",
+    ],
+    [
+      /停车|路线|怎么走|怎么去|开车/,
+      "交通",
+      "你准备自驾还是打车？我先确认今天的入口和停车安排。",
+    ],
+    [
+      /优惠|便宜|折扣/,
+      "优惠",
+      "我先对一下活动日期和适用条件，再告诉你这次能不能用。",
+    ],
+    [
+      /套餐|包含|双人|几人|人份/,
+      "套餐",
+      "你们准备几个人来？我把对应的套餐清单逐项讲一下。",
+    ],
+    [/房型|大床|民宿/, "房型", "计划哪天入住？我帮你核对房型和当日房态。"],
+    [
+      /日落|看海|营位|海景|环境/,
+      "环境",
+      "我把镜头转向海边，让你看看现场的视角。",
+    ],
+    [/[?？吗呢]|如何|怎么/, "咨询", "我先确认一下具体情况，稍后回复你。"],
+  ];
+  const match = rules.find(([pattern]) => pattern.test(content));
+  return match
+    ? { intent: match[1], reply: match[2] }
+    : { intent: "互动", reply: "谢谢你来直播间！还想看看营地的哪个角落？" };
+}
+
+function parse(input: unknown, scope: Scope) {
+  if (!input || typeof input !== "object") return;
+  const e = input as Partial<DanmakuEvent>;
+  if (
+    e.roomId !== scope.roomId ||
+    e.platform !== "douyin" ||
+    typeof e.id !== "string" ||
+    !e.id.trim() ||
+    e.id.length > 160
+  )
+    return;
+  if (
+    typeof e.ts !== "number" ||
+    !Number.isSafeInteger(e.ts) ||
+    e.ts < 1e12 ||
+    (!scope.simulated && e.ts > Date.now() + 60000)
+  )
+    return;
+  const base = {
+    ...scope,
+    source: scope.simulated ? "dyhub-replay" : "dyhub",
+    event_id: e.id,
+    timestamp: new Date(e.ts).toISOString(),
+    received_at: new Date().toISOString(),
+  };
+  if (e.type === "chat") {
+    if (typeof e.data?.content !== "string") return;
+    const content = e.data.content.trim();
+    if (
+      content.length > 500 ||
+      !/[\p{L}\p{N}]/u.test(content.replace(/\[[^\]]*\]/g, ""))
+    )
+      return;
+    const nick = e.user?.nickname;
+    return {
+      ...base,
+      type: e.type,
+      nickname:
+        typeof nick === "string" && nick.trim() && nick.length <= 64
+          ? nick
+          : "观众",
+      content,
+      ...suggest(content),
+    };
+  }
+  if (e.type === "room") {
+    const total = e.data?.total;
+    if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0)
+      return;
+    return { ...base, type: e.type, online: total };
+  }
+  if (
+    e.type === "roomStatus" &&
+    typeof e.data?.status === "string" &&
+    ["live", "connecting", "closed", "error", "stopped"].includes(e.data.status)
+  ) {
+    return { ...base, type: e.type, status: e.data.status };
+  }
+}
+export type TideEvent = NonNullable<ReturnType<typeof parse>>;
+
+export function pipeline(scope: Scope, sink: (event: TideEvent) => void) {
+  const bus = new EventBus();
+  const seen = new EventDeduplicator(10000);
+  bus.subscribe(
+    { roomId: scope.roomId, type: ["chat", "room", "roomStatus"] },
+    (raw) => {
+      const event = parse(raw, scope);
+      if (event && !seen.isDuplicate(event.event_id)) sink(event);
+    },
+  );
+  return (input: unknown) => {
+    if (input && typeof input === "object") bus.publish(input as DanmakuEvent);
+  };
+}
+
+// Consume only an existing, authorized local DyHub distribution stream.
+// No room creation, login or upstream platform requests.
+export function subscribe(
+  scope: Scope,
+  port: number,
+  sink: (event: TideEvent) => void,
+  state: (status: string) => void,
+) {
+  if (
+    scope.simulated ||
+    !scope.roomId ||
+    !scope.session_id ||
+    !scope.merchant_id ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  )
+    throw Error("Invalid subscription");
+  const publish = pipeline(scope, sink);
+  let stopped = false;
+  let socket: WebSocket;
+  let timer: ReturnType<typeof setTimeout>;
+  let failures = 0;
+  function connect() {
+    state("connecting");
+    socket = new WebSocket(
+      "ws://127.0.0.1:" + port + "/ws?types=chat,room,roomStatus",
+    );
+    const deadline = setTimeout(() => socket.close(), 10000);
+    socket.onopen = () => {
+      clearTimeout(deadline);
+      state("connected");
+    };
+    socket.onmessage = ({ data }) => {
+      if (stopped || typeof data !== "string" || data.length > 65536) return;
+      let raw;
+      try {
+        raw = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (raw?.roomId === scope.roomId) {
+        failures = 0;
+        publish(raw);
+      }
+    };
+    socket.onclose = () => {
+      clearTimeout(deadline);
+      if (stopped) return;
+      if (++failures > 5) {
+        state("offline");
+        return;
+      }
+      state("reconnecting");
+      timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** (failures - 1)));
+    };
+  }
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    socket.close();
+  };
+}

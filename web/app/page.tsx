@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/base/buttons/button";
 import { stages, sessionTitle } from "@/lib/demo";
 import { Assistant } from "@/components/tide/assistant";
+import { useDanmaku } from "@/lib/use-danmaku";
 import { Live } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
 
@@ -27,6 +28,7 @@ const tabs = [
 ] as const;
 
 export default function Home() {
+  const feed = useDanmaku();
   const [page, setPage] = useState(1);
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
@@ -74,7 +76,12 @@ export default function Home() {
             <b>{tabs[page][0]}</b>
             <span className="demo">模拟演示</span>
             <div className="account">
-              <Assistant page={page} selected={selected} stage={stage} />
+              <Assistant
+                feed={feed}
+                page={page}
+                selected={selected}
+                stage={stage}
+              />
               <RiStore2Line size={18} />
               海屿露营地<span className="avatar">林</span>
             </div>
@@ -89,6 +96,7 @@ export default function Home() {
           </div>
           <div hidden={page !== 1}>
             <Live
+              feed={feed}
               {...{ title, selected, choose, stage, select }}
               active={page === 1}
               review={() => navigate(2)}

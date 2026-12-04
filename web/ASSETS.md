@@ -14,6 +14,7 @@
 | 全局导航与助手 | app/page.tsx、components/tide/assistant.tsx | 三页共用，右侧抽屉用原生 dialog，Esc 关闭。当前根据样例上下文匹配演示问答 |
 | 可折叠卡片 | components/tide/live.tsx 中的 Card | 直播页流量、诊断、流程、画面。按 expanded 传默认值，收起时卸载内容 |
 | 直播窗口预览 | components/tide/preview.tsx | 浏览器主动选择窗口，本地无声预览，收起、切页或停止时释放视频轨道。已淘汰静态营地照片 |
+| 弹幕回放订阅 | lib/use-danmaku.ts | 全局助手与直播工作台共享消息、规则建议、连接状态、趋势窗口。使用原生 EventSource，SSE 支持游标续接 |
 
 ## 来源和维护
 

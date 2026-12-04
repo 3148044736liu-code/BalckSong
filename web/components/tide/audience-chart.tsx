@@ -15,11 +15,13 @@ import { trend } from "@/lib/demo";
 export function AudienceChart({
   minute,
   onPick,
+  points,
 }: {
+  points?: typeof trend;
   minute?: number;
   onPick?: (n: number) => void;
 }) {
-  const data = onPick ? trend : trend.slice(0, 25);
+  const data = points ?? trend;
   const selected = minute === undefined ? data[data.length - 1] : trend[minute];
   const ticks = data.filter((point) => point.minute % (onPick ? 5 : 6) === 0);
   return (

@@ -1,0 +1,1 @@
+{"name":"tide-dyhub-adapter","private":true,"type":"module","engines":{"node":">=24.2.0"},"scripts":{"test":"node --test pipeline.test.ts","start":"node server.ts"}}

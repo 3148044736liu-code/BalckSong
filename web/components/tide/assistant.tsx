@@ -1,17 +1,21 @@
 import { useRef, useState } from "react";
 import { RiSparkling2Fill, RiCloseLine, RiArrowUpLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
-import { questions, stages, trend } from "@/lib/demo";
+import type { Feed } from "@/lib/use-danmaku";
+import { stages } from "@/lib/demo";
 
 export function Assistant({
   page,
   selected,
   stage,
+  feed,
 }: {
+  feed: Feed;
   page: number;
   selected: number | null;
   stage: number;
 }) {
+  const { questions } = feed;
   const dialog = useRef<HTMLDialogElement>(null);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
@@ -25,11 +29,12 @@ export function Assistant({
         "试着在 17:35 开始展示营地，比原计划提前 5 分钟。用开播后前十分钟的平均停留做对比。";
     else if (/流量|下降|在线|下滑/.test(query))
       result =
-        "17:49 到 17:54 在线从 " +
-        trend[19].online +
-        " 降到 " +
-        trend[24].online +
-        "。期间开始讲套餐，无法确定下滑原因。可以展示营位，观察下一分钟的数据。";
+        feed.diagnosis +
+        "。同期在线人数从 " +
+        feed.before.online +
+        " 变到 " +
+        feed.last.online +
+        "，原因还需结合讲解内容和流量来源核实。";
     else if (/几点|开播|天气|日落/.test(query))
       result =
         "样例日落时间是 18:02，建议 17:30 开播，给观众留出看环境和提问的时间。";
