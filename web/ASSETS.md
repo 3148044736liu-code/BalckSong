@@ -51,3 +51,4 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 - 工作台入场与换页动效见 lib/use-workspace-motion.ts 和 styles/brand.css。只在页面索引变化时播放，消息更新、录音和主题切换沿用原组件。系统减少动态效果时直接显示。
 
 - 当前 Logo 使用产品方提供的草帽直播图形和手写字标。public/brand/liao-symbol.svg 保留原图图形，liao-lettering.svg 提供字形蒙版。ProductLogo 统一渲染入口及导航，右侧两行文字由主题控制，窄屏只保留图形。
+- 入口和工作台复用 AppearancePicker。BoardUI Button 的 iconOnly 变体配 Remix 月亮／太阳图标。单击切换主题，右键恢复跟随系统；圆形遮罩从按钮中心扩展，减少动态效果时即时切换。

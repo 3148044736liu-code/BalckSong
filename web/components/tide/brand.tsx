@@ -2,7 +2,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { RiArrowRightLine, RiComputerLine, RiContrast2Line } from "@remixicon/react";
+import { RiArrowRightLine, RiComputerLine, RiMoonLine, RiSunLine } from "@remixicon/react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/base/buttons/button";
 import { appPath } from "@/lib/app-path";
 
@@ -28,26 +29,75 @@ export function ProductLogo() {
 }
 
 export function AppearancePicker() {
-  const [mode, setMode] = useState<Appearance>("system");
+  const [dark, setDark] = useState(() =>
+    typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+  );
+
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(appearanceKey);
-      if (saved === "light" || saved === "dark") setMode(saved);
-    } catch {}
+    const root = document.documentElement;
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    function synchronize() {
+      if (root.dataset.appearance === "system") root.classList.toggle("dark", media.matches);
+      setDark(root.classList.contains("dark"));
+    }
+    synchronize();
+    media.addEventListener("change", synchronize);
+    return () => media.removeEventListener("change", synchronize);
   }, []);
-  function change(value: Appearance) {
-    setMode(value);
-    try { localStorage.setItem(appearanceKey, value); } catch {}
-    document.documentElement.dataset.appearance = value;
-    document.documentElement.classList.toggle("dark",
-      value === "dark" || (value === "system" && matchMedia("(prefers-color-scheme: dark)").matches));
+
+  function change(value: Appearance, button: HTMLButtonElement) {
+    const root = document.documentElement;
+    if (root.hasAttribute("data-theme-reveal")) return;
+    const nextDark = value === "system" ? matchMedia("(prefers-color-scheme: dark)").matches : value === "dark";
+    function apply() {
+      root.dataset.appearance = value;
+      root.classList.toggle("dark", nextDark);
+      try { localStorage.setItem(appearanceKey, value); } catch {}
+      flushSync(() => setDark(nextDark));
+    }
+    if (nextDark === root.classList.contains("dark") || !document.startViewTransition ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      apply();
+      return;
+    }
+
+    const bounds = button.getBoundingClientRect();
+    const x = bounds.left + bounds.width / 2;
+    const y = bounds.top + bounds.height / 2;
+    const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))) + 1;
+    root.style.setProperty("--theme-center", x + "px " + y + "px");
+    root.style.setProperty("--theme-radius", radius + "px");
+    root.setAttribute("data-theme-reveal", "");
+    const clear = () => {
+      root.removeAttribute("data-theme-reveal");
+      root.style.removeProperty("--theme-center");
+      root.style.removeProperty("--theme-radius");
+    };
+    try {
+      const transition = document.startViewTransition(apply);
+      void transition.finished.then(clear, clear);
+    } catch {
+      clear();
+      apply();
+    }
   }
-  return <label className="liao-appearance" title="界面外观">
-    <RiContrast2Line size={16} aria-hidden="true" />
-    <select value={mode} aria-label="界面外观" onChange={e => change(e.target.value as Appearance)}>
-      <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">暗色</option>
-    </select>
-  </label>;
+
+  const action = dark ? "切换至浅色模式" : "切换至深色模式";
+  return (
+    <Button
+      variant="ghost"
+      iconOnly
+      className="liao-appearance"
+      leadingIcon={dark ? RiSunLine : RiMoonLine}
+      aria-label={action}
+      title={action + "（右键跟随系统）"}
+      onClick={event => change(dark ? "light" : "dark", event.currentTarget)}
+      onContextMenu={event => {
+        event.preventDefault();
+        change("system", event.currentTarget);
+      }}
+    />
+  );
 }
 
 export function BrandEntry({ children }: { children: ReactNode }) {
@@ -60,13 +110,7 @@ export function BrandEntry({ children }: { children: ReactNode }) {
     try { seen = sessionStorage.getItem(admissionKey) === "1"; } catch {}
     const openForecast = new URLSearchParams(window.location.search).get("view") === "forecast";
     setState(seen || openForecast || window.location.hash === "#postlive" ? "workspace" : "welcome");
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const synchronize = () => {
-      if (document.documentElement.dataset.appearance === "system")
-        document.documentElement.classList.toggle("dark", media.matches);
-    };
-    media.addEventListener("change", synchronize);
-    return () => { media.removeEventListener("change", synchronize); clearTimeout(timer.current); };
+    return () => clearTimeout(timer.current);
   }, []);
   useEffect(() => {
     if (state === "workspace" && entered.current) content.current?.focus({ preventScroll: true });

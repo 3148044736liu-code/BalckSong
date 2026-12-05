@@ -29,9 +29,27 @@
 body { background:var(--canvas); color:var(--ink); }
 .workspace .brand { justify-content:flex-start; padding-left:12px; }
 .workspace[data-compact="true"] .brand { justify-content:center; padding:0; }
-.liao-appearance { display:inline-flex; align-items:center; gap:4px; color:var(--muted); flex:none; }
-.liao-appearance select { font:inherit; font-size:12px; color:var(--muted); background:var(--surface); border:0; cursor:pointer; padding:5px 2px; }
-.liao-appearance select:focus-visible { outline:2px solid var(--ocean); }
+.liao-appearance {
+  flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; color: var(--ink);
+}
+.liao-appearance:hover { background: var(--wash); }
+@media (pointer: coarse) {
+  .liao-appearance { width: 44px; height: 44px; }
+}
+:root[data-theme-reveal]::view-transition-group(root),
+:root[data-theme-reveal]::view-transition-old(root) { animation: none; }
+:root[data-theme-reveal]::view-transition-old(root),
+:root[data-theme-reveal]::view-transition-new(root) { mix-blend-mode: normal; }
+:root[data-theme-reveal]::view-transition-new(root) {
+  animation: liao-theme-reveal 460ms cubic-bezier(.35, 0, .2, 1) both;
+}
+@keyframes liao-theme-reveal {
+  from { clip-path: circle(0px at var(--theme-center)); }
+  to { clip-path: circle(var(--theme-radius) at var(--theme-center)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme-reveal]::view-transition-new(root) { animation: none; }
+}
 .liao-app { position:relative; isolation:isolate; min-height:100svh; }
 .liao-app:focus { outline:none; }
 .liao-watermark { width:clamp(112px,12vw,180px); position:fixed; right:1.4vw; bottom:0; transform:translateY(48%); opacity:.12; filter:saturate(.45); z-index:-1; pointer-events:none; }
@@ -48,7 +66,6 @@ body { background:var(--canvas); color:var(--ink); }
 .liao-app .bg-button-primary:not(:disabled):hover,.liao-entry .bg-button-primary:not(:disabled):hover { background:color-mix(in srgb,var(--action) 90%,var(--ink)); }
 .liao-entry { min-height:100vh; min-height:100svh; display:flex; flex-direction:column; background:var(--canvas); overflow-x:clip; }
 .liao-entry-head { width:min(87.5%,1500px); margin:0 auto; padding:26px 0; border-bottom:1px solid var(--line); background:transparent; display:flex; align-items:center; justify-content:space-between; }
-.liao-entry-head select { background:var(--canvas); }
 .liao-entry-main { width:min(75vw,1060px); display:grid; grid-template-columns:1fr .8fr; align-items:center; gap:clamp(60px,11vw,175px); flex:1; align-self:center; padding:40px 0 11vh; }
 .liao-entry-copy { padding:25px 0; animation:liao-form-in .55s cubic-bezier(.2,.7,.3,1) both; }
 .liao-entry h1 { font-size:clamp(34px,3.75vw,60px); font-weight:600; line-height:1.2; letter-spacing:-.055em; margin:13px 0 36px; }
@@ -66,8 +83,6 @@ body { background:var(--canvas); color:var(--ink); }
 @media(max-width:840px) {
   .bar { gap:6px; }
   .bar .liao-appearance { margin-left:auto; }
-  .bar .liao-appearance svg { display:none; }
-  .bar .liao-appearance select { max-width:78px; }
 }
 @media(max-width:600px) {
   .liao-entry-head { width:90%; padding:17px 0; }
