@@ -154,26 +154,21 @@ test("worker recovers leases, preserves uncertain model calls, cancels, times ou
       calls = 0;
     const complete = async (_instruction, input) => {
       calls++;
-      if (input.questions)
-        return {
-          value: {
-            matches: input.questions.map((q) => ({
-              key: q.key,
-              status: "direct",
-              completeness: "full",
-              reason: "回答模型用途",
-              evidence: [{ id: q.segments[0].id, quote: q.segments[0].text }],
-            })),
-          },
-          usage: { inputTokens: 5, outputTokens: 5, model: "mock" },
-        };
-      if (input.transcripts.some((x) => x.id.startsWith("q:")))
-        sawQuestionInSummary = true;
+      const rows = input.timeline ?? input.transcripts;
+      const qs = rows.filter((r) => r.id.startsWith("Q"));
+      if (qs.length) sawQuestionInSummary = true;
       assert.equal(input.session.traffic.peak.online, 0);
-      assert.equal(input.session.questions.questionUnits, 1);
-      const id = input.transcripts[0].id;
+      assert.equal(input.session.questionCount, 1);
+      const id = rows[0].id;
+      const matches = qs.map((q) => ({
+        id: q.id,
+        kind: "solved",
+        speech: [rows.find((r) => r.id.startsWith("T")).id],
+        reason: "回答模型用途",
+      }));
       return {
         value: {
+          matches,
           overview: "样本讲解与观众提问",
           findings: [{ text: "主播介绍语音识别", evidence: [id] }],
           recommendations: [
@@ -190,8 +185,8 @@ test("worker recovers leases, preserves uncertain model calls, cancels, times ou
     assert(sawQuestionInSummary);
     assert.equal(
       calls,
-      2,
-      "A single chapter does not require a second summary",
+      1,
+      "One timeline should produce both the matches and the summary",
     );
     assert.equal(completed.result.summary.traffic.samples, 1);
     assert.equal(completed.result.metrics.questionUnits, 1);
@@ -203,23 +198,9 @@ test("worker recovers leases, preserves uncertain model calls, cancels, times ou
     await step({
       transcribe: asr,
       complete: async (instruction, input) => {
-        if (input.questions)
-          return {
-            value: {
-              matches: [
-                {
-                  key: "0",
-                  status: "direct",
-                  completeness: "full",
-                  reason: "缺少依据",
-                  evidence: [{ id: "invalid", quote: "编造" }],
-                },
-              ],
-            },
-            usage: { model: "mock" },
-          };
-        assert.equal(input.session.ruleOnlyQuestions, 1);
-        return complete(instruction, input);
+        const result = await complete(instruction, input);
+        result.value.matches[0].speech = ["T999"];
+        return result;
       },
     });
     const checked = await state(mismatch);

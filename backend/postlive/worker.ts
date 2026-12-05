@@ -1,3 +1,10 @@
+import { reviewEvents } from "./review-events.ts";
+import {
+  timelineRows,
+  chaptersFor,
+  timelineInstruction,
+  readChapter,
+} from "./timeline-review.ts";
 import { db } from "../workspace.ts";
 import { runDrafts } from "../library-drafts.ts";
 import { chunkPath, dataRoot } from "./http.ts";
@@ -13,9 +20,7 @@ import {
   union,
   covered,
   questions,
-  candidates,
   rulesMatch,
-  validateModelMatch,
   stats,
   extractSummary,
   policy,
@@ -24,12 +29,7 @@ import {
   type Question,
 } from "./domain.ts";
 import { completeReviewJSON, reviewModel } from "./review-model.ts";
-import {
-  matchInstruction,
-  summaryInstruction,
-  synthesisInstruction,
-  validateSummary,
-} from "./model.ts";
+import { synthesisInstruction, validateSummary } from "./model.ts";
 const terminal = [
   "completed",
   "partial",
@@ -189,7 +189,11 @@ export async function step(adapters: Adapters = {}) {
   };
   const invoke = async (instruction: string, input: unknown) => {
     ensure(calls < maxCalls, "MODEL_BUDGET", "本场模型调用额度已用完", 429);
-    await progress({ inFlight: true, modelCalls: ++calls, modelName: reviewModel });
+    await progress({
+      inFlight: true,
+      modelCalls: ++calls,
+      modelName: reviewModel,
+    });
     try {
       const out = await (adapters.complete ?? completeReviewJSON)(
         instruction,
@@ -351,17 +355,13 @@ export async function step(adapters: Adapters = {}) {
     }));
     phase = "aligning";
     await progress({ processedMs, segments: segments.length });
-    const events = (
-      await db.query(
-        "SELECT seq,event_id,occurred,received,payload,answered FROM events WHERE session_id=$1 AND kind='chat' AND seq<=$2 ORDER BY occurred,seq",
-        [job.session_id, job.input.watermark.seq],
-      )
-    ).rows;
-    ensure(
-      events.length <= 50000,
-      "EVENT_LIMIT",
-      "本场弹幕超过本批分析上限，请分批处理",
+    const allEvents = await reviewEvents(
+      db,
+      job.owner,
+      job.session_id,
+      job.input.watermark.seq,
     );
+    const events = allEvents.filter((e) => e.role === "viewer");
     const qs = questions(events, sessionStart, p);
     const matches = qs.map((question) => ({
       question,
@@ -398,118 +398,26 @@ export async function step(adapters: Adapters = {}) {
       sessionEnd,
       comments: events.length,
     };
+    const timeline = timelineRows(
+      allEvents,
+      segments,
+      matches,
+      sessionStart,
+      p,
+    );
+    const participation = {
+      roles: timeline.roles,
+      publicCount: allEvents.length,
+      assistantCount: allEvents.filter((e) => e.role === "assistant").length,
+      suspectedCount: allEvents.filter((e) => e.role === "suspected").length,
+      replies: Object.values(timeline.publicRows).filter(
+        (e) => e.role === "assistant" && e.to,
+      ),
+    };
+    fallback.participation = participation;
     let ruleOnlyQuestions = 0;
-    if (p.model) {
-      // Leave room for the report if a busy room has many more questions
-      // than the per-job model budget can cover.
-      const reserve = Math.max(
-        1,
-        Math.ceil((segments.length + matches.length) / 60) +
-          Math.ceil(
-            (segments.reduce((n, v) => n + v.text.length, 0) +
-              matches.reduce((n, v) => n + v.question.text.length + 260, 0)) /
-              7000,
-          ),
-      );
-      let index = 0;
-      while (index < matches.length) {
-        const batch: typeof matches = [];
-        const payload = [];
-        while (index < matches.length && batch.length < 8) {
-          const x = matches[index];
-          if (x.answer.method === "human") {
-            index++;
-            continue;
-          }
-          const context = candidates(x.question, segments, p);
-          if (!context.length || calls >= maxCalls - reserve) {
-            ruleOnlyQuestions++;
-            index++;
-            continue;
-          }
-          const candidate = {
-            key: String(batch.length),
-            question: x.question.text,
-            atMs: x.question.atMs,
-            minSeconds: p.minSeconds,
-            maxSeconds: p.maxSeconds,
-            windowComplete: x.answer.windowComplete,
-            segments: context.map((s) => ({
-              id: s.id,
-              text: s.text,
-              start_ms: s.start_ms,
-              end_ms: s.end_ms,
-              mixed: s.quality?.speaker === "mixed",
-              unclear: !!s.quality?.unclear,
-            })),
-          };
-          if (
-            JSON.stringify({ questions: [...payload, candidate] }).length >
-            17500
-          ) {
-            if (batch.length) break;
-            ruleOnlyQuestions++;
-            index++;
-            continue;
-          }
-          payload.push(candidate);
-          batch.push(x);
-          index++;
-        }
-        if (!batch.length) continue;
-        // The report is still useful if the model misquotes a particular
-        // answer. Commit the whole batch only after checking all references.
-        try {
-          const raw: any = await invoke(matchInstruction, {
-            questions: payload,
-          });
-          ensure(
-            Array.isArray(raw?.matches) && raw.matches.length === batch.length,
-            "MODEL_SCHEMA",
-            "模型没有完整返回本批问题",
-            502,
-          );
-          const validated = new Map<number, Match>();
-          for (const item of raw.matches) {
-            const k = Number(item?.key);
-            ensure(
-              /^(0|[1-9]\d*)$/.test(String(item?.key)) &&
-                k < batch.length &&
-                !validated.has(k),
-              "MODEL_SCHEMA",
-              "问题关联键无效",
-              502,
-            );
-            const entry = batch[k];
-            validated.set(
-              k,
-              validateModelMatch(
-                item,
-                entry.question,
-                candidates(entry.question, segments, p),
-                entry.answer,
-                p,
-              ),
-            );
-          }
-          for (const [key, answer] of validated) batch[key].answer = answer;
-        } catch (e: any) {
-          if (
-            ![
-              "MODEL_SCHEMA",
-              "MODEL_EVIDENCE",
-              "MODEL_TRUNCATED",
-              "INVALID_TEXT",
-            ].includes(e?.code)
-          )
-            throw e;
-          ruleOnlyQuestions += batch.length;
-        }
-        await progress({ matched: index, questions: matches.length });
-      }
-    }
     phase = "summarizing";
-    await progress({ questions: matches.length, matched: matches.length });
+    await progress({ questions: matches.length, matched: 0 });
     const summary: any = extractSummary(segments, matches);
     summary.questionEvidence = Object.fromEntries(
       matches.map((m) => [
@@ -522,7 +430,14 @@ export async function step(adapters: Adapters = {}) {
       ]),
     );
 
-    if (p.model && (segments.length || matches.length)) {
+    for (const [ref, row] of Object.entries(timeline.publicRows))
+      summary.questionEvidence[ref] = {
+        startMs: row.atMs,
+        endMs: Math.min(sessionEnd, row.atMs + p.maxSeconds * 1000),
+        text: row.text,
+        role: row.role,
+      };
+    if (p.model && timeline.rows.length) {
       const traffic = (
         await db.query(
           "SELECT occurred, (payload->>'online')::int AS online FROM events WHERE session_id=$1 AND seq<=$2 AND kind='room' AND (payload->>'online') ~ '^[0-9]{1,9}$' ORDER BY occurred,seq",
@@ -537,8 +452,8 @@ export async function step(adapters: Adapters = {}) {
         comments: events.length,
         audioMs: Math.round(covered(coverage, 0, sessionEnd)),
         mixed: recordings.some((r) => r.source === "mixed"),
-        questions: stats(matches),
-        ruleOnlyQuestions,
+        questionCount: matches.length,
+        windowSeconds: [p.minSeconds, p.maxSeconds],
         traffic: traffic.length
           ? {
               samples: traffic.length,
@@ -549,70 +464,30 @@ export async function step(adapters: Adapters = {}) {
             }
           : null,
       };
-      const units = [
-        ...segments.map((s) => ({
-          id: s.id,
-          text: s.text,
-          start_ms: s.start_ms,
-          end_ms: s.end_ms,
-          ...(s.quality?.unclear ? { unclear: true } : {}),
-        })),
-        ...matches.map((m) => ({
-          id: "q:" + m.question.eventSeq + ":" + m.question.index,
-          start_ms: m.question.atMs,
-          end_ms: Math.min(sessionEnd, m.question.atMs + p.maxSeconds * 1000),
-          text: m.question.text,
-          status: m.answer.status,
-          completeness: m.answer.completeness,
-          method: m.answer.method,
-          windowComplete: m.answer.windowComplete,
-          reason: m.answer.reason,
-          quotes: m.answer.evidence.map((e) => ({ id: e.id, quote: e.quote })),
-        })),
-      ].sort((a, b) => a.start_ms - b.start_ms);
-      const batches: (typeof units)[] = [];
-      let part: typeof units = [];
-      let size = JSON.stringify(context).length + 80;
-      for (const unit of units) {
-        const extra = JSON.stringify(unit).length + 1;
-        if (part.length && (size + extra > 16500 || part.length >= 100)) {
-          batches.push(part);
-          part = [];
-          size = JSON.stringify(context).length + 80;
-        }
-        ensure(
-          size + extra <= 17500,
-          "MODEL_BUDGET",
-          "单条复盘证据过长，未发送不完整的原文",
-          413,
-        );
-        part.push(unit);
-        size += extra;
-      }
-      if (part.length) batches.push(part);
+      const batches = chaptersFor(timeline.rows, p.maxSeconds);
       ensure(
         calls + batches.length <= maxCalls,
         "MODEL_BUDGET",
-        "整场内容超过本次DeepSeek 调用上限，已保留完整转写",
+        "内容超过本场调用预算，已保留转写",
         429,
       );
       const chapters = [];
+      let matched = 0;
       for (const batch of batches) {
-        const out = validateSummary(
-          await invoke(summaryInstruction, {
-            session: context,
-            transcripts: batch,
-          }),
-          new Set(batch.map((s) => s.id)),
-        );
-        chapters.push({
-          startMs: batch[0].start_ms,
-          endMs: Math.max(...batch.map((s) => s.end_ms)),
-          ...out,
+        const raw = await invoke(timelineInstruction, {
+          session: context,
+          timeline: batch,
         });
+        const parsed = readChapter(raw, batch, timeline, p);
+        chapters.push(parsed.chapter);
+        ruleOnlyQuestions += parsed.fallback;
+        matched += batch.filter(
+          (row) => !row.contextOnly && timeline.tasks.has(row.id),
+        ).length;
         await progress({
           chapters: chapters.length,
           totalChapters: batches.length,
+          matched,
         });
       }
       summary.mode = "model";
@@ -626,7 +501,7 @@ export async function step(adapters: Adapters = {}) {
       if (ruleOnlyQuestions)
         summary.limitations.push(
           ruleOnlyQuestions +
-            " 个问题因候选不足、引用未通过核对或额度限制，保留规则判断，已纳入总结。",
+            " 个问题缺少有效的模型依据，保留规则判断，请结合原文核对。",
         );
       if (context.mixed)
         summary.limitations.push(
@@ -675,6 +550,7 @@ export async function step(adapters: Adapters = {}) {
     } else if (p.model) {
       summary.limitations.push("没有可分析的转写或提问，本次未调用 DeepSeek。");
     }
+    await progress({ matched: matches.length });
     phase = "validating";
     await progress({ inFlight: false });
     const current = (
@@ -699,6 +575,7 @@ export async function step(adapters: Adapters = {}) {
     const result = {
       version: 1,
       summary,
+      participation,
       metrics: {
         ...stats(matches),
         comments: events.length,
@@ -790,6 +667,7 @@ export async function step(adapters: Adapters = {}) {
       const result = {
         version: 1,
         summary: extractSummary(f.segments, f.matches),
+        participation: f.participation,
         metrics: {
           ...stats(f.matches),
           comments: f.comments,

@@ -42,8 +42,16 @@ function reviewProvider(job: Job) {
   if (name?.startsWith("doubao-")) return "豆包";
   return "AI";
 }
+const interactionLabels: Record<string,string> = {
+  solved:"已明确解答", partial:"只答了一部分", clarify:"追问确认", repeat:"复述问题",
+  deferred:"待核实", related:"相关讲解", none:"未见口播", unknown:"无法判断",
+};
 type Report = {
-  usage?: { model?: string }[];
+  participation?: {
+    roles:Record<string,string>; publicCount:number; assistantCount:number; suspectedCount:number;
+    replies:{to:string;atMs:number;text:string}[];
+  };
+  usage?: { model?: string; inputCharacters?:number; inputTokens?:number }[];
   needsRefresh?: boolean;
   simulated: boolean;
   missing: string[];
@@ -291,7 +299,7 @@ export function PostliveReview({
       const question = summary?.questionEvidence?.[id];
       return question ? (
         <span key={id} className="post-evidence">
-          「{question.text}」 · {duration(question.startMs)}
+          {id.startsWith("chat:")?"公屏记录 ":""}「{question.text}」 · {duration(question.startMs)}
         </span>
       ) : (
         <button
@@ -498,6 +506,17 @@ export function PostliveReview({
               {x}
             </p>
           ))}
+          {report.participation && (
+            <div className="post-note">
+              公屏共 {report.participation.publicCount} 条 · 观众 {report.metrics.comments} 条 · 副播 {report.participation.assistantCount} 条
+              {report.participation.suspectedCount>0 && <> · 疑似副播 {report.participation.suspectedCount} 条</>}
+              {report.participation.publicCount>report.metrics.comments+report.participation.assistantCount+report.participation.suspectedCount &&
+                <> · 其他工作人员 {report.participation.publicCount-report.metrics.comments-report.participation.assistantCount-report.participation.suspectedCount} 条</>}
+              <br/>仅统计观众提问。公屏回复、复述和追问不计作主播已明确解答。
+              {!!report.usage?.length && report.usage.every(u=>typeof u.inputCharacters==="number") &&
+                <small> 模型输入共 {report.usage.reduce((sum,u)=>sum+(u.inputCharacters??0),0).toLocaleString("zh-CN")} 字符（含指令）。</small>}
+            </div>
+          )}
           <div className="post-metrics">
             {[
               [
@@ -506,12 +525,12 @@ export function PostliveReview({
                   ? "—"
                   : (report.metrics.coverage * 100).toFixed(1) + "%",
               ],
-              ["采集弹幕", report.metrics.comments],
+              [report.participation?"观众弹幕":"采集弹幕", report.metrics.comments],
               ["问题单位", report.metrics.questionUnits],
               ["转写片段", report.metrics.segments],
               ["待判断", report.metrics.statuses.unknown ?? 0],
               ["问题弹幕", report.metrics.questionComments],
-              ["直接回应", report.metrics.statuses.direct ?? 0],
+              [report.participation && report.summary.mode==="model"?"明确解答":"直接回应", report.metrics.statuses.direct ?? 0],
               ["可能回应", report.metrics.statuses.possible ?? 0],
               [
                 "回应中位数",
@@ -853,7 +872,7 @@ export function PostliveReview({
                 <time>{duration(row.question.atMs)}</time>
                 <strong>{row.question.text}</strong>
                 <span className="post-badge">
-                  {matchLabels[row.answer.status]}
+                  {interactionLabels[row.answer.interaction??""] ?? matchLabels[row.answer.status]}
                 </span>
               </div>
               <small>
@@ -866,6 +885,12 @@ export function PostliveReview({
                 ·{" "}
                 {row.question.manualAnswered ? "主播曾标记已答" : "未标记已答"}
               </small>
+              {report?.participation?.replies.filter(r => r.to === "q:"+row.event_seq+":"+row.question_index).map(r=>(
+                <blockquote className="post-match-reply" key={r.to+"-"+r.atMs}>
+                  <span className="post-badge">副播公屏回复</span> <time>{duration(r.atMs)}</time>
+                  <p>{r.text}</p>
+                </blockquote>
+              ))}
               {row.answer.evidence.map((e) => (
                 <blockquote key={e.id}>
                   <p>{e.quote}</p>

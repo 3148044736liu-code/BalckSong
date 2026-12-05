@@ -39,6 +39,7 @@ export type Transcript = {
   quality: { unclear?: boolean; edited?: boolean };
 };
 export type Answer = {
+  interaction?: string;
   status: string;
   completeness: string;
   method: string;
@@ -54,6 +55,8 @@ export type Answer = {
   }[];
 };
 export type QuestionMatch = {
+  event_seq?: string | number;
+  question_index?: number;
   id: string;
   revision: number;
   question: {
