@@ -244,6 +244,15 @@ export async function step(adapters: Adapters = {}) {
       }));
       const audio = manifest(chunks, recording.last_seq);
       allRanges.push(...audio.ranges);
+      if (
+        recording.asr_live_state === "complete" &&
+        recording.asr_revision === "volc-live-v1" &&
+        recording.asr_live_next > recording.last_seq &&
+        recording.state === "complete"
+      ) {
+        processedMs += audio.coverageMs;
+        continue;
+      }
       const revision = digest({
         engine: process.env.TIDE_ASR_REVISION ?? "faster-whisper-1.2.1-small",
         chunks,
@@ -366,6 +375,59 @@ export async function step(adapters: Adapters = {}) {
       question,
       answer: rulesMatch(question, segments, coverage, p, sessionEnd),
     }));
+    const liveEvidence = new Map(
+      events
+        .filter(
+          (e) =>
+            e.answered &&
+            e.payload.answerSource === "volc_asr" &&
+            e.payload.hostAnswer,
+        )
+        .map((e) => [String(e.seq), e.payload.hostAnswer]),
+    );
+    const liveMatches = new Set<string>();
+    const ids = [...liveEvidence.values()].flatMap((v) =>
+      (v.parts ?? [v]).map((p: any) => p.segmentId),
+    );
+    const linked = ids.length
+      ? (
+          await db.query(
+            "SELECT id,recording_id,text,start_ms,end_ms FROM post_segments WHERE owner=$1 AND session_id=$2 AND id=ANY($3::uuid[])",
+            [job.owner, job.session_id, ids],
+          )
+        ).rows
+      : [];
+    const linkedById = new Map(linked.map((s) => [s.id, s]));
+    for (const item of matches) {
+      const proof = liveEvidence.get(item.question.eventSeq);
+      if (!proof) continue;
+      const parts = proof.parts ?? [proof];
+      if (
+        !parts.length ||
+        !parts.every((p: any) => {
+          const s = linkedById.get(p.segmentId);
+          return (
+            s && s.recording_id === p.recordingId && s.text.includes(p.quote)
+          );
+        })
+      )
+        continue;
+      item.answer = {
+        ...item.answer,
+        status: "direct",
+        completeness: "full",
+        method: "model",
+        reason: "实时转写已匹配主播完整回答",
+        evidence: parts.map((p: any) => ({
+          id: p.segmentId,
+          recordingId: p.recordingId,
+          startMs: p.startMs,
+          endMs: p.endMs,
+          quote: p.quote,
+        })),
+      };
+      liveMatches.add(item.question.eventSeq);
+    }
     const human = (
       await db.query(
         "SELECT DISTINCT ON (m.event_seq,m.question_index) m.* FROM post_matches m JOIN post_jobs j ON j.id=m.job_id WHERE m.owner=$1 AND m.session_id=$2 AND m.answer->>'method'='human' ORDER BY m.event_seq,m.question_index,j.created_at DESC",
@@ -416,7 +478,10 @@ export async function step(adapters: Adapters = {}) {
         const payload = [];
         while (index < matches.length && batch.length < 8) {
           const x = matches[index];
-          if (x.answer.method === "human") {
+          if (
+            x.answer.method === "human" ||
+            liveMatches.has(x.question.eventSeq)
+          ) {
             index++;
             continue;
           }

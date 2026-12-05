@@ -47,6 +47,7 @@ export type Entry = {
     scene?: string;
     intents?: string[];
     state?: string;
+    hostAnswer?: {quote:string;startMs:number;endMs:number;segmentId:string;recordingId:string};
     voiceRoute?: string;
     skipReason?: string;
     priority?: string;
@@ -93,6 +94,8 @@ export type NextPlan = {
 };
 type Snapshot = {
   allowed?: boolean;
+  liveASR?: boolean;
+  liveSpeech?: { text?:string; state?:string; start_ms?:string; end_ms?:string };
   senderReady?: boolean;
   options?: {
     common: boolean;

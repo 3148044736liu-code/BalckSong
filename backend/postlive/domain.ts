@@ -248,7 +248,7 @@ export function questions(
         atMs: at - started,
         basis,
         uncertaintyMs: uncertainty,
-        manualAnswered: e.answered === true,
+        manualAnswered: e.answered === true && e.payload.answerSource!=="volc_asr",
         intent: topic(q),
       });
   }

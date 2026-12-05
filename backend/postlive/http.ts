@@ -187,9 +187,10 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
     )?.[1];
     ensure(key, "UNAUTHENTICATED", "请先打开工作区", 401);
     const owner = (
-      await db.query("SELECT id FROM spaces WHERE digest=$1 OR id=(SELECT owner FROM workspace_devices WHERE digest=$1)", [
-        createHash("sha256").update(key).digest("hex"),
-      ])
+      await db.query(
+        "SELECT id FROM spaces WHERE digest=$1 OR id=(SELECT owner FROM workspace_devices WHERE digest=$1)",
+        [createHash("sha256").update(key).digest("hex")],
+      )
     ).rows[0]?.id;
     ensure(owner, "UNAUTHENTICATED", "工作区凭证无效", 401);
     if (path === "/clock" && method === "GET")
@@ -278,6 +279,20 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
             "本场录音段数已达上限",
             429,
           );
+          const liveASR =
+            b.liveASR === true &&
+            bindings().has(owner) &&
+            (
+              await c.query("SELECT ai_enabled FROM spaces WHERE id=$1", [
+                owner,
+              ])
+            ).rows[0]?.ai_enabled === true;
+          ensure(
+            b.liveASR !== true || liveASR,
+            "ASR_DISABLED",
+            "该工作区尚未开通实时转写",
+            403,
+          );
           return (
             await c.query(
               "INSERT INTO post_recordings(id,owner,session_id,source,clock) VALUES($1,$2,$3,$4,$5) RETURNING *",
@@ -286,7 +301,12 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
                 owner,
                 s.id,
                 b.source,
-                { uncertaintyMs: uncertainty, method: "clock-probe-v1" },
+                {
+                  uncertaintyMs: uncertainty,
+                  method: "clock-probe-v1",
+                  liveASR,
+                  hostTrack: liveASR && b.hostTrack === true,
+                },
               ],
             )
           ).rows[0];

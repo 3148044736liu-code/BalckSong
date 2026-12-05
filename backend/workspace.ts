@@ -729,7 +729,7 @@ async function mutate(
             : {};
         await c.query(
           `UPDATE events SET answered=$1,payload=payload||$4::jsonb||
-          jsonb_build_object('answeredAt',CASE WHEN $1 THEN now() ELSE null END,'ignored',false) WHERE session_id=$2 AND event_id=$3`,
+          jsonb_build_object('answeredAt',CASE WHEN $1 THEN now() ELSE null END,'ignored',false,'answerSource','manual','hostAnswer',null) WHERE session_id=$2 AND event_id=$3`,
           [b.answered, s.id, row.event_id, patch],
         );
       }
@@ -981,6 +981,8 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     policyVersion,
     villageVersion,
     workspace: owner,
+    liveASR:options.ai && allowed,
+    liveSpeech: current && options.ai ? (await c.query("SELECT t.text,t.start_ms,t.end_ms,r.asr_live_state AS state FROM post_recordings r LEFT JOIN LATERAL (SELECT text,start_ms,end_ms FROM post_segments WHERE recording_id=r.id AND asr_revision='volc-live-v1' ORDER BY end_ms DESC LIMIT 1) t ON true WHERE r.owner=$1 AND r.session_id=$2 AND r.clock->>'liveASR'='true' ORDER BY r.created_at DESC LIMIT 1",[owner,current])).rows[0] : undefined,
     senderReady:
       !!desktop?.sender &&
       desktop.roomId === bindings().get(owner)?.room &&

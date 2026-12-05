@@ -1,7 +1,7 @@
 class TideRecorder extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
-    this.buffer = new Int16Array(160000);
+    this.buffer = new Int16Array(options?.processorOptions?.liveASR ? 32000 : 160000);
     this.used = 0;
     this.seq = 0;
     this.first = 0;

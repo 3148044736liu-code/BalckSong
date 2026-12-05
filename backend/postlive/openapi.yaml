@@ -97,6 +97,7 @@
         {
           "post":
             {
+              "description": "已开通工作区在开始录音时传 liveASR=true，按实时语音识别计费。hostTrack=true 表示已选择单主播音轨，可自动匹配口播回答；混合音轨仅转写。",
               "summary": "幂等创建活动场次录音",
               "parameters":
                 [

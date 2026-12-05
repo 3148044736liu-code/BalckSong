@@ -210,6 +210,7 @@ export default function Home() {
             <ContinuousRecorder
               session={w.active}
               workspace={w.data.workspace}
+              liveASR={!!w.data.liveASR} speech={w.data.liveSpeech}
             />
           )}
           {w.error && (

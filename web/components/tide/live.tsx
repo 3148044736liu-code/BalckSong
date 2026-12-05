@@ -519,6 +519,7 @@ export function Live({
                     </em>
                   </div>
                   <p>{question[1]}</p>
+                  {done && record?.hostAnswer && <p><strong>主播已回答</strong> · {record.hostAnswer.quote}</p>}
                   {record?.context?.previous ? (
                     <small>
                       同场追问 · {record.contextNote || "已关联上文"}

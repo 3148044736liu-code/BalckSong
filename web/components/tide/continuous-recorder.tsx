@@ -19,10 +19,10 @@ import {
 
 export function ContinuousRecorder({
   session,
-  workspace,
+  workspace, liveASR, speech,
 }: {
   session?: Session;
-  workspace: string;
+  workspace: string;liveASR:boolean;speech?:{text?:string;state?:string};
 }) {
   const [setupExpanded, setSetupExpanded] = useState(false);
   const [state, setState] = useState("idle"),
@@ -31,6 +31,7 @@ export function ContinuousRecorder({
   const [seconds, setSeconds] = useState(0),
     [pending, setPending] = useState(0),
     [source, setSource] = useState("tab");
+  const [hostTrack,setHostTrack]=useState(true);
   const playback = source === "tab" || source === "system" ? source : undefined;
   const sourceLabel = playback ? playbackLabels[playback] : "录音设备";
   const [silent, setSilent] = useState(false);
@@ -214,6 +215,7 @@ export function ContinuousRecorder({
         id,
         // Audience playback can include co-hosts, music and player delay.
         source: playback ? "mixed" : source,
+        liveASR,hostTrack:liveASR && hostTrack,
         clock: { uncertaintyMs: probe.uncertainty },
       });
       const record: LocalRecording = {
@@ -225,7 +227,7 @@ export function ContinuousRecorder({
         stopped: false,
       };
       await saveRecording(record);
-      const node = new AudioWorkletNode(clock, "tide-recorder");
+      const node = new AudioWorkletNode(clock, "tide-recorder",{processorOptions:{liveASR}});
       const r = {
         stream,
         clock,
@@ -452,7 +454,7 @@ export function ContinuousRecorder({
                 ? "正在保存末段"
                 : pending
                   ? "待上传 " + pending + " 块"
-                  : "音频用于播后转写与复盘"}
+                  : liveASR?"录音将同步至火山实时转写":"音频用于播后转写与复盘"}
         </span>
         <div
           className="post-level"
@@ -475,7 +477,7 @@ export function ContinuousRecorder({
             value={source}
             disabled={state !== "idle"}
             onChange={(e) => {
-              setSource(e.target.value);
+              setSource(e.target.value);setHostTrack(["tab","microphone","soundcard"].includes(e.target.value));
               setError("");
             }}
           >
@@ -486,6 +488,7 @@ export function ContinuousRecorder({
             <option value="mixed">混合音轨（输入设备）</option>
           </select>
         </label>
+        {liveASR && <label><input type="checkbox" disabled={state!=="idle"} checked={hostTrack} onChange={e=>setHostTrack(e.target.checked)}/> 单主播音轨，自动标记已回答</label>}
         {!playback && (
           <label>
             录音设备{" "}
@@ -546,6 +549,8 @@ export function ContinuousRecorder({
           </Button>
         )}
       </div>
+      {liveASR && speech?.text && <p>最近转写 · {speech.text}</p>}
+      {liveASR && ["retrying","auth_error"].includes(speech?.state??"") && <p role="status">实时转写暂时中断，已上传的录音保留供复盘。</p>}
       {!session && <small>进入场次后即可开始录音。</small>}
       {state === "recording" ? (
         <small>
