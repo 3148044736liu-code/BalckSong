@@ -1,4 +1,5 @@
-export const postBase = "/tide-copilot/api/postlive";
+import { appPath } from "@/lib/app-path";
+export const postBase = appPath("/api/postlive");
 export async function postApi(path: string, method = "GET", body?: unknown) {
   const res = await fetch(postBase + path, {
     method,

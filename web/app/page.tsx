@@ -8,10 +8,10 @@ import { Rooms, Timeline } from "@/components/tide/rooms";
 import { Library } from "@/components/tide/library";
 import { useWorkspace, modes, date } from "@/lib/workspace";
 import { RiVideoAddLine, RiBookOpenLine } from "@remixicon/react";
+import { ProductLogo, AppearancePicker } from "@/components/tide/brand";
 import { useState, useEffect } from "react";
 import {
   RiSideBarLine,
-  RiWaterFlashFill,
   RiCalendarScheduleLine,
   RiLiveLine,
   RiBarChartBoxLine,
@@ -26,6 +26,7 @@ import {
 import { Button } from "@/components/base/buttons/button";
 import { stages, sessionTitle } from "@/lib/demo";
 import { Assistant } from "@/components/tide/assistant";
+import { useWorkspaceMotion } from "@/lib/use-workspace-motion";
 import { useDanmaku } from "@/lib/use-danmaku";
 import { Live } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
@@ -67,9 +68,10 @@ export default function Home() {
     key: string;
   }>();
   const [page, setPage] = useState(1);
+  const pageMotion = useWorkspaceMotion(page);
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
-  const [collapsed, collapse] = useState(true);
+  const [collapsed, collapse] = useState(false);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("view") === "forecast") {
       setPage(0);
@@ -82,7 +84,6 @@ export default function Home() {
     feed.stop();
     choose(0);
     setPage(1);
-    collapse(true);
   }
   async function navigate(next: number) {
     showLiveLog(false);
@@ -90,7 +91,6 @@ export default function Home() {
       if (await w.act("read")) enter();
       return;
     }
-    if (next !== page) collapse(next === 1);
     setPage(next);
   }
   function showArchive(id: string) {
@@ -134,12 +134,7 @@ export default function Home() {
   return (
     <div className="workspace" data-compact={collapsed}>
       <nav aria-label="主导航">
-        <div className="brand" title="潮汐副播">
-          <i>
-            <RiWaterFlashFill size={25} />
-          </i>
-          {!collapsed && "潮汐副播"}
-        </div>
+        <div className="brand" title="聊一寮"><ProductLogo /></div>
         {tabs.map(([label, Icon], i) => (
           <button
             key={label}
@@ -149,7 +144,7 @@ export default function Home() {
             onClick={() => navigate(i)}
           >
             <Icon size={21} />
-            {!collapsed && label}
+            {!collapsed && <span className="nav-label">{label}</span>}
           </button>
         ))}
         <button
@@ -159,7 +154,7 @@ export default function Home() {
           onClick={() => collapse(!collapsed)}
         >
           <RiSideBarLine size={20} />
-          {!collapsed && "收起导航"}
+          {!collapsed && <span className="nav-label">收起导航</span>}
         </button>
       </nav>
       <div className="desk">
@@ -200,11 +195,17 @@ export default function Home() {
               {source || page >= 3 || (page === 0 && !samplePlan)
                 ? "我的工作区"
                 : "海屿露营地"}
-              <span className="avatar">林</span>
+
             </div>
+            <AppearancePicker />
           </div>
         </header>
-        <main className="wrap">
+        <main className="wrap" ref={pageMotion}>
+          {!w.data.workspace && !w.error && (
+            <section className="panel post-recorder" data-idle="true" aria-busy="true">
+              <div className="row"><strong>全程录音</strong><span>正在连接工作区…</span></div>
+            </section>
+          )}
           {!!w.data.workspace && (
             <ContinuousRecorder
               session={w.active}
@@ -217,7 +218,7 @@ export default function Home() {
               <button onClick={() => w.fail("")}>关闭</button>
             </div>
           )}
-          <div hidden={page !== 3}>
+          <div data-workspace-page="" hidden={page !== 3}>
             <Rooms
               key={prepared?.key ?? "default"}
               prepared={prepared}
@@ -227,10 +228,10 @@ export default function Home() {
               library={() => navigate(4)}
             />
           </div>
-          <div hidden={page !== 4}>
+          <div data-workspace-page="" hidden={page !== 4}>
             <Library w={w} />
           </div>
-          <div hidden={page !== 0}>
+          <div data-workspace-page="" hidden={page !== 0}>
             {page === 0 && (
               <ForecastPanel
                 w={w}
@@ -270,7 +271,7 @@ export default function Home() {
               )
             )}
           </div>
-          <div hidden={page !== 1}>
+          <div data-workspace-page="" hidden={page !== 1}>
             <Live
               key={current?.id ?? "demo"}
               feed={feed}
@@ -288,7 +289,7 @@ export default function Home() {
               }}
             />
           </div>
-          <div hidden={page !== 2}>
+          <div data-workspace-page="" hidden={page !== 2}>
             {page === 2 && archive && !liveLog ? (
               <>
                 <div className="archive-select">

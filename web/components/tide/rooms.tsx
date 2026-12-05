@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 import { ShareWorkspace } from "./desktop-controls";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -53,7 +54,7 @@ function DesktopPair({ room }: { room?: string }) {
     <section className="panel stack">
       <div className="between">
         <h2>潮汐采集助手</h2>
-        <a href="/tide-copilot/TideCapture-1.2.0-win-x64.zip" download>
+        <a href={appPath("/TideCapture-1.2.0-win-x64.zip")} download>
           下载 Windows 采集助手 1.2 ↓
         </a>
       </div>

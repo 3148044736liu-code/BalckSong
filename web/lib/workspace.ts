@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 import { useState, useEffect, useRef } from "react";
 export type Session = {
   id: string;
@@ -130,7 +131,7 @@ export async function api(
   action: string,
   params: Record<string, unknown> = {},
 ) {
-  const res = await fetch("/tide-copilot/api/workspace", {
+  const res = await fetch(appPath("/api/workspace"), {
     method: "POST",
     cache: "no-store",
     headers: { "Content-Type": "application/json", "X-Tide": "1" },
@@ -153,15 +154,22 @@ export function useWorkspace() {
     configured: null,
     view: null,
   });
-  const [error, fail] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [refreshError, setRefreshError] = useState("");
+  function fail(message: string) {
+    setActionError(message);
+    setRefreshError("");
+  }
   const [busy, loading] = useState(false);
   const lock = useRef(false);
+  const actionRevision = useRef(0);
   const active = data.sessions.find((s) => !s.ended);
   const session = data.sessions.find((s) => s.id === data.view);
   const [probe, setProbe] = useState<{ room: string; authorized: boolean }>();
   async function act(action: string, params: Record<string, unknown> = {}) {
     if (lock.current) return false;
     lock.current = true;
+    actionRevision.current++;
     loading(true);
     fail("");
     try {
@@ -193,18 +201,38 @@ export function useWorkspace() {
   }, []);
   useEffect(() => {
     if (session?.ended || (!session && !data.configured)) return;
-    const timer = setInterval(
-      () => void act("read"),
-      !session
-        ? 3000
-        : data.options?.ai
-          ? 900
-          : session.mode === "dyhub"
-            ? 1500
-            : 3500,
-    );
-    return () => clearInterval(timer);
-  }, [session?.id, session?.ended, data.options?.ai, data.configured]);
+    const id = session?.id;
+    let disposed = false;
+    let reading = false;
+
+    // A background snapshot never locks the UI. An explicit user operation
+    // invalidates any earlier snapshot, even if that response arrives last.
+    async function refresh() {
+      if (reading || lock.current) return;
+      reading = true;
+      const revision = actionRevision.current;
+      try {
+        const response = await api("read", { session: id });
+        const snapshot: Snapshot = await response.json();
+        if (!disposed && actionRevision.current === revision) {
+          set(snapshot);
+          setRefreshError("");
+        }
+      } catch (err) {
+        if (!disposed && actionRevision.current === revision)
+          setRefreshError(err instanceof Error ? err.message : "直播数据刷新失败");
+      } finally {
+        reading = false;
+      }
+    }
+
+    const interval = !session ? 3000 : data.options?.ai ? 900 : session.mode === "dyhub" ? 1500 : 3500;
+    const timer = setInterval(refresh, interval);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [session?.id, session?.ended, session?.mode, data.options?.ai, data.configured]);
   const messages = data.events.filter((e) => e.kind === "chat");
   const metrics = data.events.filter((e) => e.kind === "room");
   return {
@@ -216,7 +244,7 @@ export function useWorkspace() {
     metrics,
     probe,
     busy,
-    error,
+    error: actionError || refreshError,
     fail,
   };
 }

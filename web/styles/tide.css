@@ -12,7 +12,7 @@
   --color-accent-600: var(--ocean);
 }
 body {
-  background: #f4f7fb;
+  background: var(--canvas);
   color: var(--ink);
   font: 14px/1.55 var(--font-inter);
   font-variant-numeric: tabular-nums;
@@ -29,7 +29,7 @@ input:focus-visible {
   outline-offset: 2px;
 }
 header {
-  background: white;
+  background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
 .bar,
@@ -68,9 +68,9 @@ h2,
   font-weight: 550;
 }
 .demo {
-  color: #855300;
-  background: #fff7df;
-  border: 1px solid #f1dfb8;
+  color: light-dark(#795414,#edc882);
+  background: light-dark(#f7efdd,#3e3424);
+  border: 1px solid light-dark(#e6d9bc,#5b4c33);
   border-radius: 6px;
   font-size: 12px;
   padding: 3px 8px;
@@ -114,7 +114,7 @@ small,
   color: var(--muted);
 }
 .heading .live-dot {
-  color: #cf354c;
+  color: light-dark(#ac3746,#ff9da5);
   font-weight: 550;
   gap: 6px;
 }
@@ -140,7 +140,7 @@ aside {
 .panel,
 .hero {
   min-width: 0;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 2px 5px #182a4605;
   border-radius: 16px;
@@ -161,7 +161,7 @@ h3 {
   margin: 17px 0 6px;
 }
 p {
-  color: #495c73;
+  color: var(--muted);
   line-height: 1.75;
 }
 .between {
@@ -194,7 +194,7 @@ p {
 }
 .metrics small {
   gap: 0;
-  color: #cb4d4d;
+  color: light-dark(#a64242,#f6a0a0);
   margin-left: 5px;
   letter-spacing: 0;
 }
@@ -210,7 +210,7 @@ p {
 .messages {
   overflow: auto;
   scrollbar-width: thin;
-  scrollbar-color: #dce6ef transparent;
+  scrollbar-color: var(--line) transparent;
   margin: 0 -9px;
   padding: 2px;
 }
@@ -221,13 +221,13 @@ p {
   width: 100%;
   padding: 14px 10px;
   border: 1px solid transparent;
-  border-bottom-color: #eef1f5;
+  border-bottom-color: var(--line);
 }
 .message[aria-pressed="true"],
 .stage[aria-pressed="true"] {
   border-radius: 10px;
   background: var(--wash);
-  border-color: #bcdcff;
+  border-color: var(--line);
 }
 .message:hover,
 .stage:hover,
@@ -251,7 +251,7 @@ em {
   font-style: normal;
   font-size: 11px;
   color: var(--ocean);
-  background: #e7f2ff;
+  background: var(--wash);
   padding: 1px 6px;
   border-radius: 4px;
 }
@@ -260,8 +260,8 @@ em[data-kind="预约"] {
   color: #b4550c;
 }
 em[data-kind="互动"] {
-  background: #f0f3f7;
-  color: #66778b;
+  background: var(--canvas);
+  color: var(--muted);
 }
 em[data-kind="交通"],
 .color1,
@@ -415,7 +415,7 @@ aside p + p {
   grid-template-columns: 74px minmax(0, 1fr);
 }
 nav {
-  background: white;
+  background: var(--surface);
   position: sticky;
   top: 0;
   display: flex;
@@ -432,7 +432,7 @@ nav {
 }
 nav button {
   font-weight: 550;
-  color: #52647b;
+  color: var(--muted);
   height: 44px;
   padding: 0 15px;
   border-radius: 10px;
@@ -443,7 +443,7 @@ nav button:last-child {
 }
 nav button:hover,
 nav button[aria-current] {
-  background: #e9f3ff;
+  background: var(--wash);
   color: var(--ocean);
 }
 [data-compact="true"] nav button {

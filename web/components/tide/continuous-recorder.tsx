@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState } from "react";
 import { RiMicLine, RiStopCircleLine, RiVolumeUpLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
@@ -23,6 +24,7 @@ export function ContinuousRecorder({
   session?: Session;
   workspace: string;
 }) {
+  const [setupExpanded, setSetupExpanded] = useState(false);
   const [state, setState] = useState("idle"),
     [error, setError] = useState(""),
     [level, setLevel] = useState(0);
@@ -205,7 +207,7 @@ export function ContinuousRecorder({
       await clock.resume();
       if (clock.sampleRate !== 16000)
         throw Error("当前设备不支持 16 kHz 录音，请更换浏览器或输入设备");
-      await clock.audioWorklet.addModule("/tide-copilot/postlive/recorder.js");
+      await clock.audioWorklet.addModule(appPath("/postlive/recorder.js"));
       checkSession();
       const id = crypto.randomUUID();
       await postApi("/sessions/" + session.id + "/recordings", "POST", {
@@ -424,8 +426,10 @@ export function ContinuousRecorder({
     },
     [],
   );
+  const idleSetup = !session && state === "idle" && !pending && !error;
   return (
     <section
+      data-idle={idleSetup}
       id="postlive-recorder"
       className="panel post-recorder"
       aria-label="全程录音"
@@ -456,7 +460,14 @@ export function ContinuousRecorder({
         >
           <i style={{ width: Math.min(100, level * 250) + "%" }} />
         </div>
+        {idleSetup && (
+          <button type="button" className="recorder-setup" aria-controls="recorder-controls"
+            aria-expanded={setupExpanded} onClick={() => setSetupExpanded(!setupExpanded)}>
+            {setupExpanded ? "收起设备设置" : "设备设置"}
+          </button>
+        )}
       </div>
+      <div id="recorder-controls" hidden={idleSetup && !setupExpanded}>
       <div className="row">
         <label>
           输入来源{" "}
@@ -575,6 +586,7 @@ export function ContinuousRecorder({
           </button>
         </p>
       )}
+      </div>
     </section>
   );
 }

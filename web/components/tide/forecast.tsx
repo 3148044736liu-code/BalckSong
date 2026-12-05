@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { RiCalendarScheduleLine, RiCloudLine, RiDropLine, RiExternalLinkLine, RiEyeLine, RiRefreshLine, RiSunFoggyLine, RiTempHotLine, RiTimeLine, RiWindyLine } from "@remixicon/react";
@@ -151,7 +152,7 @@ export function ForecastPanel({
     async function load() {
       let problem = "天气预报暂不可用，请稍后刷新。";
       try {
-        const response = await fetch("/tide-copilot/api/weather" + query, {
+        const response = await fetch(appPath("/api/weather") + query, {
           cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(22000)]),
         });
         if (response.headers.get("content-type")?.includes("application/json")) {
@@ -169,7 +170,7 @@ export function ForecastPanel({
       }
       if (!query) {
         try {
-          const response = await fetch("/tide-copilot/weather.json", {
+          const response = await fetch(appPath("/weather.json"), {
             cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(10000)]),
           });
           if (response.ok) {

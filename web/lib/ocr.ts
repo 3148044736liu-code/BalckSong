@@ -1,7 +1,8 @@
+import { appPath } from "@/lib/app-path";
 import type { Worker } from "tesseract.js";
 export async function chineseReader(onError: () => void) {
   const { createWorker, OEM, PSM } = await import("tesseract.js");
-  const root = location.origin + "/tide-copilot/ocr";
+  const root = location.origin + appPath("/ocr");
   const engine: Worker = await createWorker("chi_sim", OEM.LSTM_ONLY, {
     workerPath: root + "/worker.min.js",
     corePath: root + "/tesseract-core-lstm.wasm.js",

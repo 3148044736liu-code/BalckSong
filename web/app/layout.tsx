@@ -5,15 +5,22 @@ import "@/styles/tide.css";
 import "@/styles/workspace.css";
 import "@/styles/postlive.css";
 
+import "@/styles/brand.css";
+import fish from "../public/brand/yuduoduo.webp";
+import { BrandEntry } from "@/components/tide/brand";
+
 export const metadata: Metadata = {
-  title: "潮汐副播 · 荣山寮",
-  description: "海边营地直播运营工作台（模拟演示）",
+  title: "聊一寮 · AI直播助手",
+  description: "AI直播助手",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="zh-CN">
-      <body>{children}</body>
+    <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        <link rel="preload" as="image" href={fish.src} fetchPriority="high" />
+        <script dangerouslySetInnerHTML={{ __html: "const r=document.documentElement;let m='system';try{const s=localStorage.getItem('liaoyiliao.appearance');if(s==='light'||s==='dark')m=s;}catch{}r.dataset.appearance=m;r.classList.toggle('dark',m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));" }} /></head>
+      <body><BrandEntry>{children}</BrandEntry></body>
     </html>
   );
 }

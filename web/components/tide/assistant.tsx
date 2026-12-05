@@ -72,13 +72,13 @@ export function Assistant({
           dialog.current?.showModal();
         }}
       >
-        AI 助手
+        鱼多多
       </Button>
-      <dialog ref={dialog} aria-label="AI 助手" className="helper">
+      <dialog ref={dialog} aria-label="鱼多多" className="helper">
         <div className="between">
           <h2>
             <RiSparkling2Fill />
-            AI 助手
+            鱼多多
           </h2>
           <Button
             variant="ghost"

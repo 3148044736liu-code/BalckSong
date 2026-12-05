@@ -12,8 +12,8 @@
   margin-top: 20px;
 }
 .manager :is(input, select, textarea) {
-  background: white;
-  border: 1px solid #ccd8e5;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: 9px;
   padding: 10px 12px;
   width: 100%;
@@ -103,8 +103,8 @@
 .notice[role="alert"] {
   display: flex;
   justify-content: space-between;
-  background: #fff0e4;
-  color: #863600;
+  background: light-dark(#fff0e4,#392e25);
+  color: light-dark(#863600,#f1bb91);
   margin-top: 12px;
 }
 .search {
@@ -143,7 +143,7 @@
   border-radius: 18px;
   width: min(780px, 94vw);
   max-height: 94vh;
-  color: #152b43;
+  color: var(--ink);
 }
 .ocr-window::backdrop {
   background: #03193688;
@@ -173,7 +173,7 @@
   min-width: 0;
   flex: 1;
   padding: 8px;
-  border: 1px solid #cfdcec;
+  border: 1px solid var(--line);
   border-radius: 8px;
 }
 .archive-select,
@@ -198,7 +198,7 @@
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 9px 12px;
-  background: white;
+  background: var(--surface);
 }
 .archive-select select {
   max-width: min(58vw, 620px);
@@ -283,7 +283,7 @@
   padding: 9px 12px;
   min-width: 0;
   width: 100%;
-  background: white;
+  background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
   font: inherit;

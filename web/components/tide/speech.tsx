@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState } from "react";
 import type { Model, KaldiRecognizer } from "vosk-browser/dist/model";
 import { Button } from "@/components/base/buttons/button";
@@ -8,7 +9,7 @@ declare global {
     Vosk?: { Model: typeof Model };
   }
 }
-const assets = "/tide-copilot/speech/";
+const assets = appPath("/speech/");
 async function loadEngine() {
   if (!window.Vosk)
     await new Promise<void>((resolve, reject) => {

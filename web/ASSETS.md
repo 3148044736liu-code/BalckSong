@@ -39,3 +39,14 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 ### 播后复盘录音
 
 `public/postlive/recorder.js`：本项目原创 AudioWorklet 源码，沿用仓库 Apache-2.0。16 kHz 单声道 PCM16 采集与音量反馈；由全程录音控件加载，不含第三方音频素材。中文验收音频不提交仓库，模型说明见 `services/postlive-worker/vosk-model-lock.json`。
+
+## 聊一寮品牌
+
+- 中文字标、工作区入口、外观选择器见 components/tide/brand.tsx。折叠导航显示图标并保留品牌可访问名称。副标题为「AI直播助手」。
+- styles/brand.css 定义鱼鳍蓝、草帽黄、功能色及浅暗表面。BoardUI 沿用 html.dark，按钮与输入框优先使用语义变量。Recharts 继续共用 --ocean、--line。
+- public/brand/yuduoduo.webp 为产品方提供的荣山寮 IP 参考经 ImageGen 生成的挥手姿势，透明 WebP。用于入口问候和工作台背景。商业使用范围由产品方与权利方确认。
+- lib/app-path.ts 从 NEXT_PUBLIC_TIDE_BASE_PATH 解析前端资源与接口路径。默认 /tide-copilot，独立路径的构建和代理需保持一致。浏览器工作区继续由原有 Cookie 接口管理。
+
+- 工作台入场与换页动效见 lib/use-workspace-motion.ts 和 styles/brand.css。只在页面索引变化时播放，消息更新、录音和主题切换沿用原组件。系统减少动态效果时直接显示。
+
+- 当前 Logo 使用产品方提供的草帽直播图形和手写字标。public/brand/liao-symbol.svg 保留原图图形，liao-lettering.svg 提供字形蒙版。ProductLogo 统一渲染入口及导航，右侧两行文字由主题控制，窄屏只保留图形。

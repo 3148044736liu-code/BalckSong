@@ -1,3 +1,4 @@
+import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState } from "react";
 import { questions as sample, trend } from "@/lib/demo";
 
@@ -44,7 +45,7 @@ export function useDanmaku() {
     setQuestions(sample);
     setPoints(base);
     setState("连接中");
-    const source = new EventSource("/tide-copilot/api/demo/events");
+    const source = new EventSource(appPath("/api/demo/events"));
     channel.current = source;
     const seen = new Set<string>();
     let retries = 0;

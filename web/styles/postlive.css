@@ -28,7 +28,7 @@
 .post-recorder :is(select, input),
 .post-review :is(select, input:not([type="checkbox"]), textarea) {
   border: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
   color: var(--ink);
   border-radius: 8px;
   padding: 9px 12px;

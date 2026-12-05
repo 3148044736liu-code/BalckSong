@@ -1,0 +1,219 @@
+:root {
+  color-scheme: light;
+  --fin-blue: #4587d0;
+  --straw: #f7c043;
+  --surface: #fefdfb;
+  --canvas: #f5f5f1;
+  --ink: #202c34;
+  --muted: #5e6970;
+  --line: #d9dcd9;
+  --wash: #eaf1f6;
+  --ocean: #315f8b;
+  --action: #315f8b;
+  --on-action: #fff;
+  --green: #247263;
+}
+:root.dark {
+  color-scheme: dark;
+  --surface: #1d2328;
+  --canvas: #14191d;
+  --ink: #e8eae7;
+  --muted: #afb9c0;
+  --line: #384148;
+  --wash: #273541;
+  --ocean: #a3c7ec;
+  --action: #a3c7ec;
+  --on-action: #132639;
+  --green: #87c6b3;
+}
+body { background:var(--canvas); color:var(--ink); }
+.workspace .brand { justify-content:flex-start; padding-left:12px; }
+.workspace[data-compact="true"] .brand { justify-content:center; padding:0; }
+.liao-appearance { display:inline-flex; align-items:center; gap:4px; color:var(--muted); flex:none; }
+.liao-appearance select { font:inherit; font-size:12px; color:var(--muted); background:var(--surface); border:0; cursor:pointer; padding:5px 2px; }
+.liao-appearance select:focus-visible { outline:2px solid var(--ocean); }
+.liao-app { position:relative; isolation:isolate; min-height:100svh; }
+.liao-app:focus { outline:none; }
+.liao-watermark { width:clamp(112px,12vw,180px); position:fixed; right:1.4vw; bottom:0; transform:translateY(48%); opacity:.12; filter:saturate(.45); z-index:-1; pointer-events:none; }
+.liao-app .panel,.liao-app .hero { box-shadow:none; border-radius:9px; }
+.liao-app .prompt { background:var(--surface); border-color:var(--line); border-top:2px solid var(--fin-blue); }
+.liao-app .quoted { background:var(--wash); border:0; border-radius:5px; }
+.liao-app .tint { background:var(--surface); border-color:var(--line); }
+.liao-app .tint h2 { color:var(--ocean); }
+.liao-app .helper { background:var(--surface); }
+.liao-app .avatar,.liao-app button,.liao-entry button { box-shadow:none; }
+.liao-app .bg-button-primary:not(:disabled):not([aria-disabled=true]),.liao-entry .bg-button-primary:not(:disabled) {
+  background:var(--action); color:var(--on-action); border-color:transparent; box-shadow:none;
+}
+.liao-app .bg-button-primary:not(:disabled):hover,.liao-entry .bg-button-primary:not(:disabled):hover { background:color-mix(in srgb,var(--action) 90%,var(--ink)); }
+.liao-entry { min-height:100vh; min-height:100svh; display:flex; flex-direction:column; background:var(--canvas); overflow-x:clip; }
+.liao-entry-head { width:min(87.5%,1500px); margin:0 auto; padding:26px 0; border-bottom:1px solid var(--line); background:transparent; display:flex; align-items:center; justify-content:space-between; }
+.liao-entry-head select { background:var(--canvas); }
+.liao-entry-main { width:min(75vw,1060px); display:grid; grid-template-columns:1fr .8fr; align-items:center; gap:clamp(60px,11vw,175px); flex:1; align-self:center; padding:40px 0 11vh; }
+.liao-entry-copy { padding:25px 0; animation:liao-form-in .55s cubic-bezier(.2,.7,.3,1) both; }
+.liao-entry h1 { font-size:clamp(34px,3.75vw,60px); font-weight:600; line-height:1.2; letter-spacing:-.055em; margin:13px 0 36px; }
+.liao-device { display:flex; gap:12px; align-items:center; color:var(--muted); font-size:14px; padding:19px 0; margin-bottom:20px; border-block:1px solid var(--line); }
+.liao-entry-copy button { justify-content:space-between; width:100%; min-height:46px; border-radius:5px; }
+.liao-greeting { position:relative; text-align:center; margin:0; animation:liao-enter .55s ease both; }
+.liao-greeting img { display:block; margin:0 auto; width:clamp(140px,15vw,216px); height:auto; }
+.liao-greeting figcaption { font:400 16px/1.7 "Songti SC","SimSun",serif; color:var(--muted); letter-spacing:.06em; margin-top:16px; }
+.liao-entry[data-leaving=true] .liao-greeting { animation:liao-fish-out .42s ease-in both; }
+.liao-entry[data-leaving=true] .liao-entry-copy { animation:liao-copy-out .3s ease both; }
+@keyframes liao-form-in { from { opacity:0; transform:translateX(-42px); } to { opacity:1; transform:none; } }
+@keyframes liao-fish-out { to { opacity:0; transform:translateX(40vw); } }
+@keyframes liao-copy-out { to { opacity:0; transform:translateX(-18px); } }
+@keyframes liao-enter { from { opacity:0; } to { opacity:1; } }
+@media(max-width:840px) {
+  .bar { gap:6px; }
+  .bar .liao-appearance { margin-left:auto; }
+  .bar .liao-appearance svg { display:none; }
+  .bar .liao-appearance select { max-width:78px; }
+}
+@media(max-width:600px) {
+  .liao-entry-head { width:90%; padding:17px 0; }
+  .liao-entry-main { width:min(86%,410px); display:flex; flex-direction:column-reverse; justify-content:center; gap:12px; padding:22px 0 44px; }
+  .liao-entry-copy { width:100%; padding:8px 0; }
+  .liao-entry h1 { margin:8px 0 20px; }
+  .liao-greeting img { width:92px; }
+  .liao-greeting figcaption { margin-top:3px; font-size:13px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .liao-entry *, .liao-app { animation-duration:.001ms!important; }
+}
+
+.post-recorder[data-idle="true"] { padding-block:10px; }
+.post-recorder[data-idle="true"] .post-level { display:none; }
+.recorder-setup { color:var(--ocean); margin-left:auto; font-size:13px; }
+#recorder-controls:not([hidden]) { margin-top:12px; }
+.dark em[data-kind="预约"],.dark .color2,.dark .color5 { color:#e8c499; background:#423526; }
+.dark em[data-kind="交通"],.dark .color1,.dark .color6 { color:#aad5c8; background:#273b34; }
+.dark .color3 { color:#c8bddd; background:#3a3344; }
+.dark .color4 { color:#e3b7c1; background:#413039; }
+.dark .avatar:not([class*="color"]) { background:var(--wash); color:var(--ocean); }
+
+/* Reserve the final column width from the first frame so Recharts does not
+   repeatedly resize while the desktop navigation opens. */
+.workspace > nav button[aria-label] { position: relative; }
+.workspace > nav button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  width: 2px;
+  height: 17px;
+  border-radius: 2px;
+  background: var(--ocean);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace > nav button { transition: background-color 160ms ease, color 160ms ease; }
+  .workspace > nav button[aria-current="page"]::before {
+    animation: liao-nav-current 190ms ease-out;
+  }
+  @keyframes liao-nav-current {
+    from { transform: scaleY(.4); opacity: .25; }
+    to { transform: scaleY(1); opacity: 1; }
+  }
+}
+@media (min-width: 841px) and (prefers-reduced-motion: no-preference) {
+  .workspace[data-compact="false"] > nav {
+    animation: liao-rail-open 360ms cubic-bezier(.22,.78,.26,1) backwards;
+  }
+  .workspace[data-compact="false"] > nav .nav-label {
+    animation: liao-nav-label 220ms 55ms ease-out backwards;
+  }
+  @keyframes liao-rail-open {
+    from { clip-path: inset(0 calc(100% - 64px) 0 0); }
+    to { clip-path: inset(0); }
+  }
+  @keyframes liao-nav-label {
+    from { transform: translateX(-7px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+  }
+}
+@media (min-width: 1211px) and (max-width: 1300px) {
+  .workspace[data-compact="false"] .live-grid {
+    grid-template-columns: minmax(0,1fr) minmax(0,1.52fr) minmax(0,.92fr);
+  }
+}
+@media (min-width: 841px) and (max-width: 930px) {
+  .workspace[data-compact="false"] .live-grid {
+    grid-template-columns: minmax(0,1fr) minmax(0,1.45fr);
+  }
+}
+@media (max-width: 840px) {
+  .workspace .brand { padding: 0; justify-content: center; }
+  .workspace .nav-label { display:none; }
+}
+
+/* Brand artwork is shared across themes. Only the wordmark ink changes. */
+.liao-logo {
+  --logo-ink:#085197;
+  --logo-caption:#195984;
+  --logo-rule:#13b8d4;
+  display:inline-flex; align-items:center; gap:2%; width:165px; max-width:100%;
+  line-height:1; flex:none;
+}
+.dark .liao-logo {
+  --logo-ink:#eef6ff; --logo-caption:#d6eafa; --logo-rule:#6ed9ed;
+}
+.liao-logo-symbol { display:block; width:41%; height:auto; }
+.liao-logo-copy { display:flex; flex-direction:column; gap:3px; width:57%; }
+.liao-logo-type {
+  display:block; width:100%; aspect-ratio:303/103; background:var(--logo-ink);
+  mask-size:contain; mask-position:center; mask-repeat:no-repeat;
+}
+.liao-logo-caption {
+  display:flex; align-items:center; justify-content:center; gap:4px;
+  white-space:nowrap; color:var(--logo-caption); font:650 10px/1.1 var(--font-inter);
+  letter-spacing:.02em;
+}
+.liao-logo-caption::before,.liao-logo-caption::after {
+  content:""; flex:1; height:1.5px; background:var(--logo-rule);
+}
+.liao-entry-head { padding-block:14px; }
+.liao-entry-head .liao-logo { width:180px; }
+.liao-entry-head .liao-logo-caption { font-size:11px; }
+.workspace .brand { padding-left:2px; }
+.workspace .brand .liao-logo { width:142px; }
+.workspace[data-compact="true"] .brand .liao-logo { width:35px; }
+.workspace[data-compact="true"] .liao-logo-symbol { width:100%; }
+.workspace[data-compact="true"] .liao-logo-copy { display:none; }
+.dark .liao-greeting figcaption { color:var(--ink); }
+.liao-app .bg-button-primary::before,.liao-entry .bg-button-primary::before { content:none; }
+@media(max-width:840px) {
+  .workspace .brand .liao-logo { width:33px; }
+  .workspace .brand .liao-logo-symbol { width:100%; }
+  .workspace .brand .liao-logo-copy { display:none; }
+}
+@media(max-width:600px) {
+  .liao-entry-head { padding-block:10px; }
+  .liao-entry-head .liao-logo { width:141px; }
+  .liao-entry-head .liao-logo-caption { font-size:9px; }
+}
+
+/* The forecast grid and urgent chat states are shared with the live merchant workspace. */
+.dark .forecast { --sky: #8acdeb; --time-red: #ff9992; }
+.dark .forecast-header, .dark .sunset-summary { background: var(--wash); }
+.dark .sunset-start, .dark .sunset-summary small, .dark .sunset-start small { background: var(--surface); }
+.dark .forecast-source, .dark .light-windows, .dark .hour-table thead th,
+.dark .hour-table tr > th:first-child { background: var(--surface); }
+.dark .hour-table [data-active=true] { background: var(--wash); }
+.dark .forecast-details p { color: var(--muted); }
+.dark .solar-status { background: var(--wash); }
+.dark .sunset-tags span, .dark .light-timeline[data-phase=day] .solar-status,
+.dark .forecast-alert { background: #3b3022; color: #f2d39b; border-color: #766240; }
+.dark .light-timeline[data-phase=night] .solar-status { background: #28354c; color: #c4d8ff; }
+.dark .daylight-state[data-phase=night] { color: #b4ccef; }
+.dark .messages .message[data-negative=true]:not([data-handled=true]),
+.dark .prompt .quoted[data-negative=true] {
+  background: #36282c;
+  border-color: #ad676d;
+  box-shadow: inset 3px 0 0 #ee9294;
+}
+.dark .messages .message[data-negative=true][aria-pressed=true]:not([data-handled=true]) {
+  background: #4b2d34;
+  box-shadow: inset 4px 0 0 #ffaaaa, 0 0 0 1px #d98387;
+}
+.dark .messages .message em[data-negative=true], .dark .prompt .quoted em[data-negative=true] {
+  background: #512d33; color: #ffc4c6; border-color: #9c6369;
+}
+.dark .messages .message:focus-visible { outline-color: var(--ocean); }
