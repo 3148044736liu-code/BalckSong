@@ -246,7 +246,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed}
       mic={mic} asr={asrLight(w.data.liveSpeech, w.refreshFailed)} />
   ) : null;
-  const statusRow = <LiveStatusRow w={w}>{deviceStatus}</LiveStatusRow>;
+  const statusRow = <LiveStatusRow>{deviceStatus}</LiveStatusRow>;
   const activeTab = page === "reviewPlan" ? "plan" : page;
   const heading = tabs.find(([key]) => key === activeTab)?.[1] ??
     (page === "settings" ? "直播间设置" : "演示模式");
