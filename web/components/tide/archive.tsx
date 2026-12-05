@@ -360,14 +360,6 @@ export function Archive({
                 <b>{i.count}</b>
               </div>
             ))}
-            {r.matches.length > 0 && (
-              <p>
-                知识库命中 ·{" "}
-                {r.matches
-                  .map((i) => i.name + " " + i.count + " 次")
-                  .join("、")}
-              </p>
-            )}
           </section>
           <section className="panel tint">
             <h2>
