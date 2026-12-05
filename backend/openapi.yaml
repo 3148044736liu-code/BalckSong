@@ -50,7 +50,7 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, configure, retry, ignore, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
                 request: {type: string, format: uuid, description: 写入必填}
                 id: {type: string, format: uuid}
                 session: {type: string, format: uuid}
@@ -72,8 +72,17 @@ paths:
                 online: {type: string, pattern: '^[0-9]{1,9}$'}
                 stage: {type: integer, minimum: 0, maximum: 5}
                 event: {type: string, maxLength: 160}
+                ai: {type: boolean, description: configure 必填，仅绑定工作区可开启}
+                merchant: {type: boolean, description: configure 必填，是否匹配当前工作区}
+                common: {type: boolean, description: configure 必填，是否匹配荣山寮公共资料}
+                ignored: {type: boolean, description: ignore 忽略或恢复单条问题}
+                together: {type: boolean, description: 同组未答问题一起标记}
+                link: {type: string, description: 商品编号 1–999，空串移除}
+                aliases: {type: string, maxLength: 200}
+                flavor: {type: string, maxLength: 50}
+                people: {type: string, maxLength: 10}
                 answered: {type: boolean}
-                category: {enum: [商品, 套餐, 房型, 预约规则, 停车交通, 环境, 优惠, 其他]}
+                category: {enum: [商品, 套餐, 房型, 预约规则, 停车交通, 环境, 优惠, 其他, 门店信息, 门店地址, 营业时间, 使用规则, 常见问题]}
                 name: {type: string, maxLength: 60}
                 detail: {type: string, maxLength: 1000}
                 price: {type: string, maxLength: 11}
@@ -87,7 +96,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan]}
+                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失'}
                   - {type: object, required: [room, authorized]}
                   - type: object
                     required: [code, expires]

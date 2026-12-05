@@ -93,7 +93,7 @@ function change(next, force = false) {
               roomId,
               id: e.id,
               ts: e.ts,
-              user: displayUser(e),
+              user: displayUser(e, next),
               data,
             },
           });

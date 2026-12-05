@@ -52,12 +52,13 @@ function DesktopPair({ room }: { room?: string }) {
     <section className="panel stack">
       <div className="between">
         <h2>潮汐采集助手</h2>
-        <a href="/tide-copilot/TideCapture-1.0.0-win-x64.zip" download>
-          下载 Windows 版 ↓
+        <a href="/tide-copilot/TideCapture-1.0.0-agent-win-x64.zip" download>
+          下载 Windows 追问版 ↓
         </a>
       </div>
       <small>
-        将压缩包完整解压，在装有 Chrome 的电脑上双击「潮汐采集助手.exe」。
+        将压缩包完整解压，在装有 Chrome
+        的电脑上双击「潮汐采集助手.exe」。追问版使用本场匿名标识区分同名观众。
       </small>
       {room ? (
         <>

@@ -41,6 +41,54 @@ export function Library({ w }: { w: Workspace }) {
           新增资料
         </Button>
       </div>
+      {w.data.options && (
+        <section className="panel">
+          <div className="row">
+            {(
+              [
+                ["common", "荣山寮村公共库"],
+                ["merchant", "本店知识库"],
+                ["ai", "豆包实时副播"],
+              ] as const
+            ).map(([key, label]) => (
+              <Button
+                key={key}
+                size="small"
+                aria-pressed={w.data.options?.[key]}
+                variant={w.data.options?.[key] ? "primary" : "secondary"}
+                disabled={w.busy || (key === "ai" && !w.data.allowed)}
+                onClick={() =>
+                  w.act("configure", {
+                    ...w.data.options,
+                    [key]: !w.data.options?.[key],
+                  })
+                }
+              >
+                {label} ·{" "}
+                {key === "ai" && !w.data.allowed
+                  ? "限绑定账号"
+                  : w.data.options?.[key]
+                    ? "已开启"
+                    : "已关闭"}
+              </Button>
+            ))}
+          </div>
+          <details>
+            <summary>{w.data.villageVersion} · 查看公共资料</summary>
+            {Object.entries(w.data.village ?? {}).map(([name, detail]) => (
+              <p key={name}>
+                <b>{name}　</b>
+                {detail}
+              </p>
+            ))}
+          </details>
+          {w.data.allowed && (
+            <small>
+              开启后，豆包将处理本场新咨询及匹配的口播建议，按调用计费。天气读荣山寮预报。
+            </small>
+          )}
+        </section>
+      )}
       <div className="manager">
         <section className="panel">
           <h2>
@@ -92,6 +140,11 @@ export function Library({ w }: { w: Workspace }) {
                     "环境",
                     "优惠",
                     "其他",
+                    "门店信息",
+                    "营业时间",
+                    "门店地址",
+                    "使用规则",
+                    "常见问题",
                   ].map((v) => (
                     <option key={v}>{v}</option>
                   ))}
@@ -131,8 +184,49 @@ export function Library({ w }: { w: Workspace }) {
               </label>
             </div>
             <small>
-              价格、优惠需填写有效期。过期内容保留在库中，自动退出回复匹配。
+              {editing?.spec?.provisional
+                ? "暂定报价沿用至更新，填写日期可设置自动停用。"
+                : "价格、优惠需填写有效期，到期自动退出匹配。"}
             </small>
+            <details open={!!editing?.spec}>
+              <summary>商品链接、别名和人数</summary>
+              <div className="fields">
+                <label>
+                  链接号
+                  <input
+                    name="link"
+                    type="number"
+                    min={1}
+                    max={999}
+                    defaultValue={editing?.spec?.link}
+                  />
+                </label>
+                <label>
+                  适用人数
+                  <input
+                    name="people"
+                    placeholder="例如 3-4"
+                    defaultValue={editing?.spec?.people.join("-")}
+                  />
+                </label>
+                <label>
+                  口味
+                  <input
+                    name="flavor"
+                    maxLength={50}
+                    defaultValue={editing?.spec?.flavor}
+                  />
+                </label>
+                <label>
+                  别名（逗号分隔）
+                  <input
+                    name="aliases"
+                    maxLength={200}
+                    defaultValue={editing?.spec?.aliases.join("，")}
+                  />
+                </label>
+              </div>
+            </details>
             <label>
               内容与使用规则
               <textarea
@@ -185,6 +279,7 @@ export function Library({ w }: { w: Workspace }) {
                 <em>{item.category}</em>
                 <b>{item.name}</b>
                 {item.price && <strong>¥{item.price}</strong>}
+                {item.spec?.provisional && <small>暂定报价</small>}
                 {!item.valid && <small>已过期</small>}
               </div>
               <p>{item.detail}</p>

@@ -68,8 +68,8 @@ export function Live({
   title,
   review,
   active,
-  selected,
-  choose,
+  selected: selectedIndex,
+  choose: selectIndex,
   stage: sampleStage,
   select: sampleSelect,
   w,
@@ -106,6 +106,18 @@ export function Live({
         stage,
       }))
     : feed.points;
+  const [pinned, pin] = useState<{ session?: string; id: string } | null>(null);
+  const [short, setShort] = useState(false);
+  const focused =
+    w && pinned && pinned.session === session?.id
+      ? w.messages.findIndex((m) => m.event_id === pinned.id)
+      : selectedIndex;
+  const selected = focused === -1 ? null : focused;
+  function choose(index: number | null) {
+    const message = index === null ? undefined : w?.messages[index];
+    pin(message ? { session: session?.id, id: message.event_id } : null);
+    selectIndex(index);
+  }
   const record = selected !== null ? w?.messages[selected]?.payload : undefined;
   const [filter, filterBy] = useState("全部");
   const [demoAnswered, mark] = useState<number[]>([]);
@@ -113,12 +125,34 @@ export function Live({
     ? w.messages.flatMap((m, i) => (m.answered ? [i] : []))
     : demoAnswered;
   const [large, zoom] = useState(false);
+  const seen = new Set<string>();
+  function first(i: number) {
+    const group = w?.messages[i].payload.group;
+    if (!group) return true;
+    if (seen.has(group)) return false;
+    seen.add(group);
+    return true;
+  }
   const pending = questions
     .map((_, i) => i)
-    .filter((i) => questions[i][2] !== "互动" && !answered.includes(i));
-  const priority = pending.filter((i) =>
-    ["购买意向", "售后", "预约"].includes(questions[i][2]),
-  );
+    .filter(
+      (i) =>
+        questions[i][2] !== "互动" &&
+        !answered.includes(i) &&
+        !w?.messages[i].payload.ignored &&
+        first(i),
+    );
+  const priority = pending
+    .filter(
+      (i) =>
+        ["P0", "P1"].includes(w?.messages[i].payload.priority ?? "") ||
+        ["购买意向", "售后", "预约"].includes(questions[i][2]),
+    )
+    .sort((a, b) =>
+      (w?.messages[a].payload.priority ?? "").localeCompare(
+        w?.messages[b].payload.priority ?? "",
+      ),
+    );
   const all = questions.map((_, i) => i);
   function visible(group: string) {
     if (group === "优先") return priority;
@@ -127,9 +161,11 @@ export function Live({
   }
   const ids = visible(filter)
     .slice()
-    .sort(
-      (a, b) =>
-        Math.max(b - sample.length + 1, 0) - Math.max(a - sample.length + 1, 0),
+    .sort((a, b) =>
+      filter === "优先"
+        ? 0
+        : Math.max(b - sample.length + 1, 0) -
+          Math.max(a - sample.length + 1, 0),
     );
   function play() {
     if (feed.running) {
@@ -149,7 +185,12 @@ export function Live({
   const done = selected !== null && answered.includes(selected);
   const candidates = filter === "优先" ? priority : pending;
   const next =
-    (w ? priority.find((i) => i !== selected) : undefined) ??
+    (w
+      ? priority.find(
+          (i) =>
+            i !== selected && w.messages[i].payload.group !== record?.group,
+        )
+      : undefined) ??
     candidates.find((i) => i > (selected ?? -1)) ??
     candidates.find((i) => i !== selected);
   const speech = w?.data.events.filter((e) => e.kind === "speech").at(-1);
@@ -185,6 +226,7 @@ export function Live({
       !(await w.act("answer", {
         event: w.messages[selected].event_id,
         answered: !done,
+        together: !done && (record?.count ?? 0) > 1,
       }))
     )
       return;
@@ -344,12 +386,39 @@ export function Live({
               </SegmentedControlItem>
             ))}
           </SegmentedControl>
+          {w && session?.mode === "demo" && (
+            <form
+              className="row"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const content = new FormData(form).get("content");
+                if (await w.act("note", { content })) {
+                  form.reset();
+                  filterBy("全部");
+                  choose(Math.min(w.messages.length, 499));
+                }
+              }}
+            >
+              <input
+                name="content"
+                className="search min-w-0 flex-1"
+                aria-label="模拟提问"
+                placeholder="输入模拟提问"
+                required
+                maxLength={500}
+              />
+              <Button size="small" type="submit" disabled={w.busy}>
+                测试回复
+              </Button>
+            </form>
+          )}
           <div className="messages">
             {ids.map((i) => {
               const [name, text, kind, time] = questions[i];
               return (
                 <button
-                  key={i}
+                  key={w?.messages[i].event_id ?? i}
                   className="message"
                   aria-pressed={selected === i}
                   onClick={() => choose(i)}
@@ -359,7 +428,14 @@ export function Live({
                     <span className="row">
                       <b>{name}</b>
                       <em data-kind={kind}>
-                        {answered.includes(i) ? "已回答" : kind}
+                        {answered.includes(i)
+                          ? "已回答"
+                          : w?.messages[i].payload.ignored
+                            ? "已忽略"
+                            : [w?.messages[i].payload.priority, kind].join(" ")}
+                        {(w?.messages[i].payload.count ?? 0) > 1
+                          ? " ×" + w?.messages[i].payload.count
+                          : ""}
                       </em>
                       <time>{time}</time>
                     </span>
@@ -408,23 +484,138 @@ export function Live({
                   aria-live="polite"
                   className={large ? "enlarged" : ""}
                 >
-                  {question[4]}
+                  {short && record?.brief ? record.brief : question[4]}
                 </blockquote>
+                {w && record?.priority && selected !== null && (
+                  <div className="agent-info">
+                    <small>
+                      {record.priority} · {record.status} ·{" "}
+                      {record.intents?.join(" / ")} · {record.purchase}意向
+                    </small>
+                    <details key={w.messages[selected].event_id}>
+                      <summary>
+                        {
+                          {
+                            queued: "等待豆包分析",
+                            running: "豆包生成中",
+                            ready: "豆包已分析",
+                            failed: "豆包暂不可用 · 规则降级",
+                            rules: "规则建议",
+                          }[record.state ?? "rules"]
+                        }{" "}
+                        · 依据与操作
+                        {(record.count ?? 0) > 1
+                          ? " · " +
+                            record.count +
+                            "次" +
+                            (record.people
+                              ? " / " + record.people + "人"
+                              : " / 人数未知")
+                          : ""}
+                      </summary>
+                      <small>
+                        {record.reference || "暂无匹配资料"}{" "}
+                        {record.version?.slice(0, 8)}
+                      </small>
+                      {!!record.missing?.length && (
+                        <p>待确认 · {record.missing.join("、")}</p>
+                      )}
+                      {record.followup && <p>追问 · {record.followup}</p>}
+                      {record.context?.previous && (
+                        <p>
+                          同一观众上文 ·{" "}
+                          {w.messages.find(
+                            (e) => e.event_id === record.context?.previous,
+                          )?.payload.content ?? "已超出当前窗口"}
+                        </p>
+                      )}
+                      {record.group &&
+                        (record.count ?? 0) > 1 &&
+                        w.messages.map(
+                          (e, i) =>
+                            e.payload.group === record.group && (
+                              <button
+                                key={e.event_id}
+                                className="block"
+                                onClick={() => choose(i)}
+                              >
+                                {time(e.occurred)} {e.payload.nickname} ·{" "}
+                                {e.payload.content}{" "}
+                                {e.answered
+                                  ? "已答"
+                                  : e.payload.ignored
+                                    ? "已忽略"
+                                    : "待答"}
+                              </button>
+                            ),
+                        )}
+                      <div className="row">
+                        <Button
+                          size="small"
+                          variant="ghost"
+                          onClick={() => setShort(!short)}
+                        >
+                          {short ? "完整口播" : "简短口播"}
+                        </Button>
+                        {!done && record.intent !== "互动" && (
+                          <Button
+                            size="small"
+                            variant="ghost"
+                            onClick={async () => {
+                              if (
+                                (await w.act("ignore", {
+                                  event: w.messages[selected].event_id,
+                                  ignored: !record.ignored,
+                                })) &&
+                                !record.ignored &&
+                                next !== undefined
+                              )
+                                choose(next);
+                            }}
+                          >
+                            {record.ignored ? "恢复问题" : "忽略"}
+                          </Button>
+                        )}
+                        {!done &&
+                          !record.ignored &&
+                          w.data.options?.ai &&
+                          ["P1", "P2"].includes(record.priority) && (
+                            <Button
+                              size="small"
+                              variant="secondary"
+                              disabled={["queued", "running"].includes(
+                                record.state ?? "",
+                              )}
+                              onClick={() =>
+                                w.act("retry", {
+                                  event: w.messages[selected].event_id,
+                                })
+                              }
+                            >
+                              重新生成
+                            </Button>
+                          )}
+                      </div>
+                    </details>
+                  </div>
+                )}
                 {mayHaveAnswered && (
                   <p className="notice">
                     近期讲解和这条咨询有相同关键词，请确认是否已回答。
                   </p>
                 )}
                 <div className="response-end">
-                  <small>
-                    {w
-                      ? (record?.reference ?? "规则建议 · 请主播核实")
-                      : selected !== null && selected >= sample.length
-                        ? "潮汐模拟流 · 规则建议，请核实"
-                        : selected === 0
-                          ? "预约规则 · 具体余位待核实"
-                          : "演示话术 · 请核对实际情况"}
-                  </small>
+                  {!record?.priority && (
+                    <small>
+                      {w
+                        ? (record?.reference ?? "规则建议 · 请主播核实")
+                        : selected !== null && selected >= sample.length
+                          ? "潮汐模拟流 · 规则建议，请核实"
+                          : selected === 0
+                            ? "预约规则 · 具体余位待核实"
+                            : "演示话术 · 请核对实际情况"}
+                    </small>
+                  )}
                   {w && record?.material && (
                     <Button
                       variant="ghost"
@@ -442,9 +633,11 @@ export function Live({
                       >
                         {done
                           ? "撤销已回答"
-                          : next === undefined
-                            ? "标记已回答"
-                            : "已回答，下一条"}
+                          : (record?.count ?? 0) > 1
+                            ? "整组已回答"
+                            : next === undefined
+                              ? "标记已回答"
+                              : "已回答，下一条"}
                       </Button>
                     )}
                     {next !== undefined && !done && (

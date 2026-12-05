@@ -11,6 +11,13 @@ export type Session = {
   chats: number;
 };
 export type Item = {
+  spec?: {
+    link: number;
+    aliases: string[];
+    flavor: string;
+    people: number[];
+    provisional?: boolean;
+  };
   id: string;
   name: string;
   category: string;
@@ -33,6 +40,22 @@ export type Entry = {
     nickname: string;
     method?: "manual" | "vosk";
     intent: string;
+    intents?: string[];
+    state?: string;
+    priority?: string;
+    purchase?: string;
+    brief?: string;
+    followup?: string;
+    missing?: string[];
+    group?: string;
+    count?: number;
+    people?: number;
+    ignored?: boolean;
+    ids?: string[];
+    version?: string;
+    context?: { previous?: string };
+    usage?: { ms?: number; cached?: boolean };
+
     reply: string;
     content: string;
     reference?: string;
@@ -59,6 +82,10 @@ export type NextPlan = {
   revision?: string;
 };
 type Snapshot = {
+  allowed?: boolean;
+  options?: { common: boolean; merchant: boolean; ai: boolean };
+  village?: Record<string, string>;
+  villageVersion?: string;
   plan: NextPlan | null;
   workspace: string;
   items: Item[];
@@ -148,10 +175,13 @@ export function useWorkspace() {
     void act("open");
   }, []);
   useEffect(() => {
-    if (session?.mode !== "dyhub" || session.ended) return;
-    const timer = setInterval(() => void act("read"), 3000);
+    if (!session || session.ended) return;
+    const timer = setInterval(
+      () => void act("read"),
+      data.options?.ai ? 900 : session.mode === "dyhub" ? 1500 : 3500,
+    );
     return () => clearInterval(timer);
-  }, [session?.id, session?.ended]);
+  }, [session?.id, session?.ended, data.options?.ai]);
   const messages = data.events.filter((e) => e.kind === "chat");
   const metrics = data.events.filter((e) => e.kind === "room");
   return {

@@ -1,3 +1,5 @@
+import { createHmac, randomBytes } from "node:crypto";
+const viewerSalt = randomBytes(32);
 import { listenRoom, type Source } from "./collector.ts";
 import { EventBus } from "./vendor/dyhub/pipeline/eventBus.ts";
 import { EventDeduplicator } from "./vendor/dyhub/pipeline/dedupe.ts";
@@ -96,9 +98,23 @@ export function parse(input: unknown, scope: Scope) {
     )
       return;
     const nick = e.user?.nickname;
+    const token = (e.user as { viewer?: unknown } | undefined)?.viewer;
+    const identity =
+      typeof token === "string" && /^[a-f0-9]{64}$/.test(token)
+        ? token
+        : e.user?.id;
     return {
       ...base,
       type: e.type,
+      viewer:
+        typeof identity === "string" &&
+        /^(?:[1-9]\d{3,30}|[a-f0-9]{64})$/.test(identity)
+          ? createHmac("sha256", viewerSalt)
+              .update(
+                scope.merchant_id + ":" + scope.session_id + ":" + identity,
+              )
+              .digest("hex")
+          : undefined,
       nickname:
         typeof nick === "string" && nick.trim() && nick.length <= 64
           ? nick

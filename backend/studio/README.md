@@ -24,7 +24,7 @@ GET /tide-copilot/api/studio 只处理 WebSocket 升级。专用客户端以 Aut
 {"run":"00000000-0000-4000-8000-000000000001","event":{"id":"sample","roomId":"123456","ts":1700000000000,"type":"chat","user":{"nickname":"小岛"},"data":{"content":"套餐多少钱"}}}
 ~~~
 
-status 可选 connecting、live、closed、error、stopped。event.id 最长 160 字符，event.data.content 最长 500 字符，评论可附带 event.user.nickname，去除首尾空白后限 1–64 个 UTF-16 代码单元，缺失或无效时工作台显示“观众”。沿用平台脱敏结果。event.data.total 为非负安全整数。服务端仅转发弹幕正文、显示昵称、在线人数及状态到既有分发链路，工作台按场次去重并存入 PostgreSQL。HTTP OpenAPI 见同目录 openapi.yaml。
+status 可选 connecting、live、closed、error、stopped。event.id 最长 160 字符，event.data.content 最长 500 字符，评论可附带 event.user.nickname，去除首尾空白后限 1–64 个 UTF-16 代码单元，缺失或无效时工作台显示“观众”。沿用平台脱敏结果。event.data.total 为非负安全整数。追问版对可用的数字用户标识在采集端使用进程随机盐、当前 run 生成 64 位十六进制 HMAC，作为可选的 event.user.viewer。重启或切换 run 后失效。接收端仅透传格式正确的匿名值，工作台按场次再次散列，不将其返回浏览器。旧版缺此字段时不按昵称串联。服务端转发弹幕正文、显示昵称、场次匿名值、在线人数及状态到既有分发链路，工作台按场次去重并存入 PostgreSQL。HTTP OpenAPI 见同目录 openapi.yaml。
 
 隔离验收覆盖拒绝未授权连接、过期任务、跨房消息、字段过滤、连接及释放。另用合成源在浏览器验证开场、刷新和归档。在生产验证 HTTPS、未认证升级 403、专用来源上线及工作区匹配。访客采集已验证真实评论入库。未验收粉丝限制场次、真实流量准确性、服务器独立浏览器。无新数据库表。
 

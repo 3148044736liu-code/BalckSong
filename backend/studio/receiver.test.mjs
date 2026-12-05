@@ -45,6 +45,17 @@ agent.send(JSON.stringify({ run: "wrong", event: e }));
 agent.send(JSON.stringify({ run, event: { ...e, roomId: "5" } }));
 agent.send(JSON.stringify({ run, event: e }));
 assert.deepEqual(displayUser(e), { nickname: "小岛" });
+const frame = { ...e, user: { ...e.user, id: "12345678" } };
+const anon = displayUser(frame, run);
+assert.match(anon.viewer, /^[a-f0-9]{64}$/);
+assert.equal(displayUser({ type: "chat", user: anon }).viewer, anon.viewer);
+assert.notEqual(anon.viewer, displayUser(frame, "next").viewer);
+assert.notEqual(
+  anon.viewer,
+  displayUser({ ...frame, user: { nickname: "小岛", id: "87654321" } }, run)
+    .viewer,
+);
+assert.equal(anon.id, undefined);
 for (const [id, nickname] of Object.entries({
   2: "海🌊",
   3: null,

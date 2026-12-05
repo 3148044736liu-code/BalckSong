@@ -1,0 +1,23 @@
+[Unit]
+Description=Tide Copilot suggestion worker
+After=postgresql.service network-online.target
+
+[Service]
+User=tide_copilot
+Group=tide_copilot
+WorkingDirectory=/run/tide-agent/backend
+BindReadOnlyPaths=/opt/hai-apps/tide-copilot/current:/run/tide-agent
+EnvironmentFile=/etc/hai-apps/tide-copilot/hub.env
+EnvironmentFile=/etc/hai-apps/tide-copilot/agent.env
+ExecStart=/usr/local/bin/node agent-worker.ts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+MemoryMax=192M
+TasksMax=32
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
