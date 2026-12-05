@@ -1,3 +1,4 @@
+import { acceptRoomSnapshot } from "./room-snapshot.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { submit, senderStatus } from "./sender.mjs";
@@ -38,36 +39,42 @@ async function showRoom() {
 }
 async function capability(ws) {
   if (sending) return;
-  const activeRun = run, activePage = roomPage;
-  const reason = activeRun
-    ? await senderStatus(activePage, roomId)
-    : "waiting_room";
-  if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun && roomPage === activePage) {
-    participants?.senderStatus(reason);
+  const activeRun = run, activeRoom = roomId, activeSync = sync;
+  const activePage = roomPage, activeAuthors = participants, revision = pageRevision;
+  const reason = activeRun ? await senderStatus(activePage, activeRoom) : "waiting_room";
+  if (channel === ws && ws.readyState === WebSocket.OPEN && !quitting &&
+      run === activeRun && roomId === activeRoom && sync === activeSync &&
+      pageRevision === revision && roomPage === activePage) {
+    activeAuthors?.senderStatus(reason);
     ws.send(
       JSON.stringify({
         boot,
-        run: activeRun,
+        run: activeRun, roomId: activeRoom, sync: activeSync,
         sender: reason === "ready",
         senderReason: reason,
-        clientVersion: "1.4.0",
+        clientVersion: "1.4.1",
       }),
     );
   }
 }
 async function command(ws, frame) {
   const job = frame.command;
+  const activePage = roomPage, activeRoom = roomId, activeSync = sync, revision = pageRevision;
   if (
     channel !== ws ||
     run !== frame.run ||
+    (frame.roomId !== undefined && frame.roomId !== activeRoom) ||
+    (frame.sync !== undefined && frame.sync !== activeSync) ||
     !run ||
     !/^[a-f0-9-]{36}$/.test(job?.id)
   )
     return;
+  const current = () => channel === ws && ws.readyState === WebSocket.OPEN && !quitting &&
+    run === frame.run && roomId === activeRoom && sync === activeSync && roomPage === activePage && pageRevision === revision;
   const ack = (result) => {
-    if (ws.readyState === WebSocket.OPEN)
+    if (current())
       ws.send(
-        JSON.stringify({ run: frame.run, ack: { id: job.id, ...result } }),
+        JSON.stringify({ run: frame.run, roomId: activeRoom, sync: activeSync, ack: { id: job.id, ...result } }),
       );
   };
   if (handled.has(job.id)) return ack(handled.get(job.id));
@@ -75,16 +82,7 @@ async function command(ws, frame) {
   sending = true;
   handled.set(job.id, { state: "unknown", reason: "receipt_missing" });
   try {
-    const result = await submit(
-      roomPage,
-      roomId,
-      job.text,
-      () =>
-        channel === ws &&
-        ws.readyState === WebSocket.OPEN &&
-        run === frame.run &&
-        !quitting,
-    );
+    const result = await submit(activePage, activeRoom, job.text, current);
     handled.set(job.id, result);
     if (handled.size > 256) handled.delete(handled.keys().next().value);
     ack(result);
@@ -94,9 +92,10 @@ async function command(ws, frame) {
 }
 const seen = new EventDeduplicator(10000);
 const output = (line) => process.stdout.write(line + "\n");
-let channel, token, roomId, run, session, timer, retryTimer;
+let channel, token, roomId, run, session, timer, retryTimer, sync, retryLive;
 let clockCalibration, clockTimer;
-let lastStatus, lastRun;
+let lastStatus, lastRun, lastRoom;
+let pageRevision = 0;
 let attempts = 0;
 let count = 0;
 let quitting = false;
@@ -108,10 +107,18 @@ function send(frame) {
     channel.terminate();
     return;
   }
-  channel.send(JSON.stringify({ run, ...frame }));
+  channel.send(JSON.stringify({ run, roomId, sync, ...frame }));
 }
 function status(value) {
   if (lastStatus === value) return;
+  clearTimeout(retryLive);
+  if (value==="closed" || value==="error") {
+    const expected=run,revision=sync;
+    retryLive=setTimeout(()=>{
+      if(!quitting && expected && run===expected && sync===revision &&
+        channel?.readyState===WebSocket.OPEN && (lastStatus==="closed" || lastStatus==="error")) change(run,true);
+    },60000);
+  }
   lastStatus = value;
   output(value);
   send({ status: value });
@@ -128,21 +135,29 @@ async function closeWindow() {
 function change(next, force = false) {
   if (!force && run === next) return;
   clearInterval(timer);
+  clearTimeout(retryLive);
   run = next;
-  const target = channel;
+  // Invalidate the old page immediately, including retries with the same run ID.
+  const revision = ++pageRevision;
+  roomPage = undefined;
+  participants = undefined;
+  const target = channel, targetRoom = roomId, targetSync = sync;
+  const current = () => !quitting && target === channel && run === next && pageRevision === revision &&
+    roomId === targetRoom && sync === targetSync;
   jobs = jobs
     .then(async () => {
       await closeWindow();
-      if (quitting || target !== channel || run !== next) return;
+      if (!current()) return;
       lastStatus = undefined;
       if (!next) {
         output("ready");
         return;
       }
-      if (lastRun !== next) {
+      if (lastRun !== next || lastRoom !== targetRoom) {
         count = 0;
         seen.reset();
         lastRun = next;
+        lastRoom = targetRoom;
       }
       output("count " + count);
       status("connecting");
@@ -154,16 +169,19 @@ function change(next, force = false) {
         locale: "zh-CN",
         viewport: { width: 1440, height: 900 },
       });
+      if (!current()) return;
       const page = browser.pages()[0] || (await browser.newPage());
+      if (!current()) return;
       roomPage = page;
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Network.enable");
-      const url = "https://live.douyin.com/" + roomId;
-      const authors = observeParticipants(page, roomId);
+      if (!current()) return;
+      const url = "https://live.douyin.com/" + targetRoom;
+      const authors = observeParticipants(page, targetRoom);
       participants = authors;
-      session = new LiveSession(roomId, page, cdp, {
+      session = new LiveSession(targetRoom, page, cdp, {
         onMessage(message, meta) {
-          if (run !== next || target !== channel || quitting) return;
+          if (!current() || roomPage !== page) return;
           if (page.url().split(/[?#]/)[0].replace(/\/$/, "") !== url) return;
           const e = normalize(message, meta);
           if (
@@ -179,7 +197,7 @@ function change(next, force = false) {
           send({
             event: {
               type: e.type,
-              roomId,
+              roomId: targetRoom,
               id: e.id,
               ts: e.ts,
               timing: captureTiming(
@@ -196,13 +214,13 @@ function change(next, force = false) {
         },
       });
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
-      if (run !== next || target !== channel || quitting) return;
-      timer = setInterval(() => status(session.status), 750);
+      if (!current()) return;
+      timer = setInterval(() => { if (current() && roomPage === page) status(session.status); }, 750);
       await session.waitForLive(3000);
     })
     .catch(async () => {
       await closeWindow();
-      if (run === next && channel === target && !quitting) status("error");
+      if (current()) status("error");
     });
 }
 async function finish(reason) {
@@ -231,9 +249,7 @@ function attach(code) {
   };
   ws.on("open", () => {
     renew();
-    if (roomId) {
-      output("room " + roomId);
-    }
+    // Wait for the authoritative snapshot, even when resuming from disk.
     void capability(ws);
     capabilities = setInterval(() => void capability(ws), 2000);
     clockCalibration = undefined;
@@ -246,7 +262,10 @@ function attach(code) {
   });
   ws.on("ping", renew);
   ws.on("message", (raw) => {
-    const frame = JSON.parse(raw.toString());
+    if (ws!==channel || quitting) return;
+    let frame;
+    try { frame = JSON.parse(raw.toString()); } catch { return; }
+    if (!frame || typeof frame!=="object") return;
     if (
       frame.clock === "pong" &&
       Number.isFinite(frame.client) &&
@@ -286,14 +305,25 @@ function attach(code) {
     }
     if (token && (frame.run === null || /^[0-9a-f-]{36}$/.test(frame.run))) {
       attempts = 0;
-      change(frame.run);
+      const updated = acceptRoomSnapshot(frame,roomId,sync);
+      if (!updated) return;
+      const moved = roomId !== updated.roomId;
+      const changed = sync!==updated.sync;
+      sync=updated.sync;
+      roomId=updated.roomId;
+      if (moved) output("credential " + roomId + " " + token);
+      output("room " + roomId);
+      change(frame.run, moved || changed);
+      void capability(ws);
     }
   });
   ws.on("error", (err) => {
     if (err.message.includes("403")) void finish("denied");
   });
   ws.once("close", (code) => {
+    if (channel !== ws) return;
     clearTimeout(heartbeat);
+    clearTimeout(retryLive);
     clearInterval(clockTimer);
     clearInterval(capabilities);
     clockCalibration = undefined;
@@ -304,6 +334,9 @@ function attach(code) {
     clearInterval(timer);
     run = undefined;
     channel = undefined;
+    pageRevision++;
+    roomPage = undefined;
+    participants = undefined;
     jobs = jobs.then(closeWindow);
     output("reconnecting");
     retryTimer = setTimeout(

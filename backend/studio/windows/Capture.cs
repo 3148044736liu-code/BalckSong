@@ -11,7 +11,7 @@ using System.Threading;
 
 [assembly:AssemblyTitle("潮汐采集助手")]
 [assembly:AssemblyProduct("潮汐副播")]
-[assembly:AssemblyVersion("1.4.0.0")]
+[assembly:AssemblyVersion("1.4.1.0")]
 
 class Capture : Form {
     readonly Color sea = Color.FromArgb(19,103,218);

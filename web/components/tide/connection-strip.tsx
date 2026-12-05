@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { captureDownload, captureVersion } from "@/lib/capture-client";
+import { captureDownload, captureVersion, supportsRoomSync } from "@/lib/capture-client";
 import type { Connection } from "@/lib/workspace";
 import { RiPulseLine } from "@remixicon/react";
 
@@ -108,6 +108,8 @@ export function ConnectionStrip({
         detail: reasonText("device_stale"),
       };
   }
+  if (device?.connected && supportsRoomSync(device.version) && device.synced===false)
+    capture={tone:"warn",state:"正在同步房间",detail:"正在等待采集助手确认本场房间号。"};
   let sender: Light = device?.sender
     ? {
         tone: "good",

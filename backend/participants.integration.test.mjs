@@ -12,6 +12,7 @@ import { claim } from "./desktop.ts";
 import { liveStaff } from "./participants.ts";
 import { EventBus } from "./vendor/dyhub/pipeline/eventBus.ts";
 import { receiver } from "./studio/receiver.mjs";
+import { acceptRoomSnapshot } from "./studio/windows/room-snapshot.mjs";
 import { serve } from "./studio/gateway.mjs";
 
 const socket = process.env.TIDE_PARTICIPANT_TEST_SOCKET;
@@ -30,7 +31,8 @@ async function until(get, label) {
 
 test("authorized capture, historical roles and staff re-entry", async t => {
   const dir = await mkdtemp(tmpdir()+"/field14-participant-device-");
-  const room = "123456", boot = randomUUID(), bus = new EventBus();
+  const room = "123456", otherRoom = "654321", boot = randomUUID(), bus = new EventBus();
+  process.env.TIDE_SYNC_ROOMS = otherRoom;
   delete process.env.TIDE_SINGLE_STORE;
   delete process.env.TIDE_HUB_BINDINGS;
   process.env.TIDE_COLLECTOR_SOCKET = dir+"/collector";
@@ -40,16 +42,20 @@ test("authorized capture, historical roles and staff re-entry", async t => {
   const app = createApp();
   app.listen(0,"127.0.0.1");
   await once(app,"listening");
-  let ws, heartbeat, run, finishSession, version = "1.3.0";
+  let ws, heartbeat, run, snapshot, finishSession, version = "1.3.0";
+  let heldId, heldCommand;
   t.after(async () => {
-    if (finishSession) await finishSession();
-    clearInterval(heartbeat);
-    ws?.terminate();
-    await stop();
-    device.close();
-    await new Promise(resolve => app.close(resolve));
-    await db.end();
-    await rm(dir,{recursive:true,force:true});
+    try {
+      if (finishSession) await finishSession();
+    } finally {
+      clearInterval(heartbeat);
+      ws?.terminate();
+      await stop();
+      device.close();
+      await new Promise(resolve => app.close(resolve));
+      await db.end();
+      await rm(dir,{recursive:true,force:true});
+    }
   });
   function browser() {
     let cookie = "";
@@ -81,28 +87,55 @@ test("authorized capture, historical roles and staff re-entry", async t => {
   assert.equal((await guest("read")).access,"locked");
   const {code} = await a("pair",{room});
   ws = new WebSocket("ws+unix://"+dir+"/studio:/studio",{headers:{authorization:"Pair "+code}});
-  const beat = () => { if (ws.readyState === WebSocket.OPEN)
-    ws.send(JSON.stringify({boot,run,sender:!!run,senderReason:run?"ready":"waiting_room",clientVersion:version})); };
+  function sendFrame(payload) {
+    const scope = version === "1.3.0" ? {run} : {run,roomId:snapshot?.roomId,sync:snapshot?.sync};
+    ws.send(JSON.stringify({...scope,...payload}));
+  }
+  function beat() {
+    if (ws.readyState === WebSocket.OPEN)
+      sendFrame({boot,sender:!!run,senderReason:run?"ready":"waiting_room",clientVersion:version});
+  }
+  async function flushFrames() {
+    const client=performance.now();
+    let acknowledged=false;
+    const listen=raw=>{
+      const f=JSON.parse(raw);
+      if (f.clock==="pong" && f.client===client) acknowledged=true;
+    };
+    ws.on("message",listen);
+    try {
+      sendFrame({clock:"ping",client});
+      await until(()=>acknowledged,"receiver processed preceding frames");
+    } finally { ws.off("message",listen); }
+  }
   ws.on("message",raw => {
     const f = JSON.parse(raw);
-    if (Object.hasOwn(f,"run") && !f.command) {
-      run=f.run;
-      if (run) ws.send(JSON.stringify({run,status:"live"}));
+    if (f.command) {
+      if (version === "1.4.1") {
+        assert.deepEqual({roomId:f.roomId,run:f.run,sync:f.sync},snapshot);
+      }
+      if (f.command.id === heldId) { heldCommand=f; return; }
+      sendFrame({ack:{id:f.command.id,state:"submitted"}});
+    } else if (Object.hasOwn(f,"run")) {
+      const target = acceptRoomSnapshot(f,snapshot?.roomId,snapshot?.sync);
+      assert.ok(target,"receiver sent a valid authoritative snapshot");
+      run = f.run;
+      snapshot = {...target,run};
       beat();
+      if (run) sendFrame({status:"live"});
     }
-    if (f.command) ws.send(JSON.stringify({run,ack:{id:f.command.id,state:"submitted"}}));
   });
   await once(ws,"open");
   beat(); heartbeat=setInterval(beat,800);
   await startAuthorized();
-  const session = await until(async()=>{const d=await a("read");return d.senderReady && d.view;},"1.3 device");
+  let session = await until(async()=>{const d=await a("read");return d.senderReady && d.view;},"1.3 device");
   finishSession = async () => { await a("end",{session}); await until(()=>run === null,"device release"); };
   const sess = {id:session,owner,room,mode:"dyhub"};
   await db.query("UPDATE spaces SET ai_enabled=true WHERE id=$1",[owner]);
   await db.query("INSERT INTO knowledge(owner,category,name,detail) VALUES($1,'营业时间','营业时间','09:00-18:00')",[owner]);
   await a("setAutoReplies",{session,enabled:true});
-  function say(id,nickname,viewer,content,flags={}) {
-    ws.send(JSON.stringify({run,event:{id,roomId:room,ts:Date.now(),type:"chat",user:{nickname,viewer,...flags},data:{content}}}));
+  function say(id,nickname,viewer,content,flags={},envelope={}) {
+    sendFrame({event:{id,roomId:snapshot.roomId,ts:Date.now(),type:"chat",user:{nickname,viewer,...flags},data:{content}},...envelope});
   }
   async function row(id) {
     return (await db.query("SELECT kind,payload FROM events WHERE session_id=$1 AND event_id=$2",[session,id])).rows[0];
@@ -148,9 +181,12 @@ test("authorized capture, historical roles and staff re-entry", async t => {
       assert.equal(e.delivery,null);
     }
   });
-  await t.test("1.4 known author wins over both nicknames; same-name audience stays in its queue",async()=>{
-    version="1.4.0"; beat();
-    await until(async()=>(await a("read")).connection.version===version,"1.4 handshake");
+  await t.test("1.4.1 synchronized capture identifies staff and preserves same-name audience",async()=>{
+    version="1.4.1"; beat();
+    await until(async()=>{
+      const {connection}=await a("read");
+      return connection.version===version && connection.synced && connection.sender;
+    },"1.4.1 capability confirmed for this room and run");
     say("before-proof","另一显示名",keyA,"开门了吗");
     say("proved-viewer","另一显示名",keyA,"测试互动",{isAnchor:false,isSender:false});
     say("proof",names.hostNickname,keyA,"确认发言",{isAnchor:false,isSender:true});
@@ -223,5 +259,49 @@ test("authorized capture, historical roles and staff re-entry", async t => {
     const busy=await a("read",{view:archived});
     assert.equal(busy.events.filter(e=>e.kind==="staff_chat").length,250);
     assert.ok(busy.events.some(e=>e.event_id==="name-only" && e.kind==="chat"));
+  });
+
+  await t.test("1.4.1 room switch isolates author identity, event frames, status and acknowledgements",async()=>{
+    const previous={...snapshot};
+    const moved=await a("switchRoom",{workspace:owner,session,room:otherRoom,mode:"dyhub",title:"切房测试",confirmSwitch:true});
+    assert.ok(moved.view && moved.view!==session);
+    session=moved.view;
+    await until(()=>snapshot.roomId===otherRoom && run && run!==previous.run &&
+      device.device().synced && device.device().sender,"new capture room");
+    assert.notEqual(snapshot.sync,previous.sync);
+
+    const staleFlags={isSender:true};
+    say("stale-revision","旧页",keyA,"过期批次",staleFlags,{sync:previous.sync});
+    say("stale-room","旧页",keyA,"过期房间",staleFlags,{roomId:previous.roomId});
+    say("stale-run","旧页",keyA,"过期场次",staleFlags,{run:previous.run});
+    sendFrame({event:{id:"stale-inner",roomId:previous.roomId,ts:Date.now(),type:"chat",user:staleFlags,data:{content:"旧页"}}});
+    sendFrame({sync:previous.sync,status:"closed"});
+    say("fresh-viewer","测试同名",keyA,"身份属于新房间");
+    say("fresh-staff","测试同名",keyV,"本房副播确认",{isAnchor:false,isSender:true});
+    await until(()=>row("fresh-staff"),"fresh staff frame");
+    assert.equal((await row("fresh-viewer")).kind,"chat");
+    assert.equal((await row("fresh-staff")).payload.participantRole,"assistant");
+    for (const id of ["stale-revision","stale-room","stale-run","stale-inner"]) assert.equal(await row(id),undefined);
+    assert.equal(device.device().roomStatus,"live");
+
+    clearInterval(heartbeat);
+    try {
+      sendFrame({boot,clientVersion:version,sender:true,sync:previous.sync});
+      await until(()=>!device.device().synced && !device.device().sender,"stale capability rejected");
+      beat();
+      await until(()=>device.device().synced && device.device().sender,"current capability restored");
+      heldId=randomUUID();
+      let settled=false;
+      const receipt=device.reply(heldId,run,"回执测试").then(value=>{settled=true;return value;});
+      await until(()=>heldCommand?.command.id===heldId,"scoped reply command");
+      const ack={id:heldId,state:"submitted"};
+      sendFrame({ack,sync:previous.sync});
+      sendFrame({ack,roomId:previous.roomId});
+      sendFrame({ack,run:previous.run});
+      await flushFrames();
+      assert.equal(settled,false);
+      sendFrame({ack});
+      assert.equal((await receipt).state,"submitted");
+    } finally { heartbeat=setInterval(beat,800); }
   });
 });

@@ -50,14 +50,15 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, desktopLogin, connectionStatus, participantSettings, saveParticipantSettings, participantRoles, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, desktopLogin, connectionStatus, participantSettings, saveParticipantSettings, participantRoles, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, switchRoom, note, speech, step, answer, stage, end]}
                 code: {type: string, pattern: '^(?:[a-f0-9]{24}|[a-f0-9]{48})$', description: desktopLogin 使用 48 位小写十六进制字符串。兼容接口 joinWorkspace 使用 24 位。两种凭据均五分钟内限用一次}
                 hostNickname: {type: string, maxLength: 64, description: 主播公屏显示昵称，空串关闭回退}
                 assistantNickname: {type: string, maxLength: 64, description: 副播公屏显示昵称，空串关闭回退}
                 eventIds: {type: array, minItems: 1, maxItems: 500, items: {type: string, minLength: 1, maxLength: 160}, description: participantRoles 所查场次的事件标识}
+                confirmSwitch: {type: boolean, description: switchRoom 须确认归档当前 session 并提供 workspace、mode dyhub、room 和 title}
                 enabled: {type: boolean, description: setAutoReplies 在本场启用自动回答}
                 text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
-                workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
+                workspace: {type: string, format: uuid, description: 知识库及房间切换动作校验当前工作区}
                 target: {enum: [service, village, merchant]}
                 simulated: {type: boolean, description: 仅作模拟演示，独立返回 simulationItems}
                 autoImport: {type: boolean, description: 新增时为 true，须携带豆包任务 job 和相同的 parts。rows 仅用于编辑已有条目}
@@ -92,7 +93,7 @@ paths:
                 opening: {type: string, minLength: 1, maxLength: 400}
                 test: {type: string, minLength: 1, maxLength: 400}
                 check: {type: string, minLength: 1, maxLength: 400}
-                room: {type: string, pattern: '^[0-9]{1,24}$'}
+                room: {type: string, maxLength: 1024, description: 已授权房间号。dyhub 的 start 和 switchRoom 也可输入抖音直播间链接}
                 title: {type: string, maxLength: 80}
                 mode: {enum: [manual, demo, dyhub]}
                 content: {type: string, maxLength: 1000, description: note 最多 500 字，speech 最多 1000 字}
@@ -146,11 +147,15 @@ paths:
                     required: [connection, senderReady]
                     additionalProperties: false
                     properties:
+                      configured: {type: [string, 'null'], description: 最近连接且仍在授权范围内的采集房间}
+                      activeSession: {type: [string, 'null'], description: 当前场次 ID}
                       senderReady: {type: boolean}
                       connection:
                         type: object
                         required: [connected, sender, reason, roomStatus, seenAt, version]
                         properties:
+                          targetRoom: {type: [string, 'null'], description: 网关正在同步的房间}
+                          synced: {type: boolean, description: 当前房间和本次采集已由新版助手确认}
                           connected: {type: boolean}
                           sender: {type: boolean}
                           reason: {type: string, description: 采集助手或网关报告的状态码，见 docs/DESKTOP_REPLIES.md}

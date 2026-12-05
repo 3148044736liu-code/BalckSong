@@ -16,6 +16,10 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { WebSocketServer, WebSocket } from "ws";
 
+function supportsRoomSync(version) {
+  return version === "1.4.0" || version === "1.4.1";
+}
+
 export async function receiver(listener, roomId, digest, bus, deviceFile) {
   const expected = Buffer.from(digest, "hex");
   if (expected.length !== 32 || !/^\d{1,24}$/.test(roomId))
@@ -29,7 +33,10 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
   let source;
   let ticket;
   let login;
-  let desktop = remembered(deviceFile, roomId);
+  // Credentials stay tied to the original merchant binding; the live room can move.
+  const anchor=roomId;
+  let desktop = remembered(deviceFile, anchor);
+  let sync = randomUUID();
   let pending;
   const hash = (value) => createHash("sha256").update(value).digest();
   function issue() {
@@ -53,8 +60,9 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
     });
   }
   function notify() {
-    if (source?.readyState === WebSocket.OPEN)
-      source.send(JSON.stringify({ run: current?.id ?? null }));
+    if (source?.readyState !== WebSocket.OPEN) return;
+    const canFollow = supportsRoomSync(source.version) || roomId === anchor;
+    source.send(JSON.stringify({ roomId, sync, run: canFollow ? current?.id ?? null : null }));
   }
   server.on("upgrade", (req, socket, head) => {
     const auth = req.headers.authorization ?? "";
@@ -85,13 +93,13 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
         const token = randomBytes(32).toString("hex");
         const next = { digest: hash(token) };
         try {
-          remember(deviceFile, roomId, next.digest);
+          remember(deviceFile, anchor, next.digest);
         } catch {
           ws.close(1011);
           return;
         }
         desktop = next;
-        ws.send(JSON.stringify({ token, roomId }));
+        ws.send(JSON.stringify({ token, roomId: anchor }));
       }
       pending?.finish("unknown");
       source = ws;
@@ -140,17 +148,26 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
           return;
         }
         if (ws.desktop && uuid.test(frame?.boot)) {
+          const followsRooms = supportsRoomSync(frame.clientVersion);
+          const previouslySyncedClient = supportsRoomSync(ws.version);
+          if (previouslySyncedClient && !followsRooms) return;
           ws.lastCapability = received;
-          ws.version = ["1.3.0", "1.4.0"].includes(frame.clientVersion) ? frame.clientVersion : null;
+          ws.version = followsRooms || frame.clientVersion === "1.3.0" ? frame.clientVersion : null;
+          ws.confirmed = followsRooms && frame.sync === sync && frame.roomId === roomId &&
+            frame.run === (current?.id ?? null) ? sync : null;
+          if (followsRooms && !previouslySyncedClient && roomId !== anchor && current) notify();
           ws.reason = safeReason(frame.senderReason);
           ws.boot = frame.boot;
           ws.sender =
-            frame.sender === true && current && frame.run === current.id
+            frame.sender === true && current && frame.run === current.id && (followsRooms ? ws.confirmed === sync : roomId === anchor)
               ? current.id
               : null;
           return;
         }
         if (!current || frame?.run !== current.id) return;
+        if (supportsRoomSync(ws.version)) {
+          if (frame.sync !== sync || frame.roomId !== roomId) return;
+        } else if (roomId !== anchor) return;
         if (
           frame.ack &&
           pending &&
@@ -239,6 +256,16 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       login = undefined;
       return true;
     },
+    selectTarget(next) {
+      if (current || !/^[0-9]{1,24}$/.test(next) || !/[1-9]/.test(next)) return false;
+      if (next!==roomId) {
+        roomId=next;
+        sync=randomUUID();
+        if(source) source.sender=null;
+        notify();
+      }
+      return true;
+    },
     device() {
       const connected = Boolean(
         source?.desktop && source.readyState === WebSocket.OPEN,
@@ -246,7 +273,8 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       const seenAt = source?.lastCapability || null;
       const fresh = connected && seenAt && Date.now() - seenAt < 8500;
       return {
-        roomId,
+        roomId, anchor,
+        synced: Boolean(fresh && source.confirmed===sync),
         boot: source?.boot ?? null,
         run: current?.id ?? null,
         connected,
@@ -290,7 +318,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
         const timer = setTimeout(() => finish("unknown"), 8000);
         pending = { id, finish };
         try {
-          source.send(JSON.stringify({ run, command: { id, text } }));
+          source.send(JSON.stringify({ run, roomId, sync, command: { id, text } }));
         } catch {
           finish("unknown");
         }
@@ -299,6 +327,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
     online: () => source?.readyState === WebSocket.OPEN,
     connect(id) {
       if (id !== roomId) throw Error("Unknown room");
+      sync=randomUUID();
       current = {
         id: randomUUID(),
         since: Date.now(),
@@ -316,6 +345,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       if (id !== roomId) return;
       pending?.finish("unknown");
       current = undefined;
+      sync=randomUUID();
       notify();
     },
     close() {

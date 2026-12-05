@@ -70,3 +70,5 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 直播公屏使用 `components/tide/live-chat-feed.tsx` 及其样式，按发言角色和公屏事件处理方向与入场动画。`components/tide/session-transcript.tsx` 提供带北京时间的复盘记录；`components/tide/full-session-audio.tsx` 将场次时刻映射到整场播放器。客户端版本及下载路径统一从 `lib/capture-client.ts` 获取。
 
 直播结束话术由 lib/closing-lines.ts 提供十条内置口播，知识库与 components/tide/closing-cue.tsx 共用。沿用 BoardUI Button、Remix Icon、原生 dialog 及主题变量，按场次选取，收尾和归档前使用同一条。
+
+房间同步使用现有 BoardUI Button 和 @remixicon/react 的 RiRefreshLine、RiCheckboxCircleLine，无新增外部资源。

@@ -182,7 +182,8 @@ test("public chat through the live workspace and repeated read snapshots", async
     await poll();
     await row("first-public").waitFor();
     assert.deepEqual(await entrances(), [...expected, ["first-public", "translateX(14px)"]]);
-    await page.getByRole("button", { name: "商家知识库", exact: true }).click();
+    await page.getByRole("navigation", { name: "主导航" })
+      .getByRole("button", { name: "知识库", exact: true }).click();
     await page.getByRole("searchbox", { name: "搜索当前知识库" }).fill("测试车位");
     await page.getByText("找到 1 条").waitFor();
     await page.getByText("合成停车资料", { exact: true }).waitFor();
