@@ -72,10 +72,18 @@ export async function knowledge(c: PoolClient, owner: string) {
     ai: s.ai && allowed,
     voiceUnit: s.voiceUnit,
   };
-  const items = await catalog(c, owner);
+  const catalogRows = await catalog(c, owner);
+  // Keep unpublished materials out of agent context, revision hashes and real replies.
+  const items = catalogRows.filter(r => !/^(模拟|待核)·/.test(r.category));
+  const simulationItems = catalogRows.filter(r => r.category.startsWith("模拟·"))
+    .map(r => ({ ...r, category: r.category.slice(3), simulated: true, spec: null }));
+  const pendingItems = catalogRows.filter(r => r.category.startsWith("待核·"))
+    .map(r => ({ ...r, category: r.category.slice(3), pending: true, valid: false }));
   const weather = await forecast();
   return {
     items,
+    simulationItems,
+    pendingItems,
     options,
     allowed,
     weather,
@@ -203,7 +211,7 @@ async function catalog(c: PoolClient, owner: string) {
     )
   ).rows;
 }
-async function saveItem(c: PoolClient, owner: string, b: Body, supplement = false) {
+async function saveItem(c: PoolClient, owner: string, b: Body, supplement = false, simulated = false, pending = false) {
   const name = field(b.name, 60),
     detail = field(b.detail, 1000),
     category = field(b.category, 15);
@@ -232,13 +240,13 @@ async function saveItem(c: PoolClient, owner: string, b: Body, supplement = fals
   const prior = b.id
     ? (
         await c.query(
-          "SELECT spec FROM knowledge WHERE owner=$1 AND id=$2 AND NOT deleted",
+          "SELECT spec,category FROM knowledge WHERE owner=$1 AND id=$2 AND NOT deleted",
           [owner, uuid(b.id)],
         )
       ).rows[0]
     : null;
   check(
-    !(price || category === "优惠") ||
+    simulated || pending || !(price || category === "优惠") ||
       expiry ||
       (prior?.spec?.provisional && category !== "优惠"),
     "价格和优惠必须填写有效期",
@@ -278,7 +286,8 @@ async function saveItem(c: PoolClient, owner: string, b: Body, supplement = fals
     quota.n < 100 && quota.bytes + (media?.length ?? 0) <= 25 * 1024 * 1024,
     "工作区上限 100 条、25 MB",
   );
-  const params = [owner, name, detail, category, price, expiry, media, mime];
+  check(!id || prior?.category?.startsWith("模拟·") === simulated, "不能在模拟资料和正式资料之间移动条目");
+  const params = [owner, name, detail, (simulated ? "模拟·" : pending ? "待核·" : "") + category, price, expiry, media, mime];
   let spec = prior?.spec ?? null;
   if (b.link !== undefined) {
     const link = Number(b.link);
@@ -326,7 +335,7 @@ async function saveItem(c: PoolClient, owner: string, b: Body, supplement = fals
         provisional: !expiry && Boolean(prior?.spec?.provisional),
       };
     } else {
-      check(!price || expiry, "请填写报价有效期");
+      check(pending || !price || expiry, "请填写报价有效期");
       spec = null;
     }
   }
@@ -338,7 +347,7 @@ async function saveItem(c: PoolClient, owner: string, b: Body, supplement = fals
     check(result.rowCount, "资料不存在");
   } else
     await c.query(
-      "INSERT INTO knowledge(owner,name,detail,category,price,valid_until,media,mime,spec) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      "INSERT INTO knowledge(owner,name,detail,category,price,valid_until,media,mime,spec,updated) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp())",
       [...params, spec],
     );
 }
@@ -466,28 +475,45 @@ async function mutate(
     const rows = b.rows;
     check(Array.isArray(rows) && rows.length >= 1 && rows.length <= 50, "请选择 1 到 50 条资料");
     const category = b.target === "service" ? "服务话术" : b.target === "village" ? "村庄资料" : null;
+    const sample = rows.some(r => typeof r?.detail === "string" &&
+      /均为虚构|纯属虚构|虚构(?:商家|门店|资料|数据)|不代表真实商家|仅供.{0,18}测试|仅用于.{0,15}测试|模拟商家资料/.test(r.detail));
+    const simulated = b.simulated === true || sample;
+    const existing = await catalog(c, owner);
     const seen = new Set<string>();
     let total = 0;
-    for (const row of rows) {
+    // Newest rows appear first in the catalog, so insert each paste in reverse.
+    for (const row of b.autoImport === true ? [...rows].reverse() : rows) {
       check(row && typeof row === "object" && !Array.isArray(row), "资料格式有误");
       const name = field(row.name, 60), detail = field(row.detail, 1000);
       total += detail.length;
       check(total <= 18000, "请分批保存，每次最多 18000 字");
-      const key = name + "\n" + detail;
-      check(!seen.has(key), "同一批次包含重复内容，请取消勾选重复资料。");
+      // A repeated sentence in two different packages is not a duplicate record.
+      const key = JSON.stringify([row.id,name,detail,category??row.category,row.price,row.expiry,row.link]);
+      if(seen.has(key))continue;
       seen.add(key);
       let previous;
       if (row.id) {
         previous = (await c.query("SELECT category,spec FROM knowledge WHERE owner=$1 AND id=$2 AND NOT deleted FOR UPDATE", [owner,uuid(row.id)])).rows[0];
-        check(previous && (category ? previous.category === category : !["服务话术","村庄资料"].includes(previous.category)), "资料不存在或已切换知识库");
+        check(previous && (category ? previous.category.replace(/^(模拟|待核)·/, "") === category : !["服务话术","村庄资料"].includes(previous.category.replace(/^(模拟|待核)·/, ""))), "资料不存在或已切换知识库");
       }
       const spec = previous?.spec;
+      const kind = category ?? row.category;
+      const price = category ? "" : row.price;
+      const expiry = simulated ? "" : row.expiry;
+      const pending = !category && !simulated && !expiry &&
+        (b.autoImport === true && !row.id || previous?.category.startsWith("待核·")) &&
+        !!(price || kind === "优惠" || /(?:直播间只要|直播价|优惠价|折后价|价格|售价|特价|原价)\s*[：:]?\s*[¥￥]?\s*\d/.test(detail));
+      const storedKind = (simulated ? "模拟·" : pending ? "待核·" : "") + kind;
+      if (!row.id && existing.some(x =>
+          x.category === storedKind && x.detail.trim() === detail && x.name === name &&
+          (x.expiry ?? "") === (expiry ?? "") && Number(x.price ?? 0) === Number(price || 0) &&
+          (simulated || category || (x.spec?.link ?? 0) === Number(row.link || 0)))) continue;
       await saveItem(c, owner, {
         id: row.id, name, detail, category: category ?? row.category,
-        price: category ? "" : row.price, expiry: row.expiry,
-        link: category || (spec && String(spec.link)===row.link) ? undefined : row.link,
+        price, expiry,
+        link: simulated || category || (spec && String(spec.link)===row.link) ? undefined : row.link,
         aliases: spec?.aliases?.join("、"), people: spec?.people?.join("-"), flavor: spec?.flavor,
-      }, !!category);
+      }, !!category, simulated, pending);
     }
     return;
   }
@@ -865,6 +891,8 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     sessions,
     events,
     items,
+    simulationItems: k.simulationItems,
+    pendingItems: k.pendingItems,
     view: current ?? null,
     configured: bindings().get(owner)?.room ?? null,
   };

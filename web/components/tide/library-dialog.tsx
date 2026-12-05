@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  RiArrowLeftLine,
   RiCheckLine,
   RiCloseLine,
   RiSparklingLine,
@@ -11,6 +10,8 @@ import { Button } from "@/components/base/buttons/button";
 import { api, type Item, type Workspace } from "@/lib/workspace";
 import {
   assemble,
+  isSampleText,
+  uniqueDrafts,
   categories,
   fromItem,
   libraries,
@@ -26,7 +27,7 @@ type Props = {
   w: Workspace;
   item?: Item;
   close: () => void;
-  saved: (n: number) => void;
+  saved: (n: number, method: string, merged: number) => void;
 };
 const samples = {
   service:
@@ -44,7 +45,7 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
   const [error, warn] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [engine, mark] = useState("");
+  const gate = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null),
     input = useRef<HTMLTextAreaElement>(null);
   const stopped = useRef(false),
@@ -53,8 +54,8 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
   const request = useRef(crypto.randomUUID());
   const workspace = w.data.workspace;
   const editing = !!item;
-  const preview = !!drafts.length;
-  const count = drafts.filter((x) => x.selected).length;
+
+  const simulated = !!item?.simulated || (!item && isSampleText(raw));
   const cloud = !!w.data.allowed;
   function cancel() {
     serial.current++;
@@ -73,12 +74,12 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
     };
   }, []);
   useEffect(() => {
-    if (preview)
+    if (editing)
       dialog.current
         ?.querySelector<HTMLInputElement>(".kb-title-input")
         ?.focus();
     else input.current?.focus();
-  }, [preview]);
+  }, [editing]);
   function leave() {
     if (saving) return;
     cancel();
@@ -93,14 +94,15 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
     );
   }
   async function organize(useAI: boolean) {
-    if (busy || !raw.trim()) return;
+    if (gate.current || busy || saving || !raw.trim()) return;
+    gate.current = true;
     warn("");
     setBusy(true);
     const seq = ++serial.current;
     const active = () => !stopped.current && serial.current === seq;
     try {
       const parts = splitText(raw);
-      let sections = localSections(parts);
+      let sections: DraftJob["sections"];
       if (useAI) {
         const response = await api("libraryDraft", {
           workspace,
@@ -132,52 +134,69 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
         if (task.state !== "ready" || !task.sections || task.target !== target)
           throw Error(
             task.state === "unknown"
-              ? "豆包调用结果不确定，未自动重试。可切换本地整理。"
+              ? "豆包调用结果不确定，未自动重试，未入库。可切换本地整理。"
               : "豆包未能完成整理，原文已保留。可切换本地整理。",
           );
         sections = task.sections;
       }
       if (active()) {
-        show(assemble(parts, sections, target));
-        mark(useAI ? "豆包 AI 整理" : "本地分段整理");
-        request.current = crypto.randomUUID();
+        const organized = uniqueDrafts(
+          assemble(parts, sections ?? localSections(parts), target, useAI),
+        );
+        if (organized.items.length > 50)
+          throw Error(
+            "共整理出 " +
+              organized.items.length +
+              " 条，请分批导入，每批最多 50 条。",
+          );
+        await store(
+          organized.items,
+          useAI ? "豆包 AI" : "本地规则",
+          organized.merged,
+        );
       }
     } catch (e) {
       if (active())
         warn(e instanceof Error ? e.message : "整理失败，原文已保留。");
     } finally {
-      if (active()) setBusy(false);
+      if (active()) {
+        setBusy(false);
+        gate.current = false;
+      }
     }
   }
-  async function store() {
-    const rows = drafts.filter((x) => x.selected);
+  async function store(rows: Draft[], method: string, merged = 0) {
     if (!rows.length || saving) return;
-    const seen = new Set<string>();
-    for (const [i, row] of drafts.entries()) {
-      if (!row.selected) continue;
-      let error = "";
-      if (!row.name.trim() || !row.detail.trim()) error = "请补充标题和正文。";
-      if (
-        target === "merchant" &&
-        (row.price || row.category === "优惠") &&
-        !row.expiry &&
-        !(item?.spec?.provisional && row.category !== "优惠")
-      )
-        error = "请核实报价或优惠的有效期。";
-      if (
-        row.link &&
-        (seen.has(row.link) ||
-          w.data.items.some(
-            (x) => x.id !== row.id && x.spec?.link === Number(row.link),
-          ))
-      )
-        error = "该链接编号已使用，请核对。";
-      if (row.link) seen.add(row.link);
-      if (error) {
-        warn("第 " + (i + 1) + " 条 · " + error);
-        dialog.current
-          ?.querySelectorAll(".kb-review-row")
-          [i]?.scrollIntoView({ block: "nearest" });
+    if (editing && (!rows[0].name.trim() || !rows[0].detail.trim())) {
+      warn("请填写资料标题与正文。");
+      return;
+    }
+    const previous = [
+      ...w.data.items,
+      ...(w.data.simulationItems ?? []),
+      ...(w.data.pendingItems ?? []),
+    ];
+    if (!editing) {
+      const fresh = rows.filter(
+        (r) =>
+          !previous.some(
+            (x) =>
+              !!x.simulated === simulated &&
+              x.detail.trim() === r.detail.trim() &&
+              (target === "merchant"
+                ? x.category === r.category
+                : x.category ===
+                  (target === "service" ? "服务话术" : "村庄资料")) &&
+              (x.expiry ?? "") === (simulated ? "" : r.expiry) &&
+              Number(x.price ?? 0) === Number(r.price || 0) &&
+              (simulated || (x.spec?.link ?? 0) === Number(r.link || 0)),
+          ),
+      );
+      merged += rows.length - fresh.length;
+      rows = fresh;
+      if (!rows.length) {
+        dialog.current?.close();
+        saved(0, method, merged);
         return;
       }
     }
@@ -186,6 +205,8 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
     const ok = await w.act("librarySave", {
       workspace,
       target,
+      simulated,
+      autoImport: !editing,
       request: request.current,
       rows,
     });
@@ -193,7 +214,7 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
     setSaving(false);
     if (ok) {
       dialog.current?.close();
-      saved(rows.length);
+      saved(rows.length, method, merged);
     } else warn("保存未完成，请检查资料和工作区状态。");
   }
   return (
@@ -208,16 +229,14 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
     >
       <div className="kb-dialog-head">
         <span className="kb-symbol">
-          {preview ? (
+          {editing ? (
             <RiFileTextLine size={23} />
           ) : (
             <RiSparklingLine size={23} />
           )}
         </span>
         <div>
-          <h2 id="kb-modal-title">
-            {editing ? "编辑资料" : preview ? "确认整理结果" : "新增资料"}
-          </h2>
+          <h2 id="kb-modal-title">{editing ? "编辑资料" : "新增资料"}</h2>
           <p>
             保存至 <b>{libraries[target]}</b>
           </p>
@@ -231,8 +250,14 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
           onClick={leave}
         />
       </div>
+      {simulated && (
+        <div role="status" className="kb-sample-note">
+          <strong>模拟测试资料</strong>
+          会标为模拟测试，不参与正式直播和自动回复。
+        </div>
+      )}
       <div className="kb-dialog-body">
-        {!preview ? (
+        {!editing ? (
           <>
             <div className="kb-label">
               <label htmlFor="kb-source">资料原文</label>
@@ -242,58 +267,38 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
               id="kb-source"
               ref={input}
               value={raw}
-              readOnly={busy}
+              readOnly={busy || saving}
               aria-invalid={raw.length > 12000}
               onChange={(e) => {
                 type(e.target.value);
+                request.current = crypto.randomUUID();
                 warn("");
               }}
               placeholder={samples[target]}
             />
             <div className="kb-hint">
               {cloud
-                ? "点击「豆包 AI 整理」会将文本发送至豆包并按量计费。请移除敏感信息。"
-                : "当前工作区尚未绑定豆包。可先在本机按主题分段、提取标题，不调用模型。"}
+                ? "使用豆包整理后直接入库，按量计费。请先移除敏感信息。"
+                : "当前工作区未绑定豆包，将按本地规则整理并直接入库。"}
             </div>
             {busy && (
               <div role="status" className="kb-processing">
                 <RiLoader4Line size={18} />
-                正在整理标题和内容，请稍候…
+                {saving ? "正在保存资料…" : "正在整理资料…"}
               </div>
             )}
           </>
         ) : (
           <>
-            {!editing && (
-              <div className="kb-label">
-                <strong>
-                  {engine} · 共 {drafts.length} 条
-                </strong>
-                <span>已选 {count} 条</span>
-              </div>
-            )}
-            {!editing && (
+            {item?.pending && (
               <p className="kb-hint">
-                请核对标题和原文。取消勾选的内容不会入库。
+                这条资料缺少报价有效期，补充后才能用于直播。
               </p>
             )}
             {drafts.map((row, i) => (
               <fieldset key={i} className="kb-review-row" disabled={saving}>
                 <div className="kb-label">
-                  {!editing ? (
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={row.selected}
-                        onChange={(e) =>
-                          update(i, { selected: e.target.checked })
-                        }
-                      />
-                      第 {i + 1} 条
-                    </label>
-                  ) : (
-                    <b>标题</b>
-                  )}
+                  <b>标题</b>
                   <small>{row.detail.length} / 1,000</small>
                 </div>
                 <input
@@ -301,7 +306,7 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
                   className="kb-title-input"
                   value={row.name}
                   maxLength={60}
-                  disabled={!row.selected}
+
                   onChange={(e) => update(i, { name: e.target.value })}
                 />
                 <textarea
@@ -312,10 +317,10 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
                   )}
                   maxLength={1000}
                   value={row.detail}
-                  disabled={!row.selected}
+
                   onChange={(e) => update(i, { detail: e.target.value })}
                 />
-                {target === "merchant" && row.selected && (
+                {target === "merchant" && (
                   <div className="kb-data">
                     <label>
                       类别
@@ -335,7 +340,7 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
                         ))}
                       </select>
                     </label>
-                    {["商品", "套餐"].includes(row.category) && (
+                    {!simulated && ["商品", "套餐"].includes(row.category) && (
                       <label>
                         链接编号
                         <input
@@ -347,24 +352,37 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
                         />
                       </label>
                     )}
-                    <label>
-                      价格（元）
-                      <input
-                        value={row.price}
-                        inputMode="decimal"
-                        placeholder="选填"
-                        maxLength={11}
-                        onChange={(e) => update(i, { price: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      有效期至
-                      <input
-                        type="date"
-                        value={row.expiry}
-                        onChange={(e) => update(i, { expiry: e.target.value })}
-                      />
-                    </label>
+                    {(["商品", "套餐", "房型", "优惠"].includes(row.category) ||
+                      !!row.price) && (
+                      <label>
+                        {simulated ? "模拟直播价（元）" : "价格（元）"}
+                        <input
+                          value={row.price}
+                          inputMode="decimal"
+                          placeholder="选填"
+                          maxLength={11}
+                          onChange={(e) => update(i, { price: e.target.value })}
+                        />
+                      </label>
+                    )}
+                    {!simulated &&
+                      (item?.pending ||
+                        ["商品", "套餐", "房型", "优惠"].includes(
+                          row.category,
+                        ) ||
+                        !!row.price ||
+                        !!row.expiry) && (
+                        <label>
+                          报价有效期至
+                          <input
+                            type="date"
+                            value={row.expiry}
+                            onChange={(e) =>
+                              update(i, { expiry: e.target.value })
+                            }
+                          />
+                        </label>
+                      )}
                   </div>
                 )}
               </fieldset>
@@ -381,63 +399,40 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
         </p>
       )}
       <footer className="kb-footer">
-        {preview && !editing ? (
-          <Button
-            variant="ghost"
-            leadingIcon={RiArrowLeftLine}
-            disabled={saving}
-            onClick={() => {
-              show([]);
-              warn("");
-            }}
-          >
-            返回原文
-          </Button>
-        ) : (
-          <Button variant="ghost" disabled={saving} onClick={leave}>
-            取消
-          </Button>
-        )}
-        {preview ? (
+        <Button variant="ghost" disabled={saving} onClick={leave}>
+          {busy && !saving ? "停止整理" : "取消"}
+        </Button>
+        {editing ? (
           <Button
             leadingIcon={RiCheckLine}
-            disabled={!count || saving || w.busy}
-            onClick={() => void store()}
+            disabled={saving || w.busy}
+            onClick={() => void store(drafts, "编辑")}
           >
-            {saving
-              ? "保存中…"
-              : editing
-                ? "保存修改"
-                : "确认入库（" + count + "）"}
-          </Button>
-        ) : busy ? (
-          <Button
-            variant="secondary"
-            onClick={() => {
-              cancel();
-              setBusy(false);
-              warn("已停止等待。已提交的请求可能产生用量。");
-            }}
-          >
-            停止整理
+            {saving ? "保存中…" : "保存修改"}
           </Button>
         ) : (
           <>
-            {cloud && (
+            {cloud && !busy && (
               <Button
                 variant="secondary"
                 disabled={!raw.trim() || raw.length > 12000}
                 onClick={() => void organize(false)}
               >
-                本地整理
+                本地整理入库
               </Button>
             )}
             <Button
               leadingIcon={RiSparklingLine}
-              disabled={!raw.trim() || raw.length > 12000}
+              disabled={busy || saving || !raw.trim() || raw.length > 12000}
               onClick={() => void organize(cloud)}
             >
-              {cloud ? "豆包 AI 整理" : "本地整理"}
+              {saving
+                ? "正在入库…"
+                : busy
+                  ? "正在整理…"
+                  : cloud
+                    ? "豆包整理并入库"
+                    : "本地整理并入库"}
             </Button>
           </>
         )}

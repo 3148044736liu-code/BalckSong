@@ -11,6 +11,8 @@ export type Session = {
   chats: number;
 };
 export type Item = {
+  simulated?: boolean;
+  pending?: boolean;
   spec?: {
     link: number;
     aliases: string[];
@@ -101,6 +103,8 @@ type Snapshot = {
   plan: NextPlan | null;
   workspace: string;
   items: Item[];
+  simulationItems?: Item[];
+  pendingItems?: Item[];
   sessions: Session[];
   events: Entry[];
   view: string | null;
@@ -155,6 +159,11 @@ export function useWorkspace() {
   const session = data.sessions.find((s) => s.id === data.view);
   const [probe, setProbe] = useState<{ room: string; authorized: boolean }>();
   async function act(action: string, params: Record<string, unknown> = {}) {
+    // A background read can finish while the organizer is processing the paste.
+    if (action === "librarySave") {
+      for (let i = 0; lock.current && i < 100; i++)
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
     if (lock.current) return false;
     lock.current = true;
     loading(true);

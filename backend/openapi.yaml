@@ -53,6 +53,8 @@ paths:
                 action: {enum: [open, read, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
                 workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
                 target: {enum: [service, village, merchant]}
+                simulated: {type: boolean, description: 仅作模拟演示，独立返回 simulationItems}
+                autoImport: {type: boolean, description: 新增整理资料，缺失报价期限时存为 pendingItems，暂不用于直播}
                 consent: {type: boolean, description: 提交豆包整理须显式为 true}
                 job: {type: string, format: uuid}
                 parts: {type: array, minItems: 1, maxItems: 180, items: {type: string, maxLength: 960}, description: 总计不超过 12000 字}
