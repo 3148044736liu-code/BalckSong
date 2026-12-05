@@ -1,3 +1,4 @@
+import { ClosingCue } from "./closing-cue";
 import { LivePrompter } from "./live-prompter";
 import { LiveChatFeed, isStaffChat } from "./live-chat-feed";
 import { LiveWeather } from "./live-weather";
@@ -115,19 +116,13 @@ function LiveStatusRow({ status, deviceStatus }: { status: string; deviceStatus?
   );
 }
 
-export function LiveStandby({ status, deviceStatus, hasSession, busy, prepare }: {
-  status: string; deviceStatus: ReactNode; hasSession: boolean; busy: boolean; prepare: () => void;
+export function LiveStandby({ status, deviceStatus }: {
+  status: string; deviceStatus: ReactNode;
 }) {
   const [pane, setPane] = useState<Pane>("reply");
   const [filter, setFilter] = useState("全部");
   return (
     <>
-      <div className="heading">
-        <h1>直播工作台</h1>
-        <Button className="ml-auto" disabled={busy} onClick={prepare} trailingIcon={RiArrowRightLine}>
-          {hasSession ? "继续本场" : "准备开播"}
-        </Button>
-      </div>
       <LiveStatusRow status={status} deviceStatus={deviceStatus} />
       <PanePicker value={pane} onChange={setPane} />
       <div className="live-grid live-standby" data-pane={pane}>
@@ -184,6 +179,7 @@ export function Live({
   const { last } = feed;
   const [pane, setPane] = useState<Pane>("reply");
   const session = w?.session;
+  const [demoSeed, setDemoSeed] = useState("demo:" + title);
   const [, refresh] = useState(0);
   useEffect(() => {
     if (!active || !session) return;
@@ -291,6 +287,7 @@ export function Live({
     mark(answered.filter((i) => i < sample.length));
     filterBy("全部");
     choose(0);
+    setDemoSeed(crypto.randomUUID());
     feed.start();
   }
   function switchGroup(group: string) {
@@ -393,7 +390,7 @@ export function Live({
       <div className="heading">
         {w && session ? (
           <>
-            <h1>{session.title}</h1>
+            <h2>{session.title}</h2>
             <a
               href={"https://live.douyin.com/" + session.room}
               rel="noreferrer"
@@ -411,21 +408,10 @@ export function Live({
                 {session.step >= 6 ? "样例已推完" : "推送模拟弹幕"}
               </Button>
             )}
-            <Button
-              size="small"
-              variant="secondary"
-              disabled={w.busy}
-              onClick={async () => {
-                if (confirm("结束记录并归档本场？") && (await w.act("end")))
-                  finish();
-              }}
-            >
-              结束记录
-            </Button>
           </>
         ) : (
           <>
-            <h1>{title}</h1>
+            <h2>{title}</h2>
             <span className="live-dot">
               <i />
               直播中
@@ -445,6 +431,18 @@ export function Live({
             )}
           </>
         )}
+        <ClosingCue
+          key={session?.id ?? demoSeed}
+          seed={session?.id ?? demoSeed}
+          active={active}
+          closing={stage === stages.length - 1}
+          busy={w?.busy}
+          onEnd={w && session ? async () => {
+            const ok = await w.act("end");
+            if (ok) finish();
+            return ok;
+          } : undefined}
+        />
         <label className="live-stage">环节
           <select aria-label="当前直播环节" value={stage} onChange={e => select(Number(e.target.value))}>
             {stages.map(([, name], i) => <option key={name} value={i}>{name}</option>)}

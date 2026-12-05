@@ -111,7 +111,6 @@ export function Rooms({
   return (
     <>
       <div hidden={!settings}>
-        <div className="heading"><h1>直播间设置</h1></div>
         <section className="panel stack"><h2>采集电脑</h2>
           <p>{room?"已绑定抖音房间 "+room:"尚未绑定"}</p>
           <DesktopPair room={room??undefined}/>
@@ -119,10 +118,6 @@ export function Rooms({
         </section>
       </div>
       <div hidden={settings}>
-        <div className="heading">
-          <h1>场次管理</h1>
-          {data.workspace && <span>最近 {data.sessions.length} 场</span>}
-        </div>
         <div className="manager">
           <section className="panel">
             <h2><RiLiveLine/>商家直播间</h2>
@@ -141,6 +136,7 @@ export function Rooms({
             <h2>
               <RiHistoryLine />
               历史场次
+              {data.workspace && <small className="session-count">最近 {data.sessions.length} 场</small>}
               {latest && !show && (
                 <Button
                   size="small"

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { RiMoonLine, RiSunFoggyLine, RiSunLine, RiTimeLine } from "@remixicon/react";
 import { appPath } from "@/lib/app-path";
-import { localDayBounds, localSolarDate, openMeteoHours, solarTimeline, type Forecast, type WeatherQuery } from "@/lib/weather";
+import { localDayBounds, localSolarDate, openMeteoHours, opportunity, solarTimeline, type Forecast, type WeatherQuery } from "@/lib/weather";
 import { weatherTheme, weatherThemeLabels } from "@/lib/weather-presentation";
 import { currentSkyHour } from "@/lib/today-sky-weather";
 
@@ -57,28 +57,11 @@ function useTodayReport(report: WeatherQuery | undefined, date: string, zone: st
   return report?.date === date ? report : loaded?.query === query ? loaded?.forecast : undefined;
 }
 
-export function SunsetSchedule({ source }: { source: TodaySky }) {
+export function SunsetSchedule({ source, now }: { source: TodaySky; now: number }) {
   const fallback = "fallback" in source ? source.fallback : undefined;
   const report = "report" in source ? source.report : undefined;
   const zone = report?.place.timezone ?? fallback?.timezone ?? "Asia/Shanghai";
   const warmup = "fallback" in source || source.includeOpening;
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    let timer: number;
-    function tick() {
-      const current = Date.now();
-      setNow(current);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(tick, 60000 - current % 60000);
-    }
-    tick();
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, []);
-
   const date = localSolarDate(now, zone);
   const today = useTodayReport(report, date, zone);
   const daily = fallback?.daily;
@@ -96,8 +79,19 @@ export function SunsetSchedule({ source }: { source: TodaySky }) {
   const dusk = bounds && modelTime >= bounds.start && modelTime < bounds.end
     ? modelTime : track?.dusk ?? Number.NaN;
   const night = track?.phase === "night";
-  const score = sunset?.score;
-  const viewingStrength = today?.weather.stale || sunset?.stale ||
+  let score = sunset?.score;
+  let weakFallback = false;
+  if (fallback && set) {
+    try {
+      const conditions = opportunity(fallback, now, date);
+      score = conditions.score;
+      weakFallback = conditions.scene === "室内探店";
+    } catch {
+      // Show the astronomical reference with a subdued window when the forecast is stale or incomplete.
+      weakFallback = true;
+    }
+  }
+  const viewingStrength = today?.weather.stale || sunset?.stale || weakFallback ||
     (score != null && score < 35) || ["rain", "drizzle", "storm", "fog"].includes(theme) ? "weak"
       : score != null && score >= 65 ? "good" : "fair";
   const imageType = ["drizzle", "rain", "storm"].includes(theme) ? "rain"
@@ -119,6 +113,8 @@ export function SunsetSchedule({ source }: { source: TodaySky }) {
   const reference = !golden && !blue && Number.isFinite(dusk)
     ? { start: dusk - 15 * 60000, end: dusk + 25 * 60000 } : null;
   const evening = golden ?? reference ?? blue;
+  const phase = evening && now >= evening.end ? "ended"
+    : evening && now >= evening.start ? "active" : "upcoming";
   const opening = dusk - 30 * 60000;
   const showDark = track?.phase === "night";
   const liveFocus = view && now >= view.start && now <= view.end;
@@ -132,20 +128,27 @@ export function SunsetSchedule({ source }: { source: TodaySky }) {
           decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
       </div>
       <div className="sky-timeline-meta">
-        <span><b>今日</b> · {weatherThemeLabels[theme]}</span>
+        <span><b>当地现在 <time dateTime={new Date(now).toISOString()} title={date}>{clock(now, zone)}</time></b> · {weatherThemeLabels[theme]}</span>
       </div>
-      {view && evening ? <section className="sky-timeline-focus" aria-label="今日日落晚霞时间轴" data-strength={viewingStrength}>
+      {view && evening ? <section className="sky-timeline-focus" aria-label="今日日落晚霞时间轴" data-strength={viewingStrength} data-phase={phase}>
         <div className="sky-window-heading">
           <h3><RiSunFoggyLine aria-hidden="true" />{windowTitle}</h3>
           <strong>{formatTime(evening.start)}–{formatTime(evening.end)}</strong>
         </div>
         <p className="sky-window-source">
           {golden ? "Sunsethue 黄金时段" : blue ? "Sunsethue 蓝调时段" : "天文参考 · 日落前 15 分钟至后 25 分钟"}
+          {phase === "ended" ? " · 今日观察窗口已结束"
+            : phase === "active" ? " · 观察窗口进行中" : ""}
           {viewingStrength === "weak" && " · 观赏条件偏弱"}
         </p>
+        {liveFocus && <div className="sky-focus-now">
+          <span style={{ "--mark-at": position(now, view) } as CSSProperties}>
+            现在 <b>{formatTime(now)}</b>
+          </span>
+        </div>}
         {warmup && <div className="sky-focus-opening">
-          <span style={{ "--opening-at": position(opening, view) } as CSSProperties}>
-            建议开播 <b>{formatTime(opening)}</b>
+          <span style={{ "--mark-at": position(opening, view) } as CSSProperties}>
+            开播预热 <b>{formatTime(opening)}</b>
           </span>
         </div>}
         <div className="sky-focus-track" aria-hidden="true">

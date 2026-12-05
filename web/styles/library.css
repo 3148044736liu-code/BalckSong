@@ -14,29 +14,18 @@
   grid-template-columns: minmax(0, 1fr);
   padding: 6px 0 40px;
 }
-.kb .kb-top {
+.kb-top {
   display: flex;
-  gap: 18px;
-  justify-content: space-between;
   align-items: center;
-  position: static;
-  min-height: 0;
-  height: auto;
-  border: none;
-  width: 100%;
-  background: none;
-  padding: 0;
-}
-.kb-top h1 {
-  font-size: clamp(25px, 2vw, 32px);
-  font-weight: 700;
-  letter-spacing: -0.04em;
-  line-height: 1.35;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding-block-start: 6px;
 }
 .kb-top p {
-  margin: 5px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: 14px;
+  line-height: 1.5;
 }
 .kb-top > button {
   min-height: 44px;
@@ -545,12 +534,7 @@ body:has(.kb-dialog[open]) {
   .kb-actions {
     grid-column: 1;
   }
-  .kb-top p {
-    display: none;
-  }
-  .kb-top h1 {
-    font-size: 23px;
-  }
+  .kb-top { flex-wrap: wrap; }
   .kb-dialog-body,
   .kb-dialog-head,
   .kb-dialog .kb-footer {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localDayBounds, localSolarDate, solarTimeline, elapsedTimePercent, openMeteoHours, sunsetHours, dusk, opportunity, photoConditions, scoreLabel } from "./weather.ts";
+import { automaticWeatherHour, forecastHours, nextOpeningTime, localDayBounds, localSolarDate, solarTimeline, elapsedTimePercent, openMeteoHours, sunsetHours, dusk, opportunity, photoConditions, scoreLabel } from "./weather.ts";
 import { diagnose } from "./diagnose.ts";
 test("sunset time zone, rollover, weak and incomplete forecasts", () => {
   const now = Date.parse("2026-12-04T18:00:00+08:00");
@@ -153,4 +153,23 @@ test("missing or wrong-date astronomy leaves the live clock neutral", () => {
     assert.equal(slot.known, false);
     assert.ok(slot.progress > 0);
   }
+});
+
+test("automatic topics follow the current hour and leave yesterday's samples outside the chart", () => {
+  const zone = "Asia/Shanghai";
+  const day = "2026-12-05";
+  const event = day + "T17:59:00+08:00";
+  const samples = ["15", "16", "17", "18", "19", "20", "21"].map(h => ({ time: day + "T" + h + ":00:00+08:00" }));
+  samples.push({ time: "2026-12-06T00:00:00+08:00" });
+  const at = time => Date.parse(day + "T" + time + ":00+08:00");
+  const hours = forecastHours(samples, event, day, zone, at("17:30"));
+  assert.equal(automaticWeatherHour(hours, at("17:59"), at("17:29"), true).stamp, at("17:00"));
+  assert.equal(automaticWeatherHour(hours, at("18:00"), at("17:29"), true).stamp, at("18:00"));
+  assert.equal(automaticWeatherHour(hours, at("20:06"), at("17:29"), false).stamp, at("17:00"));
+  assert.equal(nextOpeningTime(hours, at("17:30")), at("17:35"));
+  assert.equal(nextOpeningTime(hours, at("20:06")), at("20:10"));
+  assert.equal(nextOpeningTime(hours, at("22:00")), null);
+  const tomorrow = forecastHours(samples, "2026-12-06T17:59:00+08:00", "2026-12-06", zone,
+    Date.parse("2026-12-06T00:01:00+08:00"));
+  assert.deepEqual(tomorrow.map(hour => hour.time), ["2026-12-06T00:00:00+08:00"]);
 });

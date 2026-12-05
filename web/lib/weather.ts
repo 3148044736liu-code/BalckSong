@@ -50,7 +50,7 @@ export function dusk(cloud: number, rain: number, visibility: number) {
     confidence: "低",
   };
 }
-export function opportunity(data: Forecast, now = Date.now()) {
+export function opportunity(data: Forecast, now = Date.now(), preferredDay?: string) {
   const age = now - Date.parse(data.updated);
   if (
     !Number.isFinite(age) ||
@@ -59,11 +59,12 @@ export function opportunity(data: Forecast, now = Date.now()) {
     data.timezone !== "Asia/Shanghai"
   )
     throw Error("预报已失效");
-  const day = data.daily.sunset.findIndex(
+  const day = preferredDay ? data.daily.time.indexOf(preferredDay) : data.daily.sunset.findIndex(
     (t) => Date.parse(t + ":00+08:00") - 30 * 60000 > now,
   );
   if (day < 0) throw Error("暂无可用时段");
   const sunset = data.daily.sunset[day];
+  if (!sunset) throw Error("缺少日落时间");
   const ts = Date.parse(sunset + ":00+08:00");
   const h = data.hourly;
   const index = h.time.findIndex(
@@ -280,4 +281,39 @@ export function sunsetHours(hours: DisplayHour[], event: string | null) {
   return hours.map(hour => ({ ...hour, stamp: Date.parse(hour.time ?? "") }))
     .filter(hour => hour.stamp >= time - 3.5 * 3600000 && hour.stamp < time + 3.5 * 3600000)
     .sort((a, b) => a.stamp - b.stamp);
+}
+
+const hourMs = 3600000;
+type DatedWeatherHour = ReturnType<typeof sunsetHours>[number];
+
+export function forecastHours(samples: DisplayHour[], event: string | null, day: string, zone: string, viewAt: number) {
+  const bounds = localDayBounds(day, zone);
+  if (!bounds) return [];
+  const dated = samples.filter(sample => {
+    const stamp = Date.parse(sample.time ?? "");
+    return stamp >= bounds.start && stamp < bounds.end;
+  });
+  const evening = sunsetHours(dated, event);
+  if (viewAt < bounds.start || viewAt >= bounds.end) return evening.length ? evening : dated.slice(0, 7)
+    .map(hour => ({ ...hour, stamp: Date.parse(hour.time ?? "") }));
+  if (evening.length && viewAt >= evening[0].stamp) return evening;
+  // Earlier in the day, put the current hour in the chart while keeping the sunset view for evening.
+  return sunsetHours(dated, new Date(viewAt + 2 * hourMs).toISOString());
+}
+
+export function automaticWeatherHour(hours: readonly DatedWeatherHour[], now: number, preferred: number, today: boolean) {
+  if (today) {
+    const current = hours.find(hour => now >= hour.stamp && now < hour.stamp + hourMs);
+    if (current) return current;
+    return hours.find(hour => hour.stamp > now) ?? hours.at(-1);
+  }
+  if (!Number.isFinite(preferred)) return hours[0];
+  return hours.reduce<DatedWeatherHour | undefined>((best, hour) =>
+    !best || Math.abs(hour.stamp - preferred) < Math.abs(best.stamp - preferred) ? hour : best, undefined);
+}
+
+export function nextOpeningTime(hours: readonly DatedWeatherHour[], now: number) {
+  const next = Math.floor(now / 300000) * 300000 + 300000;
+  const hour = hours.find(slot => next < slot.stamp + hourMs);
+  return hour ? Math.max(next, hour.stamp) : null;
 }

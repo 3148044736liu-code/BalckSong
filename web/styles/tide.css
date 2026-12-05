@@ -96,7 +96,9 @@ h2,
   gap: 16px;
   height: 84px;
 }
-.heading h1 {
+.heading > h2 {
+  display: block;
+  margin: 0;
   font-weight: 700;
   font-size: clamp(20px, 1.65vw, 27px);
   letter-spacing: -0.55px;
@@ -408,11 +410,13 @@ aside p + p {
 
 .workspace {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
+  --rail-width: 196px;
+  --rail-inset: 14px;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   min-height: 100vh;
 }
 .workspace[data-compact="true"] {
-  grid-template-columns: 74px minmax(0, 1fr);
+  --rail-width: 74px;
 }
 nav {
   background: var(--surface);
@@ -421,7 +425,7 @@ nav {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 14px 24px;
+  padding: 0 var(--rail-inset) 24px;
   border-right: 1px solid var(--line);
   height: 100vh;
 }
@@ -456,8 +460,22 @@ nav button[aria-current] {
   height: 68px;
   gap: 14px;
 }
-.bar > b {
-  font-size: 17px;
+.page-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(19px, 1.45vw, 23px);
+  font-weight: 700;
+  letter-spacing: -.025em;
+  line-height: 1.25;
+}
+.live-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.session-count {
+  font-size: 13px;
+  font-weight: 400;
 }
 .account > button {
   margin-right: 14px;
@@ -767,8 +785,8 @@ nav button[aria-current] {
   .bar {
     gap: 8px;
   }
-  .bar > b {
-    font-size: 14px;
+  .page-title {
+    font-size: 16px;
   }
   .demo {
     margin: 0;
@@ -796,7 +814,7 @@ nav button[aria-current] {
     gap: 10px;
     padding: 15px 8px;
   }
-  .heading h1 {
+  .heading > h2 {
     max-width: 100%;
   }
   .summary div {

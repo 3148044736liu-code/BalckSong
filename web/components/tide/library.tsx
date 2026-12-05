@@ -1,3 +1,4 @@
+import { closingLines } from "@/lib/closing-lines";
 import { displayText } from "@/lib/library";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -125,7 +126,10 @@ export function Library({ w }: { w: Workspace }) {
   const [saved, notify] = useState("");
   const [deleting, ask] = useState("");
   const base = {
-    service: Object.entries(w.data.servicePolicy ?? {}),
+    service: [
+      ...Object.entries(w.data.servicePolicy ?? {}),
+      ...closingLines.map(({ title, text }) => ["直播结束话术 · " + title, text] as const),
+    ],
     village: Object.entries(w.data.village ?? {}),
     merchant: [],
   };
@@ -170,12 +174,9 @@ export function Library({ w }: { w: Workspace }) {
     open({ target: active, item });
   };
   return (
-    <section className="kb" aria-label="商家知识库">
-      <header className="kb-top">
-        <div>
-          <h1>商家知识库</h1>
-          <p>管理直播中使用的服务话术、荣山寮资料和本店信息。</p>
-        </div>
+    <section className="kb" aria-label="知识库">
+      <div className="kb-top">
+        <p>管理直播中使用的服务话术、荣山寮资料和本店信息。</p>
         <Button
           leadingIcon={RiAddLine}
           disabled={!w.data.workspace}
@@ -183,7 +184,7 @@ export function Library({ w }: { w: Workspace }) {
         >
           新增资料
         </Button>
-      </header>
+      </div>
       <ReferenceControls w={w} />
       <SegmentedControl
         aria-label="选择知识库"

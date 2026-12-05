@@ -64,7 +64,9 @@ export function HourlyWeatherChart({ hours, active, onPick, zone, history, event
   const [field, setField] = useState<Metric["field"]>("rainChance");
   const [more, setMore] = useState(false);
   const metric = metrics.find((option) => option.field === field) ?? metrics[0];
-  const title = history ? "日落前后逐小时历史天气" : "日落前后逐小时预报";
+  const sunset = Date.parse(event ?? "");
+  const nearSunset = hours.some(hour => Math.abs(hour.stamp - sunset) <= 3600000);
+  const title = history ? "逐小时历史天气" : nearSunset ? "日落前后逐小时预报" : "逐小时天气预报";
   const localClock = new Intl.DateTimeFormat("zh-CN", {
     timeZone: zone, hourCycle: "h23", hour: "2-digit", minute: "2-digit",
   });
@@ -76,7 +78,6 @@ export function HourlyWeatherChart({ hours, active, onPick, zone, history, event
   }));
   const selected = points.find((point) => point.stamp === active?.stamp);
   const hasValues = points.some((point) => point.value != null);
-  const sunset = Date.parse(event ?? "");
   return <section className={styles.outlook} aria-label={title} data-metric={field}>
     <div className={styles.header}>
       <h3><RiTimeLine aria-hidden="true" />{title}</h3>
