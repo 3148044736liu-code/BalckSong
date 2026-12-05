@@ -1,9 +1,10 @@
-import { Speech } from "./speech";
+import { LivePrompter } from "./live-prompter";
+import { LiveWeather } from "./live-weather";
 import { LibraryHints } from "./library-hints";
 import { diagnose } from "@/lib/diagnose";
 import { ScreenReader } from "./screen-reader";
-import { time, modes, type Workspace } from "@/lib/workspace";
-import { useState, useEffect, type ReactNode } from "react";
+import { time, type Workspace } from "@/lib/workspace";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   RiZoomInLine,
   RiZoomOutLine,
@@ -12,10 +13,6 @@ import {
   RiSparkling2Fill,
   RiCheckLine,
   RiArrowRightLine,
-  RiLiveLine,
-  RiTimeLine,
-  RiArrowDownSLine,
-  RiArrowDownLine,
   RiChatQuoteLine,
   RiArrowGoBackLine,
 } from "@remixicon/react";
@@ -29,40 +26,141 @@ import {
 import type { Feed } from "@/lib/use-danmaku";
 import { questions as sample, stages } from "@/lib/demo";
 import { AudienceChart } from "./audience-chart";
-import { Preview } from "./preview";
+
 
 import { DesktopReply, AutoReply } from "./desktop-controls";
-function Card({
-  label,
-  icon,
-  children,
-  expanded = true,
-}: {
-  label: string;
-  icon: ReactNode;
-  children: ReactNode;
-  expanded?: boolean;
+type Pane = "chat" | "reply" | "data";
+const paneLabels = { chat: "弹幕", reply: "回复", data: "数据与天气" } as const;
+
+function PanePicker({ value, onChange }: { value: Pane; onChange: (pane: Pane) => void }) {
+  return <div className="live-pane-picker" role="group" aria-label="工作台面板">
+    {(Object.keys(paneLabels) as Pane[]).map(key =>
+      <button type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>{paneLabels[key]}</button>)}
+  </div>;
+}
+
+function TrafficCard({ points, answered, pending, children }: {
+  points: Feed["points"]; answered: number; pending: number; children?: ReactNode;
 }) {
-  const [open, toggle] = useState(expanded);
+  return <section className="panel live-traffic" aria-label="本场流量">
+    <h2><RiPulseLine />实时流量</h2>
+    <div className="metrics">
+      <div>最近在线<strong>{points.at(-1)?.online ?? "—"}</strong></div>
+      <div>已回答<strong>{answered}</strong></div>
+      <div>待回答<strong>{pending}</strong></div>
+    </div>
+    {points.length ? <AudienceChart points={points} /> : <p className="traffic-empty">等待本场在线人数采样</p>}
+    {children}
+  </section>;
+}
+
+function ChatFilter({ value, onChange, pending, priority }: {
+  value: string; onChange: (key: string) => void; pending: number; priority?: number;
+}) {
+  const labels = priority === undefined ? ["全部", "待回答", "已回答"] : ["全部", "优先", "待回答", "已回答"];
   return (
-    <section className="panel fold">
-      <h2>
-        <button aria-expanded={open} onClick={() => toggle(!open)}>
-          {icon}
-          {label}
-          <RiArrowDownSLine className="arrow" />
-        </button>
-      </h2>
-      {open && children}
+    <SegmentedControl aria-label="筛选弹幕" selectedKeys={[value]}
+      onSelectionChange={keys => onChange(String(Array.from(keys)[0]))}>
+      {labels.map(label => (
+        <SegmentedControlItem key={label} id={label}>
+          {label}{label === "优先" ? " " + priority : label === "待回答" ? " " + pending : ""}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  );
+}
+
+function ReplyPanel({ alert, replyKey, children }: { alert: boolean; replyKey?: string | number | null; children: ReactNode }) {
+  const [large, zoom] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [replyKey]);
+  const zoomLabel = large ? "恢复标准字号" : "放大回复字号";
+  return (
+    <section className="panel prompt" data-large={large}>
+      <div className="reply-perch" data-alert={alert}>
+        <span className="perch-notice" role="status">
+          {alert ? "负面反馈待处理" : ""}
+        </span>
+        <span className="perch-pose" aria-hidden="true">
+          <img className="perch-rest" src={perchRest.src} alt="" width={340} height={285} />
+          <img className="perch-alert" src={perchAlert.src} alt="" width={340} height={285} />
+        </span>
+      </div>
+      <div className="between">
+        <h2>
+          <RiSparkling2Fill />
+          AI 回复建议
+        </h2>
+        <Button variant="ghost" size="small" iconOnly
+          className="reply-zoom"
+          leadingIcon={large ? RiZoomOutLine : RiZoomInLine}
+          aria-label={zoomLabel} title={zoomLabel}
+          onClick={() => zoom(previous => !previous)}
+        />
+      </div>
+      <div className="reply-scroll" ref={body} role="region" tabIndex={0} aria-label="回复内容">{children}</div>
     </section>
   );
 }
+
+function LiveStatusRow({ status, deviceStatus }: { status: string; deviceStatus?: ReactNode }) {
+  return (
+    <div className="live-status-wrap">
+      <div className="live-status-line">
+        <small className="session-state" role="status">{status}</small>
+        {deviceStatus}
+      </div>
+    </div>
+  );
+}
+
+export function LiveStandby({ status, deviceStatus, hasSession, busy, prepare }: {
+  status: string; deviceStatus: ReactNode; hasSession: boolean; busy: boolean; prepare: () => void;
+}) {
+  const [pane, setPane] = useState<Pane>("reply");
+  const [filter, setFilter] = useState("全部");
+  return (
+    <>
+      <div className="heading">
+        <h1>直播工作台</h1>
+        <Button className="ml-auto" disabled={busy} onClick={prepare} trailingIcon={RiArrowRightLine}>
+          {hasSession ? "继续本场" : "准备开播"}
+        </Button>
+      </div>
+      <LiveStatusRow status={status} deviceStatus={deviceStatus} />
+      <PanePicker value={pane} onChange={setPane} />
+      <div className="live-grid live-standby" data-pane={pane}>
+        <section className="panel chat">
+          <div className="between"><h2><RiMessage3Line />实时弹幕</h2></div>
+          <ChatFilter value={filter} onChange={setFilter} pending={0} priority={0} />
+          <div className="messages"><p className="standby-chat-empty">
+            {filter === "全部" ? "接入本场直播后，这里会显示观众弹幕。" : "暂无此类弹幕。"}
+          </p></div>
+        </section>
+        <div className="focus-stack">
+          <ReplyPanel alert={false}>
+            <div className="standby-reply">
+              <blockquote className="reply-copy">等待第一条观众提问</blockquote>
+              <p>收到咨询后，鱼多多会在这里给出回复建议。</p>
+            </div>
+          </ReplyPanel>
+        </div>
+        <aside className="tools">
+          <TrafficCard points={[]} answered={0} pending={0} />
+          <LiveWeather />
+        </aside>
+      </div>
+    </>
+  );
+}
+
 type LiveProps = {
+  deviceStatus?: ReactNode;
   w?: Workspace;
   finish: () => void;
   feed: Feed;
   title: string;
-  review: () => void;
+  review?: () => void;
   active: boolean;
   selected: number | null;
   choose: (i: number | null) => void;
@@ -70,6 +168,7 @@ type LiveProps = {
   select: (i: number) => void;
 };
 export function Live({
+  deviceStatus,
   feed,
   title,
   review,
@@ -81,7 +180,8 @@ export function Live({
   w,
   finish,
 }: LiveProps) {
-  const { last, change } = feed;
+  const { last } = feed;
+  const [pane, setPane] = useState<Pane>("reply");
   const session = w?.session;
   const [, refresh] = useState(0);
   useEffect(() => {
@@ -105,7 +205,8 @@ export function Live({
       ])
     : feed.questions;
   const points = w
-    ? w.metrics.map((e, i) => ({
+    ? w.metrics.filter(e => Number.isFinite(e.payload.online) && e.payload.online >= 0 && Number.isFinite(Date.parse(e.occurred))).slice().sort((a, b) => Date.parse(a.occurred) - Date.parse(b.occurred)).map((e, i) => ({
+        stamp: Date.parse(e.occurred),
         online: e.payload.online,
         time: time(e.occurred),
         minute: i,
@@ -113,6 +214,7 @@ export function Live({
       }))
     : feed.points;
   const [pinned, pin] = useState<{ session?: string; id: string } | null>(null);
+  const [manualPick,setManualPick]=useState(0);
   const [short, setShort] = useState(false);
   const focused =
     w && pinned && pinned.session === session?.id
@@ -130,11 +232,9 @@ export function Live({
   const answered = w
     ? w.messages.flatMap((m, i) => (m.answered ? [i] : []))
     : demoAnswered;
-  const [large, zoom] = useState(false);
   const alertPerch = !!w?.messages.some(message =>
     message.payload.scene === "负面反馈" && !message.answered && !message.payload.ignored
   );
-  const zoomLabel = large ? "恢复标准字号" : "放大回复字号";
   const seen = new Set<string>();
   function first(i: number) {
     const group = w?.messages[i].payload.group;
@@ -251,7 +351,6 @@ export function Live({
       else if (filter === "待回答" || filter === "优先") choose(null);
     }
   }
-  const now = last.online;
   const streamState = w?.data.events
     .slice()
     .reverse()
@@ -294,11 +393,6 @@ export function Live({
             >
               房间 {session.room} ↗
             </a>
-            <small>
-              {session.mode === "dyhub"
-                ? "潮汐采集 · " + status
-                : "记录中 · " + time(session.started)}
-            </small>
             {session.mode === "demo" && (
               <Button
                 variant="secondary"
@@ -343,16 +437,19 @@ export function Live({
             )}
           </>
         )}
-        <Button
-          className="ml-auto"
-          variant="secondary"
-          trailingIcon={RiArrowRightLine}
-          onClick={review}
-        >
-          {w ? "本场记录" : "查看复盘"}
-        </Button>
+        <label className="live-stage">环节
+          <select aria-label="当前直播环节" value={stage} onChange={e => select(Number(e.target.value))}>
+            {stages.map(([, name], i) => <option key={name} value={i}>{name}</option>)}
+          </select>
+        </label>
+        {review && <Button variant="secondary" trailingIcon={RiArrowRightLine} onClick={review}>查看复盘</Button>}
       </div>
-      <div className="live-grid">
+      {w && session && (
+        <LiveStatusRow deviceStatus={deviceStatus} status={session.mode === "dyhub"
+          ? "潮汐采集 · " + status : "记录中 · " + time(session.started)} />
+      )}
+      <PanePicker value={pane} onChange={setPane} />
+      <div className="live-grid" data-pane={pane}>
         <section className="panel chat">
           <div className="between">
             <h2>
@@ -376,27 +473,8 @@ export function Live({
               <small>最近 {questions.length} 条</small>
             )}
           </div>
-          <SegmentedControl
-            aria-label="筛选弹幕"
-            selectedKeys={[filter]}
-            onSelectionChange={(keys) =>
-              switchGroup(String(Array.from(keys)[0]))
-            }
-          >
-            {(w
-              ? ["全部", "优先", "待回答", "已回答"]
-              : ["全部", "待回答", "已回答"]
-            ).map((label) => (
-              <SegmentedControlItem key={label} id={label}>
-                {label}
-                {label === "优先"
-                  ? " " + priority.length
-                  : label === "待回答"
-                    ? " " + pending.length
-                    : ""}
-              </SegmentedControlItem>
-            ))}
-          </SegmentedControl>
+          <ChatFilter value={filter} onChange={switchGroup} pending={pending.length}
+            priority={w ? priority.length : undefined} />
           {w && session?.mode === "demo" && (
             <form
               className="row"
@@ -451,7 +529,7 @@ export function Live({
                     undefined
                   }
                   aria-pressed={selected === i}
-                  onClick={() => choose(i)}
+                  onClick={() => {choose(i);setManualPick(n=>n+1);setPane("reply");}}
                 >
                   <span className={"avatar color" + (i % 7)}>{name[0]}</span>
                   <span className="content">
@@ -492,28 +570,8 @@ export function Live({
           </div>
         </section>
         <div className="focus-stack">
-          <section className="panel prompt">
-            <div className="reply-perch" data-alert={active && alertPerch}>
-              <span className="perch-notice" role="status">
-                {active && alertPerch ? "负面反馈待处理" : ""}
-              </span>
-              <span className="perch-pose" aria-hidden="true">
-                <img className="perch-rest" src={perchRest.src} alt="" width={340} height={285} />
-                <img className="perch-alert" src={perchAlert.src} alt="" width={340} height={285} />
-              </span>
-            </div>
-            <div className="between">
-              <h2>
-                <RiSparkling2Fill />
-                AI 回复建议
-              </h2>
-              <Button variant="ghost" size="small" iconOnly
-                className="reply-zoom"
-                leadingIcon={large ? RiZoomOutLine : RiZoomInLine}
-                aria-label={zoomLabel} title={zoomLabel}
-                onClick={() => zoom(previous => !previous)}
-              />
-            </div>
+          <ReplyPanel alert={active && alertPerch} replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>
+          <LivePrompter w={w} active={active} select={choose} manualPick={manualPick} hasCurrentReply={!!question && !done}>
             {w && session?.mode === "dyhub" && !session.ended && (
               <AutoReply w={w} />
             )}
@@ -555,7 +613,7 @@ export function Live({
                 </div>
                 <blockquote
                   aria-live="polite"
-                  className={large ? "enlarged" : ""}
+                  className="reply-copy"
                 >
                   {short && record?.brief ? record.brief : question[4]}
                 </blockquote>
@@ -750,149 +808,21 @@ export function Live({
             ) : (
               <p>
                 {w && !questions.length
-                  ? "记录第一条咨询，或推送模拟弹幕，查看知识库匹配结果。"
+                  ? "收到本场第一条咨询后，这里会显示回复建议。"
                   : "请从弹幕列表选择一条咨询。"}
               </p>
             )}
-          </section>
-          <Card label="直播流程" icon={<RiTimeLine />}>
-            <div className="flow">
-              {stages.map(([time, name], i) => (
-                <button
-                  key={name}
-                  aria-pressed={stage === i}
-                  onClick={() => select(i)}
-                >
-                  {!w && <time>{time}</time>}
-                  {name}
-                </button>
-              ))}
-            </div>
-            {!w && <p>{stages[stage][2]}</p>}
-          </Card>
+          </LivePrompter>
+          </ReplyPanel>
         </div>
         <aside className="tools">
-          {w ? (
-            <>
-              {advice && (
-                <Card label="流量诊断" icon={<RiSparkling2Fill />}>
-                  <div className="diagnosis" data-highlight={advice.highlight}>
-                    <strong>{advice.action}</strong>
-                    <small>
-                      {advice.fact} · {advice.queue}
-                    </small>
-                    {advice.host && <p>同期讲解　{advice.host}</p>}
-                    <small>规则分析 · 低置信度　{advice.guess}</small>
-                  </div>
-                </Card>
-              )}
-              <Card
-                label="主播讲解"
-                icon={<RiChatQuoteLine />}
-                expanded={false}
-              >
-                <Speech w={w} active={active} />
-              </Card>
-              <Card label="本场数据" icon={<RiPulseLine />}>
-                <div className="metrics">
-                  <div>
-                    最近在线<strong>{points.at(-1)?.online ?? "—"}</strong>
-                  </div>
-                  <div>
-                    已回答<strong>{answered.length}</strong>
-                  </div>
-                  <div>
-                    待回答<strong>{pending.length}</strong>
-                  </div>
-                </div>
-                <small>
-                  {modes[session!.mode]} ·{" "}
-                  {points.at(-1)?.time ?? "暂无流量数据"}
-                </small>
-                {points.length > 1 && <AudienceChart points={points} />}
-              </Card>
-              {w.data.plan &&
-                session?.room === w.data.plan.source.room &&
-                session.title === w.data.plan.title && (
-                  <Card label="本场计划" icon={<RiTimeLine />} expanded={false}>
-                    <small>
-                      参考 · {modes[w.data.plan.source.mode]} ·{" "}
-                      {w.data.plan.source.title}
-                    </small>
-                    <blockquote>{w.data.plan.opening}</blockquote>
-                    <p>{w.data.plan.test}</p>
-                    <p>{w.data.plan.check}</p>
-                  </Card>
-                )}
-              <Card label="记录方式" icon={<RiSparkling2Fill />}>
-                <p>
-                  {session?.mode === "demo"
-                    ? "点击「推送模拟弹幕」查看六组弹幕和在线人数样例。"
-                    : session?.mode === "manual"
-                      ? "点击「实时弹幕」旁的「识别弹幕」，共享本机窗口并框选弹幕区。每次识别一帧，核对后提交。"
-                      : streamState?.payload.status === "closed"
-                        ? "采集端暂未确认直播画面。若已开播，请核对房间号和观看权限。"
-                        : "直播状态与弹幕分别检测。收到首条评论后会显示「已收到弹幕」。"}{" "}
-                </p>
-              </Card>
-            </>
-          ) : (
-            <>
-              <Card label="实时流量" icon={<RiPulseLine />}>
-                <div className="metrics">
-                  <div>
-                    当前在线
-                    <strong>
-                      {now}{" "}
-                      <small>
-                        {change < 0 ? <RiArrowDownLine size={13} /> : "+"}
-                        {Math.abs(change)}
-                      </small>
-                    </strong>
-                  </div>
-                  <div>
-                    累计看播
-                    <strong>{points.length === 25 ? "1,862" : "—"}</strong>
-                  </div>
-                  <div>
-                    平均停留
-                    <strong>{points.length === 25 ? "52 秒" : "—"}</strong>
-                  </div>
-                </div>
-                <div className="between">
-                  <small>在线人数</small>
-                  <small>近 {last.minute} 分钟</small>
-                </div>
-                <AudienceChart points={points} />
-              </Card>
-              <Card label="AI 流量诊断" icon={<RiSparkling2Fill />}>
-                <h3>{feed.diagnosis}</h3>
-                <p>
-                  {points.length === 25
-                    ? "17:50 转讲套餐后，有观众想看营位。可以切到现场边展示边答疑，观察接下来一分钟的变化。"
-                    : feed.before.time +
-                      " 至 " +
-                      last.time +
-                      " 在线从 " +
-                      feed.before.online +
-                      " 变为 " +
-                      now +
-                      "。可优先回答预约和价格问题，再观察停留变化。"}
-                </p>
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={() => select(1)}
-                  disabled={stage === 1}
-                >
-                  {stage === 1 ? "已切到海景漫游" : "标记海景漫游"}
-                </Button>
-              </Card>
-            </>
-          )}
-          <Card label="直播画面" icon={<RiLiveLine />} expanded={false}>
-            {active && <Preview />}
-          </Card>
+          <TrafficCard points={points} answered={answered.length} pending={pending.length}>
+            {advice && <details className="traffic-details"><summary>流量诊断</summary>
+              <p>{advice.action}</p><small>{advice.fact} · {advice.queue}</small>
+              <p>规则分析 · 低置信度　{advice.guess}</p>
+            </details>}
+          </TrafficCard>
+          {active && <LiveWeather />}
         </aside>
       </div>
     </>

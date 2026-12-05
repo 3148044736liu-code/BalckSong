@@ -13,6 +13,8 @@ export type Session = {
   auto_replies?: boolean;
 };
 export type Item = {
+  simulated?: boolean;
+  pending?: boolean;
   spec?: {
     link: number;
     aliases: string[];
@@ -95,6 +97,7 @@ export type NextPlan = {
 };
 export type Connection={connected:boolean;sender:boolean;roomStatus:string;reason:string;seenAt:number|null;version:string|null};
 type Snapshot = {
+  libraryResult?: {added:number;merged:number};
   access?:"merchant"|"locked"; singleStore?:boolean; connection?:Connection|null;
   allowed?: boolean;
   liveASR?: boolean;
@@ -113,6 +116,8 @@ type Snapshot = {
   plan: NextPlan | null;
   workspace: string;
   items: Item[];
+  simulationItems?: Item[];
+  pendingItems?: Item[];
   sessions: Session[];
   events: Entry[];
   view: string | null;
@@ -172,7 +177,12 @@ export function useWorkspace() {
   const active = data.sessions.find((s) => !s.ended);
   const session = data.sessions.find((s) => s.id === data.view);
   const [probe, setProbe] = useState<{ room: string; authorized: boolean }>();
-  async function act(action: string, params: Record<string, unknown> = {}) {
+  async function act(action: string, params: Record<string, unknown> = {}, onLibrary?: (summary: {added:number;merged:number})=>void) {
+    // A background read can finish while the organizer is processing the paste.
+    if (action === "librarySave") {
+      for (let i = 0; lock.current && i < 100; i++)
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
     if (lock.current) return false;
     lock.current = true;
     actionRevision.current++;
@@ -201,6 +211,7 @@ export function useWorkspace() {
       } else {
         const snapshot:Snapshot=await r.json();
         set(snapshot);
+        if (snapshot.libraryResult) onLibrary?.(snapshot.libraryResult);
         if(loginError && snapshot.access==="locked") fail(loginError);
         setProbe(undefined);
       }

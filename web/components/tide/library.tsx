@@ -1,3 +1,4 @@
+import { displayText } from "@/lib/library";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import {
@@ -120,6 +121,7 @@ function ReferenceControls({ w }: { w: Workspace }) {
 export function Library({ w }: { w: Workspace }) {
   const [active, pick] = useState<LibraryKey>("service");
   const [dialog, open] = useState<{ target: LibraryKey; item?: Item }>();
+  const [query, search] = useState("");
   const [saved, notify] = useState("");
   const [deleting, ask] = useState("");
   const base = {
@@ -128,8 +130,30 @@ export function Library({ w }: { w: Workspace }) {
     merchant: [],
   };
   const items = (key: LibraryKey) =>
-    w.data.items.filter((x) => libraryFor(x.category) === key);
+    [
+      ...w.data.items,
+      ...(w.data.simulationItems ?? []),
+      ...(w.data.pendingItems ?? []),
+    ]
+      .sort((a, b) =>
+        String(b.updated ?? "").localeCompare(String(a.updated ?? "")),
+      )
+      .filter((x) => libraryFor(x.category) === key);
   const mine = items(active);
+  const matches = (...values: (string | undefined | null)[]) =>
+    values.join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const found = mine.filter((x) =>
+    matches(
+      x.name,
+      x.detail,
+      x.category,
+      x.price,
+      x.simulated ? "模拟测试" : x.pending ? "待补有效期" : "",
+    ),
+  );
+  const builtins = base[active].filter(([name, detail]) =>
+    matches(name, detail),
+  );
   const version = {
     service: w.data.policyVersion?.match(/v[\d.]+/)?.[0],
     village: w.data.villageVersion?.match(/\d{4}-\d\d-\d\d/)?.[0],
@@ -170,6 +194,7 @@ export function Library({ w }: { w: Workspace }) {
           const key = Array.from(keys)[0] as LibraryKey;
           if (key && libraries[key]) {
             pick(key);
+            search("");
             notify("");
             ask("");
           }
@@ -226,7 +251,31 @@ export function Library({ w }: { w: Workspace }) {
           </p>
         ) : (
           <>
-            {mine.map((item) => (
+            {(mine.length > 0 || base[active].length > 0) && (
+              <div className="kb-filter">
+                <input
+                  type="search"
+                  aria-label="搜索当前知识库"
+                  placeholder="搜索标题、正文或类别"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+                {query.trim() && (
+                  <span role="status">
+                    找到 {found.length + builtins.length} 条
+                  </span>
+                )}
+              </div>
+            )}
+            {query.trim() && !found.length && !builtins.length && (
+              <div className="kb-empty">
+                没有找到相关资料。
+                <Button variant="ghost" onClick={() => search("")}>
+                  清空搜索
+                </Button>
+              </div>
+            )}
+            {found.map((item) => (
               <article className="kb-entry" key={item.id}>
                 <h3>
                   <RiBookOpenLine size={19} />
@@ -237,6 +286,14 @@ export function Library({ w }: { w: Workspace }) {
                     <span>
                       {active === "merchant" ? item.category : "本工作区"}
                     </span>
+                    {item.pending && (
+                      <span className="kb-sample-label">
+                        待补有效期 · 暂停引用
+                      </span>
+                    )}
+                    {item.simulated && (
+                      <span className="kb-sample-label">模拟测试</span>
+                    )}
                     {item.spec?.link && <span>{item.spec.link} 号链接</span>}
                     {item.price && <b>¥{Number(item.price)}</b>}
                     {item.expiry && (
@@ -247,7 +304,7 @@ export function Library({ w }: { w: Workspace }) {
                       </span>
                     )}
                   </div>
-                  <p>{item.detail}</p>
+                  <p>{displayText(item)}</p>
                 </div>
                 <div className="kb-actions">
                   {deleting === item.id ? (
@@ -306,7 +363,7 @@ export function Library({ w }: { w: Workspace }) {
                 </div>
               </article>
             ))}
-            {base[active].map(([name, detail]) => {
+            {builtins.map(([name, detail]) => {
               const Icon = iconFor(name);
               return (
                 <article className="kb-entry" key={name}>
@@ -322,7 +379,9 @@ export function Library({ w }: { w: Workspace }) {
               <div className="kb-empty">
                 <RiSparklingLine size={30} />
                 <h3>还没有本店资料</h3>
-                <p>粘贴菜单、套餐说明或营业时间，整理后可逐条确认。</p>
+                <p>
+                  粘贴菜单、套餐说明或营业时间，整理后直接入库，随时可以编辑。
+                </p>
                 <Button
                   variant="secondary"
                   leadingIcon={RiAddLine}
@@ -340,13 +399,23 @@ export function Library({ w }: { w: Workspace }) {
           {...dialog}
           w={w}
           close={() => open(undefined)}
-          saved={(n) => {
+          saved={(n, method, merged) => {
+            search("");
             notify(
-              (dialog.item ? "已更新 " : "已新增 ") +
-                n +
-                " 条资料，保存至「" +
-                libraries[dialog.target] +
-                "」。",
+              dialog.item
+                ? "已更新资料。"
+                : !n
+                  ? method +
+                    "整理完成，" +
+                    merged +
+                    " 条资料已存在，无需重复添加。"
+                  : method +
+                    "整理完成，已新增 " +
+                    n +
+                    " 条至「" +
+                    libraries[dialog.target] +
+                    "」。" +
+                    (merged ? "已跳过 " + merged + " 条重复资料。" : ""),
             );
             open(undefined);
           }}

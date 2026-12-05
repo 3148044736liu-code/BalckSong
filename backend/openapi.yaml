@@ -56,6 +56,8 @@ paths:
                 text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
                 workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
                 target: {enum: [service, village, merchant]}
+                simulated: {type: boolean, description: 仅作模拟演示，独立返回 simulationItems}
+                autoImport: {type: boolean, description: 新增时为 true，须携带豆包任务 job 和相同的 parts。rows 仅用于编辑已有条目}
                 consent: {type: boolean, description: 提交豆包整理须显式为 true}
                 job: {type: string, format: uuid}
                 parts: {type: array, minItems: 1, maxItems: 180, items: {type: string, maxLength: 960}, description: 总计不超过 12000 字}

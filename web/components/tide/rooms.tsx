@@ -120,7 +120,7 @@ export function Rooms({
       </div>
       <div hidden={settings}>
         <div className="heading">
-          <h1>直播工作台</h1>
+          <h1>场次管理</h1>
           {data.workspace && <span>最近 {data.sessions.length} 场</span>}
         </div>
         <div className="manager">

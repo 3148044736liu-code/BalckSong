@@ -101,7 +101,7 @@ export function HourlyWeatherChart({ hours, active, onPick, zone, history, event
           setMore(!more);
         }}>{more ? "收起指标" : "更多指标"}</Button>
       </div>
-      {hasValues ? <div className={styles.plot}>
+      {hasValues ? <div className={styles.plot} data-weather-plot>
         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
           <AreaChart data={points} margin={{ top: 12, left: 0, right: 22, bottom: 0 }}
             accessibilityLayer={false} onClick={({ activeIndex }) => {
@@ -124,15 +124,19 @@ export function HourlyWeatherChart({ hours, active, onPick, zone, history, event
               tickFormatter={(value) => numberFormat.format(value)}
               tick={{ fill: "var(--muted)", fontSize: 12 }} unit={metric.unit === "%" ? "%" : undefined} />
             <Tooltip
+              cursor={{ stroke: "var(--line)", strokeDasharray: "3 3" }}
+              contentStyle={{ backgroundColor: "var(--surface)", borderColor: "var(--line)", borderRadius: 7 }}
+              labelStyle={{ color: "var(--ink)" }}
+              itemStyle={{ color: "var(--weather-series)" }}
               labelFormatter={(stamp) => localClock.format(Number(stamp))}
               formatter={(value) => [formatReading(typeof value === "number" ? value : null, metric.unit), metric.label]}
             />
             <Area type="linear" dataKey="value" stroke="var(--weather-series)" strokeWidth={2.5}
               fill={"url(#" + gradient + ")"} dot={{ r: 2.5, strokeWidth: 0, fill: "var(--weather-series)" }}
-              activeDot={{ r: 5 }} connectNulls={false} isAnimationActive={false} />
+              activeDot={{ r: 5, stroke: "var(--weather-plot)", strokeWidth: 2 }} connectNulls={false} isAnimationActive={false} />
             {selected && <ReferenceLine x={selected.stamp} stroke="var(--weather-series)" strokeDasharray="4 4" />}
             {selected?.value != null && <ReferenceDot x={selected.stamp} y={selected.value} r={5.5}
-              fill="var(--weather-series)" stroke="white" strokeWidth={2} />}
+              fill="var(--weather-series)" stroke="var(--weather-plot)" strokeWidth={2} />}
           </AreaChart>
         </ResponsiveContainer>
       </div> : <p className={styles.empty}>当前时段暂无{metric.label}数据。</p>}

@@ -188,3 +188,56 @@
   color: var(--ocean);
   margin-inline-start: auto;
 }
+
+.live-status-wrap {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+}
+.live-status-line {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 32px;
+  white-space: nowrap;
+}
+.live-status-line .session-state {
+  flex: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.live-status-line .room-services {
+  flex: 1 0 auto;
+  flex-wrap: nowrap;
+  gap: 16px;
+  padding: 0 0 0 16px;
+  margin: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+.live-status-line .room-services-items { flex-wrap: nowrap; }
+.live-status-line .room-indicator [role="tooltip"] { white-space: normal; }
+.heading:has(+ .live-status-wrap) {
+  height: auto;
+  min-height: 54px;
+}
+
+@media (max-width: 1199px) {
+  .live-status-line {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    padding: 3px 2px;
+  }
+  .live-status-line, .live-status-line .room-services { gap: 12px; }
+  .live-status-line .room-services { padding-inline-start: 12px; }
+  /* Anchor help to the outer row, so horizontal scrolling does not clip it. */
+  .live-status-line .room-indicator { position: static; }
+  .live-status-line .room-indicator [role="tooltip"] {
+    inset: 100% auto auto 0;
+    max-width: min(320px, 100%);
+  }
+}

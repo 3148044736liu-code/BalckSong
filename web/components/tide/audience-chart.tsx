@@ -10,6 +10,7 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
+import { time } from "@/lib/workspace";
 import { useId } from "react";
 import { trend } from "@/lib/demo";
 
@@ -18,13 +19,18 @@ export function AudienceChart({
   onPick,
   points,
 }: {
-  points?: typeof trend;
+  points?: ((typeof trend)[number] & { stamp?: number })[];
   minute?: number;
   onPick?: (n: number) => void;
 }) {
   const gradient = useId();
   const data = points ?? trend;
   const selected = minute === undefined ? data[data.length - 1] : data[minute];
+  const stamps = points?.flatMap(p => p.stamp === undefined ? [] : [p.stamp]);
+  const timed = !!stamps?.length && stamps.length === data.length;
+  const singleTime = timed && stamps[0] === stamps.at(-1);
+  const label = (value: number) => timed ? time(new Date(value).toISOString()) : data[value]?.time ?? "";
+  const selection = timed ? stamps[data.indexOf(selected)] : selected.minute;
   const ticks = data.filter(
     (point) =>
       point.minute %
@@ -53,16 +59,18 @@ export function AudienceChart({
             vertical={false}
           />
           <XAxis
-            dataKey="minute"
-            tickFormatter={(i) => data[i]?.time ?? ""}
-            ticks={ticks.map((t) => t.minute)}
+            dataKey={timed ? "stamp" : "minute"}
+            type={timed ? "number" : "category"}
+            domain={singleTime ? [stamps[0] - 30000, stamps[0] + 30000] : ["dataMin", "dataMax"]}
+            tickFormatter={label}
+            ticks={timed ? [...new Set(ticks.map(t => stamps[t.minute]))] : ticks.map(t => t.minute)}
             axisLine={false}
             tickLine={false}
             tickMargin={9}
           />
           <YAxis width={55} axisLine={false} tickLine={false} tickCount={5} />
           <Tooltip
-            labelFormatter={(i) => data[Number(i)]?.time ?? ""}
+            labelFormatter={i => label(Number(i))}
             formatter={(value) => [value, "在线人数"]}
           />
           <Area
@@ -74,12 +82,12 @@ export function AudienceChart({
             fill={"url(#" + gradient + ")"}
           />
           <ReferenceLine
-            x={selected.minute}
+            x={selection}
             stroke="var(--ocean)"
             strokeDasharray="3 3"
           />
           <ReferenceDot
-            x={selected.minute}
+            x={selection}
             y={selected.online}
             r={5}
             fill="var(--ocean)"

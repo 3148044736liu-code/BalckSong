@@ -10,10 +10,12 @@ import { Rooms, Timeline } from "@/components/tide/rooms";
 import { Library } from "@/components/tide/library";
 import { useWorkspace, modes, date } from "@/lib/workspace";
 import { RiBookOpenLine } from "@remixicon/react";
-import { ProductLogo, AppearancePicker } from "@/components/tide/brand";
+import readingFish from "../public/brand/yuduoduo-reading.png";
+import { ProductLogo, AppearancePicker, MerchantLogin } from "@/components/tide/brand";
 import { useState, useEffect } from "react";
 import {
   RiSideBarLine,
+  RiLogoutBoxRLine,
   RiCalendarScheduleLine,
   RiLiveLine,
   RiBarChartBoxLine,
@@ -26,26 +28,79 @@ import {
   RiMapPinLine,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
+import { Avatar } from "@/components/base/avatar/avatar";
+import { Dropdown, DropdownItem, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
+import { appPath } from "@/lib/app-path";
 import { stages, sessionTitle } from "@/lib/demo";
 import { Assistant } from "@/components/tide/assistant";
 import { useWorkspaceMotion } from "@/lib/use-workspace-motion";
 import { useDanmaku } from "@/lib/use-danmaku";
 import { WorkspaceSettings } from "@/components/tide/workspace-settings";
-import { Live } from "@/components/tide/live";
+import { Live, LiveStandby } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
 
 const tabs = [
-  ["rooms", "直播工作台", RiLiveLine],
+  ["live", "直播工作台", RiLiveLine],
   ["plan", "播前策划", RiCalendarScheduleLine],
   ["review", "播后复盘", RiBarChartBoxLine],
   ["library", "商家知识库", RiBookOpenLine],
 ] as const;
 
-type Page = typeof tabs[number][0] | "live" | "settings" | "demo" | "demoReview" | "demoPlan";
+type Page = typeof tabs[number][0] | "rooms" | "settings" | "demo" | "demoReview" | "demoPlan";
+
+const logoutEvent = appPath("/account-signed-out");
 
 export default function Home() {
+  const [generation, setGeneration] = useState(0);
+  function showLogin() {
+    window.history.replaceState(null, "", appPath("/"));
+    setGeneration(value => value + 1);
+  }
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) location.reload(); };
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+  return <MerchantDesk key={generation} showLogin={showLogin} />;
+}
+
+function MerchantDesk({showLogin}: {showLogin: () => void}) {
   const feed = useDanmaku();
   const w = useWorkspace();
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const beforeLogout = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    if (!w.data.workspace) return;
+    const elsewhere = (event: StorageEvent) => {
+      if (event.key === logoutEvent) {
+        void Promise.resolve(beforeLogout.current?.()).finally(showLogin);
+      }
+    };
+    window.addEventListener("storage", elsewhere);
+    return () => window.removeEventListener("storage", elsewhere);
+  }, [w.data.workspace, showLogin]);
+  async function signOut() {
+    if (signingOut) return;
+    setAccountOpen(false);
+    setSigningOut(true);
+    setLogoutError("");
+    try {
+      await beforeLogout.current?.();
+      const res = await fetch(appPath("/api/login"), {
+        method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: {"X-Tide":"1", "Content-Type":"application/json"},
+        body: JSON.stringify({action:"logout"}), signal:AbortSignal.timeout(12000)
+      });
+      if (!res.ok || !(await res.json()).ok) throw Error();
+      try { localStorage.setItem(logoutEvent, crypto.randomUUID()); } catch {}
+      showLogin();
+    } catch {
+      setLogoutError("暂时未能确认退出，请重试。");
+      setSigningOut(false);
+    }
+  }
   const [postliveVersion, setPostliveVersion] = useState("");
   const [postliveEvidence, setPostliveEvidence] = useState<{
     session: string;
@@ -53,7 +108,6 @@ export default function Home() {
   }>();
   const current = w.session && !w.session.ended ? w.session : null;
   const [archiveId, chooseArchive] = useState("");
-  const [liveLog, showLiveLog] = useState(false);
   const archives = w.data.sessions.filter((s) => s.ended);
   const archive = archives.find((s) => s.id === archiveId) ?? archives[0];
   const [draft, editDraft] = useState<NextPlan>();
@@ -63,14 +117,16 @@ export default function Home() {
     title: string;
     key: string;
   }>();
-  const [page, setPage] = useState<Page>("rooms");
+  const [page, setPage] = useState<Page>("live");
   const [mic,setMic]=useState<Light>({tone:"idle",state:"未启用",detail:"当前浏览器尚未启用麦克风。"});
   const arrived=useRef<string|null>(null);
   useEffect(()=>{
-    if(page==="rooms" && current?.mode==="dyhub" && arrived.current!==current.id){
-      arrived.current=current.id;choose(0);setPage("live");
+    if (current?.mode !== "dyhub" || arrived.current === current.id) return;
+    if (page === "live" || page === "rooms") {
+      arrived.current = current.id;
+      if (page === "rooms") { choose(0); setPage("live"); }
     }
-  },[page,current?.id]);
+  },[page,current?.id,current?.mode]);
   const demo = page === "demo" || page === "demoReview" || page === "demoPlan";
   const pageMotion = useWorkspaceMotion(page);
   const [title, setTitle] = useState(sessionTitle);
@@ -92,13 +148,8 @@ export default function Home() {
   }
   function navigate(next: Page) {
     if (page === "demo" && next !== page && feed.running) feed.stop();
-    showLiveLog(false);
     setPage(next);
   }
-  // A paired client can finish a session while the merchant has the live view open.
-  useEffect(() => {
-    if (page === "live" && !current) setPage("rooms");
-  }, [page, current?.id]);
   function showArchive(id: string) {
     chooseArchive(id);
     navigate("review");
@@ -129,20 +180,24 @@ export default function Home() {
       navigate("rooms");
     }
   }
-  const activeTab = page === "live" ? "rooms" : page;
-  const heading = tabs.find(([key]) => key === activeTab)?.[1] ??
+  const deviceStatus = w.data.workspace ? (
+    <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed}
+      mic={mic} asr={asrLight(w.data.liveSpeech, w.refreshFailed)} />
+  ) : null;
+  const activeTab = page === "rooms" ? "live" : page;
+  const heading = page === "rooms" ? "场次管理" : tabs.find(([key]) => key === activeTab)?.[1] ??
     (page === "settings" ? "直播间设置" : "演示模式");
-  const source = page === "review" ? (liveLog ? current : archive ?? current) :
+  const source = page === "review" ? (archive ?? current) :
     page === "live" ? current : page === "plan" ? plan?.source : null;
-  if((w.data.access==="locked" && page!=="plan") || (!w.data.workspace && w.error && page!=="plan")) return <section className="panel room-login">
-    <ProductLogo/><h1>荣山寮商家工作台</h1>
-    <p>在采集电脑点击助手的「打开工作台」。其他电脑首次使用时，打开助手复制的登录链接即可。</p>
-    {w.error && <p role="alert">{w.error}</p>}
-    <a href="/tide-copilot/TideCapture-1.3.0-win-x64.zip" download>下载 Windows 采集助手</a>
-    <Button variant="secondary" size="small" onClick={()=>w.act("open")}>检查登录状态</Button>
-  </section>;
+  if (page !== "plan" && !w.data.workspace) {
+    if (w.data.access === "locked") return <MerchantLogin openDesk={() => w.act("open")} entryError={w.error} />;
+    return <main className="liao-signin-status"><ProductLogo />
+      <p role="status">{w.error || "正在进入工作台…"}</p>
+      {w.error && <Button onClick={() => w.act("open")}>重新连接</Button>}
+    </main>;
+  }
   return (
-    <div className="workspace" data-compact={collapsed}>
+    <div className="workspace" data-compact={collapsed} data-live-screen={page === "live" || page === "demo"}>
       <nav aria-label="主导航">
         <div className="brand" title="聊一寮"><ProductLogo /></div>
         {tabs.map(([key, label, Icon]) => (
@@ -157,26 +212,31 @@ export default function Home() {
             {!collapsed && <span className="nav-label">{label}</span>}
           </button>
         ))}
-        <button className="nav-collapse"
-          aria-label={collapsed ? "展开导航" : "收起导航"}
-          title={collapsed ? "展开导航" : "收起导航"}
-          aria-expanded={!collapsed}
-          onClick={() => collapse(!collapsed)}
-        >
-          <RiSideBarLine size={20} />
-          {!collapsed && <span className="nav-label">收起导航</span>}
-        </button>
-        <WorkspaceSettings openSettings={() => navigate("settings")} openDemo={() => navigate("demo")} />
+        <div className="nav-reading-fish" aria-hidden="true">
+          <img src={readingFish.src} width={readingFish.width} height={readingFish.height} alt="" draggable={false} />
+        </div>
+        <div className="nav-actions" role="group" aria-label="导航工具">
+          <AppearancePicker fromBottomLeft />
+          <WorkspaceSettings openSettings={() => navigate("settings")} openDemo={() => navigate("demo")} />
+          <button className="nav-collapse" type="button"
+            aria-label={collapsed ? "展开导航" : "收起导航"}
+            title={collapsed ? "展开导航" : "收起导航"}
+            aria-expanded={!collapsed}
+            onClick={() => collapse(value => !value)}
+          >
+            <RiSideBarLine size={20} aria-hidden />
+          </button>
+        </div>
       </nav>
       <div className="desk">
         <header>
           <div className="wrap bar">
             <b>{heading}</b>
             {source && <span className="demo">{modes[source.mode]}</span>}
-            {demo && <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>退出演示</Button>}
-            {page === "live" && <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>场次列表</Button>}
+            {demo && <Button variant="secondary" size="small" onClick={() => navigate("live")}>退出演示</Button>}
+            {page === "live" && <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>场次管理</Button>}
             <div className="account">
-              {(page === "rooms" || (page === "live" && current) || demo) && (
+              {(page === "rooms" || page === "live" || demo) && (
                 <Assistant key={demo ? "demo" : "merchant"}
                   feed={feed} w={demo ? undefined : w}
                   page={page === "demoPlan" ? 0 : page === "demoReview" ? 2 : 1}
@@ -189,6 +249,7 @@ export default function Home() {
             {!!w.data.workspace && (
               <div hidden={demo}>
                 <ContinuousRecorder
+                beforeLogout={beforeLogout}
                 onMicStatus={setMic}
                 session={w.active}
                 workspace={w.data.workspace}
@@ -197,11 +258,24 @@ export default function Home() {
                 />
               </div>
             )}
-            <AppearancePicker />
+            {w.data.workspace && (
+              <Dropdown isOpen={accountOpen} onOpenChange={setAccountOpen}>
+                <DropdownTrigger className="account-menu-trigger inline-flex size-11 shrink-0 items-center justify-center rounded-full"
+                  aria-label="账号菜单，admin" isDisabled={signingOut}>
+                  <Avatar size="md" color="blue" initials="A" aria-hidden />
+                </DropdownTrigger>
+                <DropdownPopover aria-label="账号操作" placement="bottom end" variant="compact" className="w-40">
+                  <DropdownItem onSelect={signOut} className="min-h-11">
+                    <RiLogoutBoxRLine size={18} aria-hidden />退出登录
+                  </DropdownItem>
+                </DropdownPopover>
+              </Dropdown>
+            )}
           </div>
         </header>
         <main className="wrap" ref={pageMotion}>
-          {w.data.workspace && ["live","rooms","settings"].includes(page) && <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed} mic={mic} asr={asrLight(w.data.liveSpeech,w.refreshFailed)}/>}
+          {logoutError && <div className="notice" role="alert">{logoutError}</div>}
+          {(page === "rooms" || page === "settings") && deviceStatus}
           {w.error && !demo && (
             <div className="notice" role="alert">
               {w.error}
@@ -217,7 +291,7 @@ export default function Home() {
               enter={enter}
               settings={page === "settings"}
               configure={() => navigate("settings")}
-              home={() => navigate("rooms")}
+              home={() => navigate("live")}
             />
           </div>
           <div data-workspace-page="" hidden={page !== "library"}>
@@ -245,13 +319,22 @@ export default function Home() {
             )}
           </div>
           <div data-workspace-page="" hidden={page !== "live"}>
-            {current && <Live
-              key={current.id} feed={feed} w={w}
-              finish={() => { choose(0); chooseArchive(current.id); navigate("rooms"); }}
+            {current ? <Live
+              key={current.id} feed={feed} w={w} deviceStatus={deviceStatus}
+              finish={() => { choose(0); chooseArchive(current.id); navigate("live"); }}
               title={current.title} selected={selected} choose={choose} stage={current.stage} select={select}
               active={page === "live"}
-              review={() => { navigate("review"); showLiveLog(true); }}
-            />}
+            /> : page === "live" && (
+              <LiveStandby
+                deviceStatus={deviceStatus}
+                status={!w.data.workspace ? (w.error ? "工作区未连接" : "正在同步场次…") : w.active ? "有进行中的场次" : "未开播"}
+                hasSession={!!w.active} busy={!w.data.workspace || w.busy}
+                prepare={async () => {
+                  if (!w.active) { navigate("rooms"); return; }
+                  if (await w.act("read", { view: w.active.id })) enter();
+                }}
+              />
+            )}
           </div>
           {demo && <div data-workspace-page="">
             {page === "demo" && <Live
@@ -262,7 +345,7 @@ export default function Home() {
             {page === "demoPlan" && <Plan {...{ title, setTitle, experiment }} start={() => navigate("demo")} />}
           </div>}
           <div data-workspace-page="" hidden={page !== "review"}>
-            {page === "review" && archive && !liveLog ? (
+            {page === "review" && archive ? (
               <>
                 <div className="archive-select">
                   <label>
@@ -315,7 +398,7 @@ export default function Home() {
               <section className="panel">
                 <h2>暂无可复盘的场次</h2>
                 <p>结束一场直播记录后，就可以在这里查看弹幕和复盘。</p>
-                <Button variant="secondary" onClick={() => navigate("rooms")}>前往直播工作台</Button>
+                <Button variant="secondary" onClick={() => navigate("live")}>前往直播工作台</Button>
               </section>
             )}
           </div>

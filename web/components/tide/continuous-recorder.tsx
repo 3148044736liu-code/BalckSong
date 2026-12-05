@@ -1,5 +1,5 @@
 import { appPath } from "@/lib/app-path";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useImperativeHandle, type Ref } from "react";
 import { RiMicLine, RiStopCircleLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import styles from "./recorder-button.module.css";
@@ -21,8 +21,9 @@ import {
 
 export function ContinuousRecorder({
   session,
-  workspace, liveASR, speech, onMicStatus,
+  workspace, liveASR, speech, onMicStatus, beforeLogout,
 }: {
+  beforeLogout?: Ref<() => Promise<void>>;
   session?: Session; onMicStatus:(value:Light)=>void;
   workspace: string;liveASR:boolean;speech?:{text?:string;state?:string};
 }) {
@@ -193,7 +194,19 @@ export function ContinuousRecorder({
       busy.current = false;
     }
   };
+  const saving = useRef<Promise<void> | undefined>(undefined);
+  function saveLastChunk(): Promise<void> {
+    if (saving.current) return saving.current;
+    if (!runtime.current) return Promise.resolve();
+    saving.current = finishRecording().finally(() => { saving.current = undefined; });
+    return saving.current;
+  }
+  useImperativeHandle(beforeLogout, () => saveLastChunk);
   async function stop() {
+    await saveLastChunk();
+    await pump.current();
+  }
+  async function finishRecording() {
     const r = runtime.current;
     if (!r || stopping.current) return;
     stopping.current = true;
@@ -226,7 +239,6 @@ export function ContinuousRecorder({
         setState("uploading");
       }
     }
-    await pump.current();
   }
   async function start() {
     if (!session || runtime.current || starting.current) return;

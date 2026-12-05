@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { RiMoonLine, RiSunFoggyLine, RiSunLine, RiTimeLine } from "@remixicon/react";
 import { appPath } from "@/lib/app-path";
-import { localDayBounds, localSolarDate, solarTimeline, type Forecast, type WeatherQuery } from "@/lib/weather";
-import { weatherThemeLabels, type WeatherTheme } from "@/lib/weather-presentation";
+import { localDayBounds, localSolarDate, openMeteoHours, solarTimeline, type Forecast, type WeatherQuery } from "@/lib/weather";
+import { weatherTheme, weatherThemeLabels } from "@/lib/weather-presentation";
+import { currentSkyHour } from "@/lib/today-sky-weather";
 
 function clock(stamp: number, zone: string, withDate = false) {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -22,13 +23,45 @@ function fallbackStamp(value?: string) {
   return value ? value + "+08:00" : null;
 }
 
-type ScheduleProps = {
-  day: string; sunrise: string | null; set: string | null; event: string | null; zone: string;
-  warmup: boolean; sunset?: WeatherQuery["sunset"]; daily?: Forecast["daily"];
-  theme: WeatherTheme; selected?: number; viewingStrength: "good" | "fair" | "weak";
-};
+export type TodaySky = { fallback: Forecast } | { report: WeatherQuery; includeOpening: boolean };
 
-export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset, daily, theme, selected, viewingStrength }: ScheduleProps) {
+function useTodayReport(report: WeatherQuery | undefined, date: string, zone: string) {
+  const place = report?.place;
+  const query = report && report.date !== date && place
+    ? appPath("/api/weather?" + new URLSearchParams({
+      lat: String(place.latitude), lon: String(place.longitude), date,
+    }).toString())
+    : null;
+  const [loaded, setLoaded] = useState<{ query: string; forecast: WeatherQuery }>();
+  useEffect(() => {
+    if (!query) return;
+    const abort = new AbortController();
+    async function load(url: string) {
+      try {
+        const response = await fetch(url, {
+          cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(22000)]),
+        });
+        if (!response.ok) return;
+        const forecast: WeatherQuery = await response.json();
+        if (!abort.signal.aborted && forecast.date === date && forecast.place?.timezone === zone &&
+          Array.isArray(forecast.weather?.hourly) && forecast.sunset) {
+          setLoaded({ query: url, forecast });
+        }
+      } catch {
+        // Leave today's timeline neutral when the provider cannot return today's data.
+      }
+    }
+    void load(query);
+    return () => abort.abort();
+  }, [query, date, zone]);
+  return report?.date === date ? report : loaded?.query === query ? loaded?.forecast : undefined;
+}
+
+export function SunsetSchedule({ source }: { source: TodaySky }) {
+  const fallback = "fallback" in source ? source.fallback : undefined;
+  const report = "report" in source ? source.report : undefined;
+  const zone = report?.place.timezone ?? fallback?.timezone ?? "Asia/Shanghai";
+  const warmup = "fallback" in source || source.includeOpening;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let timer: number;
@@ -46,16 +79,27 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
     };
   }, []);
 
-  const date = daily ? localSolarDate(now, zone) : day;
+  const date = localSolarDate(now, zone);
+  const today = useTodayReport(report, date, zone);
+  const daily = fallback?.daily;
   const index = daily?.time.indexOf(date) ?? -1;
+  const sunrise = daily ? fallbackStamp(daily.sunrise?.[index]) : today?.weather.sunrise;
+  const set = daily ? fallbackStamp(daily.sunset?.[index]) : today?.weather.sunset ?? today?.sunset.time;
   const bounds = useMemo(() => localDayBounds(date, zone), [date, zone]);
-  const track = bounds && solarTimeline(bounds, daily ? fallbackStamp(daily.sunrise?.[index]) : sunrise,
-    daily ? fallbackStamp(daily.sunset?.[index]) : set, now);
-
-  const dusk = Date.parse(event ?? "");
-  const dawn = Date.parse(sunrise ?? "");
-  const night = selected === undefined ? track?.phase === "night"
-    : (selected > dusk + 30 * 60000 || selected < dawn);
+  const track = bounds && solarTimeline(bounds, sunrise ?? null, set ?? null, now);
+  const hours = useMemo(() => fallback ? openMeteoHours(fallback.hourly) : today?.weather.hourly ?? [], [fallback, today]);
+  const current = today?.weather.current ?? report?.weather.current;
+  const live = bounds ? currentSkyHour(bounds, now, hours, current) : null;
+  const theme = weatherTheme(live, fallback ? "open-meteo" : "weatherapi");
+  const sunset = today?.sunset;
+  const modelTime = Date.parse(sunset?.time ?? "");
+  const dusk = bounds && modelTime >= bounds.start && modelTime < bounds.end
+    ? modelTime : track?.dusk ?? Number.NaN;
+  const night = track?.phase === "night";
+  const score = sunset?.score;
+  const viewingStrength = today?.weather.stale || sunset?.stale ||
+    (score != null && score < 35) || ["rain", "drizzle", "storm", "fog"].includes(theme) ? "weak"
+      : score != null && score >= 65 ? "good" : "fair";
   const imageType = ["drizzle", "rain", "storm"].includes(theme) ? "rain"
     : ["cloudy", "fog", "snow", "unknown"].includes(theme) ? "overcast" : night ? "night" : "sunset";
   const images = {
@@ -79,18 +123,18 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
   const showDark = track?.phase === "night";
   const liveFocus = view && now >= view.start && now <= view.end;
   const windowTitle = golden ? "晚霞重点时段" : blue ? "晚霞参考时段" : "日落观察参考";
-  const formatTime = (stamp: number) => clock(stamp, zone, localSolarDate(stamp, zone) !== day);
+  const formatTime = (stamp: number) => clock(stamp, zone, localSolarDate(stamp, zone) !== date);
 
   return <>
-    <div className="sky-timeline" data-theme={theme} data-scene={imageType}>
+    <div className="sky-timeline" data-day={date} data-theme={theme} data-scene={imageType}>
       <div className="sky-timeline-picture">
         <img key={image} src={appPath("/weather/" + image)} alt=""
           decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
       </div>
       <div className="sky-timeline-meta">
-        <span>{selected === undefined ? "天气暂无" : <><b>{formatTime(selected)}</b> · {weatherThemeLabels[theme]}</>}</span>
+        <span><b>今日</b> · {weatherThemeLabels[theme]}</span>
       </div>
-      {view && evening ? <section className="sky-timeline-focus" aria-label="日落晚霞时间轴" data-strength={viewingStrength}>
+      {view && evening ? <section className="sky-timeline-focus" aria-label="今日日落晚霞时间轴" data-strength={viewingStrength}>
         <div className="sky-window-heading">
           <h3><RiSunFoggyLine aria-hidden="true" />{windowTitle}</h3>
           <strong>{formatTime(evening.start)}–{formatTime(evening.end)}</strong>
@@ -109,8 +153,6 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
           <WindowMark span={evening} view={view} kind="viewing" />
           <i className="sky-marker setting" style={{ left: position(dusk, view) }} />
           {warmup && <i className="sky-marker opening" style={{ left: position(opening, view) }} />}
-          {selected !== undefined && selected >= view.start && selected <= view.end &&
-            <i className="sky-marker selected" style={{ left: position(selected, view) }} />}
           {liveFocus && <i className="sky-marker now" style={{ left: position(now, view) }} />}
         </div>
         <div className="sky-focus-scale">
@@ -119,16 +161,15 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
           <span>{formatTime(view.end)}</span>
         </div>
         {blue && golden && <p className="sky-blue-hour">蓝调时段 <b>{formatTime(blue.start)}–{formatTime(blue.end)}</b></p>}
-      </section> : <p className="sky-no-window">日落时段暂无</p>}
+      </section> : <p className="sky-no-window">今日日落时段暂无</p>}
     </div>
     {track && <section className="solar-context" aria-label="当地昼夜">
       <div className="solar-context-label">
         <h3>{showDark ? <RiMoonLine aria-hidden="true" /> : <RiSunLine aria-hidden="true" />}
-          {track.relation === "today" ? "今日昼夜" : "当日昼夜"}</h3>
-        {track.relation === "today" && <b className="solar-context-now">
+          今日昼夜</h3>
+        <b className="solar-context-now">
           <RiTimeLine aria-hidden="true" />现在 {clock(now, zone)}{track.known ? " · " + (showDark ? "夜间" : "白昼") : ""}
-        </b>}
-        {track.relation !== "today" && <span>{date}</span>}
+        </b>
       </div>
       <div className="solar-context-track" data-known={track.known} aria-hidden="true" style={{
         "--solar-rise": track.dawn === null ? "0%" : position(track.dawn, track),

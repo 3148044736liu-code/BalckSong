@@ -1,0 +1,128 @@
+/* Only the live workspace owns the viewport. Other pages retain document scrolling. */
+.workspace[data-live-screen="true"] {
+  height: 100dvh;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: clip;
+}
+.workspace[data-live-screen="true"] .desk {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-block-end: 0;
+}
+.workspace[data-live-screen="true"] .desk > header { flex: none; }
+.workspace[data-live-screen="true"] main.wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin-block: 0;
+  padding-bottom: 12px;
+}
+.workspace[data-live-screen="true"] main > [data-workspace-page]:not([hidden]) {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.workspace[data-live-screen="true"] .heading {
+  height: auto;
+  min-height: 44px;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-block: 6px;
+}
+.live-stage { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--muted); font-size: 13px; }
+.live-stage select { color: var(--ink); max-width: 9em; }
+.live-pane-picker { display: none; }
+.workspace[data-live-screen="true"] .live-grid {
+  flex: 1;
+  min-height: 0;
+  padding-block-start: 8px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1.47fr) minmax(0, .95fr);
+  align-items: stretch;
+  gap: clamp(8px, 1vw, 16px);
+}
+.live-grid > .chat, .live-grid > .focus-stack, .live-grid > .tools, .live-grid .panel.prompt {
+  height: auto;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+}
+.live-grid > .chat { overflow: auto; overscroll-behavior: contain; }
+.live-grid .messages { min-height: 0; overscroll-behavior: contain; }
+.live-grid .focus-stack { display: flex; }
+.live-grid .panel.prompt { padding: clamp(12px, 1.45vw, 24px); gap: 12px; }
+.live-grid .prompt > .between { position: relative; flex: none; min-height: 44px; }
+.live-grid .reply-perch {
+  --perch-height: 38px;
+  top: clamp(10px, 1.45vw, 24px);
+  bottom: auto;
+  right: clamp(60px, 5.5vw, 92px);
+  z-index: 1;
+}
+.live-grid .perch-notice:not(:empty) { font-size: 11px; }
+.reply-scroll, .live-grid > .tools > .panel {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+  min-height: 0;
+}
+.reply-scroll {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px;
+}
+.reply-scroll > *, .reply-scroll [data-mode] > * { flex: none; }
+.reply-scroll [data-mode] { display: flex; flex-direction: column; gap: 14px; }
+.reply-scroll [data-mode] > div { display: grid; gap: 14px; }
+.live-grid .standby-reply { margin-block: auto; }
+.live-grid > .tools {
+  grid-column: auto;
+  display: grid;
+  grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+}
+.live-grid > .tools > .panel { padding: clamp(12px, 1.2vw, 20px); }
+.live-traffic .metrics { margin-block: 12px; gap: 8px; }
+.live-traffic .metrics strong { font-variant-numeric: tabular-nums; }
+.live-traffic .chart { height: clamp(100px, 17vh, 205px); }
+.traffic-empty { margin-block: 14px; padding-block: 16px; border-block: 1px dashed var(--line); text-align: center; font-size: 13px; }
+.traffic-details { color: var(--muted); font-size: 13px; margin-block-start: 8px; }
+.traffic-details summary { cursor: pointer; }
+.weather-days, .live-pane-picker { gap: 2px; border-radius: 8px; padding: 3px; background: var(--canvas); }
+.weather-days { display: inline-flex; margin-block: 10px; }
+.weather-days button, .live-pane-picker button { border-radius: 6px; padding: 4px 10px; font-size: 13px; color: var(--muted); }
+.weather-days button[aria-pressed="true"], .live-pane-picker button[aria-pressed="true"] { color: var(--ocean); background: var(--surface); box-shadow: 0 1px 3px #14273d1c; }
+.weather-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.weather-summary strong { color: var(--ink); }
+.live-weather .forecast-metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; padding: 0; margin: 0; background: transparent; border: 0; }
+.live-weather .forecast-metrics > div { display: block; border: 0; padding: 0; }
+.live-weather .forecast-metrics dt { display: flex; flex-direction: row; gap: 3px; font-size: 12px; white-space: nowrap; }
+.live-weather .forecast-metrics dt svg { width: 13px; height: 13px; }
+.live-weather .forecast-metrics dd { margin: 2px 0 0; font-size: 15px; font-weight: 600; }
+.live-weather .weather-sun { margin-block: 10px 3px; font-size: 13px; }
+@media (max-width: 960px) {
+  .workspace[data-live-screen="true"] .live-grid { display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); }
+  .live-grid[data-pane] > :is(.chat, .focus-stack, .tools) { display: none; }
+  .live-grid[data-pane="chat"] > .chat, .live-grid[data-pane="reply"] > .focus-stack { display: flex; }
+  .live-grid[data-pane="data"] > .tools { display: grid; }
+  .live-pane-picker { display: flex; flex: none; align-self: flex-start; margin-top: 4px; }
+}
+@media (max-width: 840px) {
+  .workspace[data-live-screen="true"] main.wrap { padding-bottom: 70px; }
+  .live-grid .reply-perch { --perch-height: 30px; right: 64px; }
+  .live-grid .perch-notice:not(:empty) { position: absolute; right: 0; top: 100%; }
+}
+@media (max-height: 490px) {
+  .workspace[data-live-screen="true"] .heading { max-height: 65px; overflow: auto; }
+  .workspace[data-live-screen="true"] main.wrap { padding-bottom: 4px; }
+}

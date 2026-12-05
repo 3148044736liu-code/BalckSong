@@ -1,11 +1,11 @@
 /// <reference types="next/image-types/global" />
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { RiArrowRightLine, RiComputerLine, RiMoonLine, RiSunLine } from "@remixicon/react";
+import { useEffect, useState, type ReactNode } from "react";
+import { RiMoonLine, RiSunLine } from "@remixicon/react";
 import { flushSync } from "react-dom";
 import { Button } from "@/components/base/buttons/button";
-import { appPath } from "@/lib/app-path";
+import { LoginForm } from "./login-form";
 
 import symbol from "../../public/brand/liao-symbol.svg";
 import lettering from "../../public/brand/liao-lettering.svg";
@@ -13,7 +13,7 @@ import fish from "../../public/brand/yuduoduo.webp";
 
 type Appearance = "system" | "light" | "dark";
 const appearanceKey = "liaoyiliao.appearance";
-const admissionKey = appPath("/entry-seen");
+
 
 export function ProductLogo() {
   const ink = "url(" + lettering.src + ")";
@@ -28,7 +28,7 @@ export function ProductLogo() {
   );
 }
 
-export function AppearancePicker() {
+export function AppearancePicker({ fromBottomLeft = false }: { fromBottomLeft?: boolean }) {
   const [dark, setDark] = useState(() =>
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
   );
@@ -62,8 +62,8 @@ export function AppearancePicker() {
     }
 
     const bounds = button.getBoundingClientRect();
-    const x = bounds.left + bounds.width / 2;
-    const y = bounds.top + bounds.height / 2;
+    const x = fromBottomLeft ? 0 : bounds.left + bounds.width / 2;
+    const y = fromBottomLeft ? innerHeight : bounds.top + bounds.height / 2;
     const radius = Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))) + 1;
     root.style.setProperty("--theme-center", x + "px " + y + "px");
     root.style.setProperty("--theme-radius", radius + "px");
@@ -101,43 +101,16 @@ export function AppearancePicker() {
 }
 
 export function BrandEntry({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<"initial" | "welcome" | "leaving" | "workspace">("initial");
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const content = useRef<HTMLDivElement>(null);
-  const entered = useRef(false);
-  useEffect(() => {
-    let seen = false;
-    const fromDevice=/^#device=[a-f0-9]{48}$/.test(window.location.hash);
-    try { if(fromDevice)localStorage.setItem(admissionKey,"1");
-      seen = localStorage.getItem(admissionKey)==="1" || sessionStorage.getItem(admissionKey)==="1"; } catch {}
-    const openForecast = new URLSearchParams(window.location.search).get("view") === "forecast";
-    setState(fromDevice || seen || openForecast || window.location.hash === "#postlive" ? "workspace" : "welcome");
-    return () => clearTimeout(timer.current);
-  }, []);
-  useEffect(() => {
-    if (state === "workspace" && entered.current) content.current?.focus({ preventScroll: true });
-  }, [state]);
-  function enter() {
-    if (state !== "welcome") return;
-    entered.current = true;
-    setState("leaving");
-    const finish = () => {
-      try { localStorage.setItem(admissionKey,"1");sessionStorage.setItem(admissionKey, "1"); } catch {}
-      setState("workspace");
-    };
-    timer.current = setTimeout(finish, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420);
-  }
-  if (state === "initial") return null;
-  if (state === "workspace") return <div className="liao-app" ref={content} tabIndex={-1}>
-    <img aria-hidden="true" className="liao-watermark" src={fish.src} width={fish.width} height={fish.height} alt="" />{children}
-  </div>;
-  return <div className="liao-entry" data-leaving={state === "leaving"}>
+  return <div className="liao-app" tabIndex={-1}>{children}</div>;
+}
+
+export function MerchantLogin({openDesk, entryError}: {openDesk: () => Promise<boolean>; entryError: string}) {
+  return <div className="liao-entry">
     <header className="liao-entry-head"><ProductLogo /><AppearancePicker /></header>
     <main className="liao-entry-main">
       <section className="liao-entry-copy">
         <h1>商家工作台</h1>
-        <div className="liao-device"><RiComputerLine size={18} /><span>使用此浏览器的商户工作区</span></div>
-        <Button onClick={enter} disabled={state !== "welcome"} trailingIcon={RiArrowRightLine}>进入工作台</Button>
+        <LoginForm openDesk={openDesk} entryError={entryError} />
       </section>
       <figure className="liao-greeting"><img src={fish.src} width={fish.width} height={fish.height} alt="戴草帽的鱼多多挥手问好" />
         <figcaption>你好呀，我是鱼多多。</figcaption>

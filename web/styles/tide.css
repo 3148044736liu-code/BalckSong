@@ -438,9 +438,6 @@ nav button {
   border-radius: 10px;
   gap: 12px;
 }
-nav .nav-collapse {
-  margin-top: auto;
-}
 nav button:hover,
 nav button[aria-current] {
   background: var(--wash);
@@ -554,7 +551,7 @@ nav button[aria-current] {
   overflow-wrap: anywhere;
   margin: auto 0;
 }
-.prompt blockquote.enlarged {
+.prompt[data-large="true"] blockquote.reply-copy {
   font-size: clamp(32px, 2.85vw, 49px);
 }
 .response-end {
@@ -755,7 +752,6 @@ nav button[aria-current] {
     gap: 0;
     padding: 0;
   }
-  nav .nav-collapse,
   .account > svg,
   .account .avatar {
     display: none;
@@ -851,4 +847,9 @@ nav button[aria-current] {
 .messages .message:focus-visible {
   outline: 2px solid #174f9b;
   outline-offset: 2px;
+}
+
+@media (max-width: 350px) {
+  .chat > [role="radiogroup"] { max-width: 100%; overflow-x: auto; }
+  .chat > [role="radiogroup"] > button { padding-inline: 4px; }
 }

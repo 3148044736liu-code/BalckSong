@@ -251,7 +251,7 @@
 }
 .kb-entry {
   display: grid;
-  grid-template-columns: clamp(148px, 15vw, 230px) minmax(0, 1fr) auto;
+  grid-template-columns: clamp(165px, 17vw, 260px) minmax(0, 1fr) auto;
   align-items: start;
   border-top: 1px solid var(--kb-rule);
   padding: 21px 0;
@@ -562,4 +562,49 @@ body:has(.kb-dialog[open]) {
   .kb-dialog-head .kb-symbol {
     display: none;
   }
+}
+
+.kb-sample-note,
+.kb-meta .kb-sample-label {
+  background: color-mix(in srgb, #e9ac35 15%, var(--kb-paper));
+  color: var(--ink);
+}
+.kb-sample-note {
+  padding: 11px 26px;
+  font-size: 14px;
+  line-height: 1.55;
+  flex: none;
+}
+.kb-sample-note strong {
+  margin-right: 12px;
+  font-weight: 650;
+}
+
+.kb-filter {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 0 16px;
+  flex-wrap: wrap;
+}
+.kb-filter input {
+  min-width: 0;
+  width: min(420px, 100%);
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  background: var(--kb-paper);
+  color: inherit;
+  border-radius: 10px;
+  font: inherit;
+}
+.kb-filter input:focus-visible {
+  outline: 2px solid var(--ocean);
+  outline-offset: 2px;
+}
+.kb-filter span {
+  font-size: 14px;
+  color: var(--muted);
+}
+.kb-entry p {
+  white-space: pre-line;
 }
