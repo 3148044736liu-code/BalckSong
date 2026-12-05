@@ -3,6 +3,10 @@ import type { QueryResultRow } from "pg";
 
 export type Context = {
   topic?: string;
+  greetingSeed?: string;
+  turns?: string[];
+  complaint?: boolean;
+  perTable?: number;
   stage?: number;
   online?: number;
   speech?: string;
@@ -47,6 +51,19 @@ function numeral(s: string) {
 }
 
 export function needs(q: string) {
+  const number = "(\\d+|[一二两三四五六七八九十]+)";
+  const portion = new RegExp(
+    "每桌(?:坐|安排|大概|约)?" + number + "个?[位人]",
+  ).exec(q);
+  const delta = new RegExp(
+    "(又来|再来|多来|多了|增加|加了|少了|减了|少来)(?:了)?" +
+      number +
+      "个?[位人]",
+  ).exec(q);
+  const deltaParty = delta
+    ? numeral(delta[2]) * (/少|减/.test(delta[1]) ? -1 : 1)
+    : undefined;
+  q = q.replace(portion?.[0] ?? "", "").replace(delta?.[0] ?? "", "");
   // Named serving ranges refer to the product, not the size of the viewer's party.
   const partyText = q.replace(
     /(?:\d+|[一二两三四五六七八九十]+)[–—~至到-](?:\d+|[一二两三四五六七八九十]+)人(?:份|套餐|餐)?/g,
@@ -67,10 +84,12 @@ export function needs(q: string) {
     /(?:分成|分|坐|安排)?(\d+|[一二两三四五六七八九十]+)(?:张|个)?桌(?!限|能用|可用|用券|能用券)/,
   )?.[1];
   const budget = q.match(
-    /(?:预算|不超过|最多|不高于|上限|控制在)(?:是|在|大概)?(\d+)|(\d+)(?:元|块)?(?:以内|以下|预算|左右)/,
+    /(?:预算|不超过|最多|不高于|上限|控制在)(?:改成|改为|调整到|调到|降到|提高到|是|在|大概)?(\d+)|(\d+)(?:元|块)?(?:以内|以下|预算|左右)/,
   );
   return {
     sizes,
+    deltaParty,
+    perTable: portion ? numeral(portion[1]) : undefined,
     tables: tables ? numeral(tables) : undefined,
     budget: budget ? Number(budget[1] ?? budget[2]) : undefined,
     flavor: q.match(
@@ -94,6 +113,8 @@ export function isMealFollowup(text: string) {
     !!(
       n.hearty !== undefined ||
       n.tables ||
+      n.deltaParty !== undefined ||
+      n.perTable ||
       portionQuestion.test(q) ||
       n.value ||
       n.sizes.length ||
@@ -182,6 +203,8 @@ export function dialogue(
       !products.length &&
       !n.sizes.length &&
       !n.tables &&
+      n.deltaParty === undefined &&
+      !n.perTable &&
       n.hearty === undefined &&
       !n.value &&
       !n.flavor &&
@@ -194,6 +217,9 @@ export function dialogue(
     }
     trail.push(row.event_id);
     if (n.sizes.length === 1) context.party ??= n.sizes[0];
+    if (n.deltaParty !== undefined || n.perTable)
+      context.party ??= p.context?.party;
+    context.perTable ??= n.perTable;
     context.budget ??= n.budget;
     context.tables ??= n.tables;
     if (n.flavor && !productReference(prior, items))
@@ -215,6 +241,7 @@ export function dialogue(
   if (
     (current.sizes.length && !/不是说|说了|说过|刚才说|说的是/.test(q)) ||
     productReference(q, items) ||
+    current.deltaParty !== undefined ||
     current.flavor ||
     current.budget !== undefined ||
     current.value ||
@@ -224,17 +251,26 @@ export function dialogue(
   }
   if (current.sizes.length)
     context.party = current.sizes.length === 1 ? current.sizes[0] : undefined;
+  if (current.deltaParty !== undefined && context.party)
+    context.party = Math.max(1, context.party + current.deltaParty);
+  if (current.perTable) {
+    context.perTable = current.perTable;
+    if (!context.party && current.tables)
+      context.party = current.tables * current.perTable;
+  }
   if (current.hearty && context.party) delete context.topic;
   if (current.budget !== undefined || /不限预算|不考虑预算/.test(q))
     delete context.budget;
   if (current.flavor || /不限口味|都行/.test(q)) delete context.flavor;
   if (current.hearty !== undefined) context.hearty = current.hearty;
   if (current.tables) context.tables = current.tables;
-  const ordinal = q.match(/第([一二三123])(?:个|款)|前者|后者/);
+  const ordinal = q.match(
+    /第([一二三123])(?:个|款)|前者|后者|前面那款|后面那款/,
+  );
   if (ordinal && context.candidates?.length) {
     const i = ordinal[1]
       ? numeral(ordinal[1]) - 1
-      : ordinal[0] === "前者"
+      : ordinal[0].startsWith("前")
         ? 0
         : context.candidates.length - 1;
     context.topic = context.candidates[i];
@@ -245,10 +281,12 @@ export function dialogue(
 export function contextNote(context: Context, items: QueryResultRow[]) {
   const topic = items.find((r) => r.id === context.topic)?.spec?.link;
   return [
+    context.complaint && "投诉跟进",
     context.check && "追问" + context.check,
     context.weather,
     context.party && context.party + "人",
     context.tables && context.tables + "桌",
+    context.perTable && "每桌" + context.perTable + "位",
     context.budget !== undefined && "预算" + context.budget + "元",
     context.flavor,
     context.value && "看重性价比",

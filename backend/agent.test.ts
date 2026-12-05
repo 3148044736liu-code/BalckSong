@@ -1,3 +1,4 @@
+import { readScene, sceneInput } from "./scene-reply.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -246,4 +247,88 @@ test("viewer party, product and appetite are independent facts", () => {
   assert.deepEqual(needs("我们三位，想看看3–4人餐").sizes, [3]);
   assert.deepEqual(needs("二十个人要多少份").sizes, [20]);
   assert.equal(needs("比较能吃").hearty, true);
+});
+test("scene routing, merchant isolation and complaint continuations", () => {
+  assert.equal(ask("你好呀").scene, "问候");
+  assert.equal(ask("你好，1号多少钱").scene, "意向客户");
+  assert.equal(ask("买了退不了").scene, "负面反馈");
+  assert.notEqual(ask("支持退款吗").scene, "负面反馈");
+  const memory = { complaint: true, turns: ["上次吃梨汤太甜了"] };
+  const feedback = analyze("就是1号，上周吃的", rows, options, memory);
+  assert.match(feedback.brief, /1号雪梨汤/);
+  const packet = sceneInput(
+    "就是1号，上周吃的",
+    feedback,
+    memory,
+    rows,
+    options,
+  );
+  assert.deepEqual(packet.本场该观众原话, memory.turns);
+  assert.equal(packet.有效资料[0].标价, undefined);
+  assert.deepEqual(
+    sceneInput("就是1号", feedback, memory, rows, {
+      ...options,
+      merchant: false,
+    }).有效资料,
+    [],
+  );
+  const respond = (reply: string) =>
+    readScene(
+      JSON.stringify({
+        scene: "负面反馈",
+        intents: ["服务反馈"],
+        reply,
+        sources: [1],
+      }),
+      packet,
+      ["服务反馈"],
+    );
+  assert.ok(
+    respond("很抱歉，您提到的是1号雪梨汤。可以平台私信店铺，我们请门店跟进。")
+      .validated,
+  );
+  assert.equal(respond("3号的问题您可以私信店铺。").validated, false);
+});
+test("weather advantages require matching daytime observations", () => {
+  const now = Date.parse("2026-12-05T12:00+08:00");
+  const day = "2026-12-05";
+  const sample = (
+    code: number,
+    uv: number | null,
+    temp: number,
+    rain: number,
+    h = "12:00",
+  ) => {
+    const at = day + "T" + h;
+    return conditions(
+      "今天天气怎么样",
+      {
+        latitude: 20.024,
+        longitude: 110.15,
+        timezone: "Asia/Shanghai",
+        updated: new Date(Date.parse(at + "+08:00")).toISOString(),
+        daily: {
+          time: [day],
+          sunrise: [day + "T06:30"],
+          sunset: [day + "T18:00"],
+        },
+        hourly: {
+          time: [at],
+          temperature_2m: [temp],
+          precipitation_probability: [rain],
+          cloud_cover: [code === 0 ? 0 : 94],
+          visibility: [10000],
+          weather_code: [code],
+          uv_index: [uv],
+          wind_speed_10m: [5],
+        },
+      },
+      h === "12:00" ? now : Date.parse(at + "+08:00"),
+    ).text;
+  };
+  assert.match(sample(0, 6, 31, 0), /晴到少云.*预计18:00日落/);
+  assert.match(sample(3, 1, 24, 5), /偏低.*光线柔和.*舒适/);
+  assert.doesNotMatch(sample(3, null, 31, 5), /紫外线|舒适/);
+  assert.match(sample(61, 1, 24, 90), /先安排室内/);
+  assert.doesNotMatch(sample(0, 0, 24, 0, "21:00"), /晴到少云|偏低/);
 });

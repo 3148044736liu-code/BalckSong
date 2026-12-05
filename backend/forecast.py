@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
-URL = "https://api.open-meteo.com/v1/forecast?latitude=20.02&longitude=110.15&hourly=temperature_2m,cloud_cover,precipitation_probability,visibility,wind_speed_10m&daily=sunrise,sunset&timezone=Asia%2FShanghai&forecast_days=2"
+URL = "https://api.open-meteo.com/v1/forecast?latitude=20.02&longitude=110.15&hourly=temperature_2m,cloud_cover,precipitation_probability,visibility,wind_speed_10m,uv_index,weather_code&daily=sunrise,sunset&timezone=Asia%2FShanghai&forecast_days=2"
 
 
 def update(target):

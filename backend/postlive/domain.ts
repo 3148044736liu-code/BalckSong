@@ -209,7 +209,8 @@ export function questions(
         /[?？]|吗|么|多少|几[点人位个]|能不能|可不可以|有没有|怎么|哪里|哪儿|价格|预约|停车/.test(
           content,
         ) ||
-        (e.payload.intent && !["互动", "咨询"].includes(e.payload.intent))
+        (e.payload.intent &&
+          !["互动", "问候", "咨询"].includes(e.payload.intent))
       )
     )
       continue;

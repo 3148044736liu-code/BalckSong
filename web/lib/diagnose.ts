@@ -21,7 +21,11 @@ export function diagnose(events: EventRow[], now: number) {
     ?.payload.content;
   const topics = new Map<string, number>();
   for (const e of recent) {
-    if (e.kind !== "chat" || e.answered || e.payload.intent === "互动")
+    if (
+      e.kind !== "chat" ||
+      e.answered ||
+      ["互动", "问候"].includes(e.payload.intent)
+    )
       continue;
     const type = e.payload.intent;
     topics.set(type, (topics.get(type) ?? 0) + 1);

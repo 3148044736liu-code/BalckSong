@@ -43,6 +43,7 @@ export type Entry = {
     nickname: string;
     method?: "manual" | "vosk";
     intent: string;
+    scene?: string;
     intents?: string[];
     state?: string;
     voiceRoute?: string;

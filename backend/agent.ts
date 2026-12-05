@@ -51,7 +51,10 @@ export const questions = [
   "您更喜欢哪种口味？",
 ];
 const rules: [string, RegExp][] = [
-  ["服务反馈", /服务很差|服务态度差|体验不好|很不满意/],
+  [
+    "服务反馈",
+    /服务很差|服务态度差|态度太差|体验不好|很不满意|服务太差|等了.{0,8}(小时|还没)|宰客|坑人|踩雷|避雷|被坑|太失望|不卫生|吃出异物/,
+  ],
   [
     "售后",
     /投诉|差评|退不了|无法退款|没到账|退款进度|订单状态|退不掉|我要退款|不给退|核销不了|订单.*问题/,
@@ -75,7 +78,7 @@ const rules: [string, RegExp][] = [
   ],
   [
     "天气",
-    /天气|下雨|降雨|温度|气温|多少度|几度|风力|刮风|能见度|今天一定能看到/,
+    /天气|下雨|降雨|温度|气温|多少度|几度|风力|刮风|能见度|晒不晒|紫外线|阴天|晴天|凉快|太阳大|太阳好|今天一定能看到/,
   ],
   ["日出日落", /日出|日落|夕阳|落日|晚霞|火烧云|朝霞/],
   ["鱼市", /鱼市|买鱼|渔船|来船|靠岸|流水/],
@@ -186,7 +189,7 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
       r.spec?.aliases.some((a: string) => q.includes(a)),
   );
   const pointing =
-    /最低价|底价|最便宜|第[一二三123]款|多少钱|啥价|价格|几人|多少人|里面|有什么|有啥|包含|哪些菜|口味|味道|辣不辣|能退|能用|够吃|锅底|这个|那款|第[一二三123]个|前者|后者/.test(
+    /最低价|底价|最便宜|第[一二三123]款|多少钱|啥价|价格|几人|多少人|里面|有什么|有啥|包含|哪些菜|口味|味道|辣不辣|能退|能用|够吃|锅底|这个|那款|第[一二三123]个|前者|后者|后面那款|前面那款/.test(
       q,
     );
   const servingFollowup =
@@ -287,7 +290,12 @@ export function analyze(
   w?: Weather,
   now = Date.now(),
 ) {
-  const q = (text + (context.weather ?? ""))
+  const q = (
+    text.replace(
+      /(?:先)?(?:不聊|不说|不问)(?:日落|天气|晚霞|套餐|价格)了?[，,。]?/g,
+      "",
+    ) + (context.weather ?? "")
+  )
     .normalize("NFKC")
     .replace(/\s/g, "");
   const blocked = unsafe.test(q) || /^(.)\1{5,}$/u.test(q);
@@ -318,6 +326,20 @@ export function analyze(
     !found.includes("套餐")
   )
     found.push("套餐");
+  const hello =
+    /^(?:(?:大家|主播|老板)好|(?:主播|大家|老板|朋友们)?(?:你好|您好|好呀|好哇|早上好|晚上好|下午好|中午好|早安|晚安)|哈[啰喽罗囉]|hello|hi|嗨|来了|来啦|第一次来)[呀啊哦哈啦！!。~～👋]*$/iu.test(
+      q,
+    );
+  if (hello) {
+    found.length = 0;
+    found.push("问候");
+  }
+  if (
+    context.complaint &&
+    !hello &&
+    !found.some((x) => ["口味反馈", "售后", "服务反馈"].includes(x))
+  )
+    found.unshift("服务反馈");
   const silent =
     blocked ||
     /^(晚霞|风景|日落|这里|海边)(真|好|太|很)?(美|漂亮|好看)[啊呀！!]*$/.test(
@@ -335,16 +357,62 @@ export function analyze(
     )
   )
     tags.add("咨询");
+  if (
+    !tags.size &&
+    !silent &&
+    /[\u4e00-\u9fff]{2,}/.test(q) &&
+    !/^(哈哈|谢谢|好看|真漂亮|好的|路过|赞|好棒|收到|嗯嗯|支持)[呀啊哦哈！!。]*$/.test(
+      q,
+    )
+  )
+    tags.add("咨询");
   if (!tags.size) tags.add("互动");
   const intents = [...tags],
     intent = intents[0];
   const has = (...names: string[]) => names.some((x) => tags.has(x));
+  const scene =
+    has("服务反馈", "口味反馈") ||
+    (has("售后") && !/^.{0,4}订单状态[?？吗呢]*$/.test(q))
+      ? "负面反馈"
+      : intent === "问候"
+        ? "问候"
+        : has(
+              "天气",
+              "日出日落",
+              "环境",
+              "潮汐",
+              "鱼市",
+              "村庄",
+              "交通",
+              "停车",
+            )
+          ? "天气环境"
+          : intent === "互动"
+            ? "互动"
+            : has(
+                  "套餐",
+                  "价格",
+                  "商品",
+                  "购买意向",
+                  "预约",
+                  "到店",
+                  "口味",
+                  "人数",
+                  "使用规则",
+                  "库存",
+                  "门店信息",
+                  "房型",
+                  "营业时间",
+                  "地址",
+                )
+              ? "意向客户"
+              : "一般咨询";
   const high = has("购买意向", "预约", "到店", "库存");
   const priority = has("售后", "饮食安全", "口味反馈", "服务反馈")
     ? "P0"
     : high
       ? "P1"
-      : intent === "互动"
+      : intent === "互动" || intent === "问候"
         ? "P3"
         : "P2";
   const parts: string[] = [],
@@ -406,6 +474,10 @@ export function analyze(
       } else ask("您看的几号链接呀？");
       parts.push("到手价看商品页，我这边没有更低价的比价依据。");
       if (r) need("比价依据");
+      return;
+    }
+    if (needs(q).deltaParty !== undefined && !sizes.length) {
+      ask("加减人数后，一共是几位呀？我按总人数和预算帮您看。");
       return;
     }
     if (ambiguous) {
@@ -501,13 +573,71 @@ export function analyze(
             cite(rule);
             parts.push(rule.detail.split(/[，；。]/)[0] + "。");
           }
-        } else parts.push("按您给的人数和条件，目前没有能直接配好的套餐组合。");
+        } else {
+          const prior = menus.find(
+            (r) =>
+              context.candidates?.includes(r.id) &&
+              (!tables ||
+                (r.spec.people[0] <= Math.floor(n / tables) &&
+                  r.spec.people.at(-1) >= Math.ceil(n / tables))),
+          );
+          if (prior && tables && tables * Number(prior.price) > cap) {
+            cite(prior);
+            parts.push(
+              "原来每桌一份" +
+                prior.spec.link +
+                "号，" +
+                tables +
+                "份共" +
+                tables * Number(prior.price) +
+                "元，超过现在" +
+                cap +
+                "元的总预算。",
+            );
+          } else
+            parts.push("按您给的人数和预算，目前没有能直接配好的套餐组合。");
+        }
         parts.push(
           tables
             ? "座位和分桌用券还得跟门店确认。"
             : "您准备分几桌？我帮您跟门店确认座位和用券安排。",
         );
         need("分桌与用券安排");
+        return;
+      }
+    }
+    if (
+      !matches.length &&
+      recommend &&
+      preference &&
+      sizes.length === 1 &&
+      Number.isFinite(cap)
+    ) {
+      const choices = valid
+        .filter(
+          (r) =>
+            r.category === "套餐" &&
+            r.price != null &&
+            Number(r.price) <= cap &&
+            r.spec?.people?.[0] <= sizes[0] &&
+            r.spec.people.at(-1) >= sizes[0],
+        )
+        .sort((a, b) => Number(a.price) - Number(b.price));
+      if (choices.length) {
+        const alt = choices[0];
+        cite(alt);
+        parts.push(
+          sizes[0] +
+            "位、总预算" +
+            cap +
+            "元，当前没有同时符合这个人数、预算和" +
+            preference +
+            "口味的套餐。" +
+            alt.name +
+            "是" +
+            Number(alt.price) +
+            "元，愿意换个口味吗？",
+        );
         return;
       }
     }
@@ -758,7 +888,15 @@ export function analyze(
       parts.push(followup);
     }
   }
-  if (blocked || intent === "互动")
+  if (hello && !blocked)
+    parts.push(
+      [
+        "欢迎来到直播间，想了解什么尽管问。",
+        "你好呀，今天想看看哪道菜？",
+        "很高兴见到您，想问套餐或海边天气都可以。",
+      ][parseInt(hash(context.greetingSeed ?? text).slice(0, 6), 16) % 3],
+    );
+  else if (blocked || intent === "互动")
     parts.push(blocked ? "建议略过这条消息。" : "谢谢你来直播间！");
   else if (has("口味反馈") && !has("售后", "饮食安全")) {
     parts.push(feedback(q));
@@ -807,8 +945,20 @@ export function analyze(
     );
     need("订单售后");
   } else if (has("服务反馈")) {
+    const dish =
+      matches.length === 1 && links.includes(matches[0].spec?.link)
+        ? matches[0]
+        : undefined;
+    if (dish) cite(dish);
+    refs.push(policyVersion + " · 服务反馈");
     parts.push(
-      "亲，很抱歉让您有这样的体验。方便在平台私信里说说当时遇到了什么吗？我们想听听具体情况，跟门店一起处理。",
+      dish && context.complaint
+        ? "您说的是" +
+            dish.name.replace(/\s*｜\s*/, "") +
+            "，谢谢您补充。很抱歉让您吃得不满意，方便在平台私信店铺说说当时的情况吗？我们请门店跟进。"
+        : context.complaint
+          ? "您刚才说的情况我听到了，可以在平台私信店铺，告诉我们是哪道菜和遇到的问题，让门店接着跟进。"
+          : "亲，很抱歉让您有这样的体验。方便在平台私信里说说当时遇到了什么吗？我们想听听具体情况，跟门店一起处理。",
     );
     need("门店跟进反馈");
   } else if (has("饮食安全")) {
@@ -974,6 +1124,9 @@ export function analyze(
       ...context,
       tables: needs(q).tables ?? context.tables,
       party: sizes.length === 1 ? sizes[0] : context.party,
+      perTable: needs(q).perTable ?? context.perTable,
+      budget: Number.isFinite(cap) ? cap : undefined,
+      flavor: preference,
       hearty,
     },
     valid,
@@ -995,6 +1148,15 @@ export function analyze(
   ]);
   return {
     intent,
+    scene,
+    constraints: {
+      party: sizes.length === 1 ? sizes[0] : undefined,
+      tables: needs(q).tables ?? context.tables,
+      perTable: needs(q).perTable ?? context.perTable,
+      budget: Number.isFinite(cap) ? cap : undefined,
+      flavor: preference,
+      hearty,
+    },
     intents,
     priority,
     status,

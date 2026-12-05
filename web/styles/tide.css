@@ -822,3 +822,33 @@ nav button[aria-current] {
     gap: 8px;
   }
 }
+/* Keep the alert readable against both the default and selected chat row. */
+.messages .message[data-negative="true"]:not([data-handled="true"]),
+.prompt .quoted[data-negative="true"] {
+  border-color: #d97978;
+  background: #fff6f5;
+  box-shadow:
+    inset 3px 0 0 #b42328,
+    0 0 0 1px #dc898755,
+    0 0 9px #b423281b;
+}
+.messages
+  .message[data-negative="true"][aria-pressed="true"]:not(
+    [data-handled="true"]
+  ) {
+  background: #ffe9e6;
+  box-shadow:
+    inset 4px 0 0 #a31d23,
+    0 0 0 2px #c74b50;
+}
+.messages .message em[data-negative="true"],
+.prompt .quoted em[data-negative="true"] {
+  color: #8b1821;
+  background: #ffe1df;
+  font-weight: 700;
+  border: 1px solid #e5a4a6;
+}
+.messages .message:focus-visible {
+  outline: 2px solid #174f9b;
+  outline-offset: 2px;
+}

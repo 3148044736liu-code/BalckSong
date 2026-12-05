@@ -130,7 +130,7 @@ export async function buildReport(c: PoolClient, session: string) {
         }
         waiting.clear();
         previous = comment;
-        if (p.intent === "互动") continue;
+        if (p.intent === "互动" || p.intent === "问候") continue;
         questions++;
         if (group) group.questions++;
         increment(intents, p.intent);

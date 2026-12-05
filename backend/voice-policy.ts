@@ -1,8 +1,11 @@
 // Shared rules govern spoken suggestions. Prices and source documents retain their original units.
-export const policyVersion = "直播服务话术 v1";
+export const policyVersion = "直播服务话术 v2";
 export const servicePolicy = {
   口味反馈:
     "先听取感受。亲历体验先致歉，转述先回应顾虑。询问具体菜品或口味，邀请通过平台私信联系门店。",
+  天气环境:
+    "只用对应日期与地点的有效预报。晴朗可提看海拍照，云多可提柔光。紫外线和凉爽程度必须分别有指数、气温依据。",
+  问候: "纯问候使用本地欢迎语，带具体咨询时优先回答问题。",
   订单问题:
     "退款失败和订单纠纷由平台订单渠道承接，避免公开收集个人信息或承诺退款结果。",
   报价: "只引用当前有效的具体商品。没有比价依据时不宣称全网最低、史上最低或绝对最划算。",
@@ -190,6 +193,8 @@ export function addressViewer(
   )
     return line;
   line = line.replace(/^(当然可以说|当然可以)，亲。/, "$1。");
-  if (/^(亲|您好)[，。！]/.test(line)) return name + line;
+  if (/^(亲|您好|你好呀)[，。！]/.test(line)) return name + line;
+  if (line.startsWith("欢迎来到直播间"))
+    return "欢迎" + name + "来到直播间" + line.slice("欢迎来到直播间".length);
   return name + (followup ? "，" : "您好，") + line;
 }

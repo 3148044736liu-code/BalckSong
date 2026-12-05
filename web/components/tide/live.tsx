@@ -139,6 +139,7 @@ export function Live({
     .filter(
       (i) =>
         questions[i][2] !== "互动" &&
+        w?.messages[i].payload.scene !== "问候" &&
         !answered.includes(i) &&
         !w?.messages[i].payload.ignored &&
         first(i),
@@ -428,10 +429,18 @@ export function Live({
           <div className="messages">
             {ids.map((i) => {
               const [name, text, kind, time] = questions[i];
+              const scene = w?.messages[i].payload.scene;
+              const negative = scene === "负面反馈";
               return (
                 <button
                   key={w?.messages[i].event_id ?? i}
                   className="message"
+                  data-negative={negative || undefined}
+                  data-handled={
+                    answered.includes(i) ||
+                    w?.messages[i].payload.ignored ||
+                    undefined
+                  }
                   aria-pressed={selected === i}
                   onClick={() => choose(i)}
                 >
@@ -439,12 +448,18 @@ export function Live({
                   <span className="content">
                     <span className="row">
                       <b>{name}</b>
-                      <em data-kind={kind}>
+                      <em
+                        data-kind={kind}
+                        data-negative={negative || undefined}
+                      >
                         {answered.includes(i)
                           ? "已回答"
                           : w?.messages[i].payload.ignored
                             ? "已忽略"
-                            : [w?.messages[i].payload.priority, kind].join(" ")}
+                            : [
+                                w?.messages[i].payload.priority,
+                                scene ?? kind,
+                              ].join(" ")}
                         {(w?.messages[i].payload.count ?? 0) > 1
                           ? " ×" + w?.messages[i].payload.count
                           : ""}
@@ -487,11 +502,21 @@ export function Live({
             )}
             {question ? (
               <>
-                <div className="quoted">
+                <div
+                  className="quoted"
+                  data-negative={record?.scene === "负面反馈" || undefined}
+                >
                   <div className="row">
                     <RiChatQuoteLine size={17} />
                     {question[0]}
-                    <em data-kind={question[2]}>{question[2]}</em>
+                    <em
+                      data-kind={question[2]}
+                      data-negative={record?.scene === "负面反馈" || undefined}
+                    >
+                      {record?.scene === "负面反馈"
+                        ? "负面反馈 · 主播请关注"
+                        : (record?.scene ?? question[2])}
+                    </em>
                   </div>
                   <p>{question[1]}</p>
                   {record?.context?.previous ? (
@@ -634,8 +659,7 @@ export function Live({
                         {!done &&
                           !record.ignored &&
                           w.data.options?.ai &&
-                          (["P1", "P2"].includes(record.priority) ||
-                            record.intent === "口味反馈") && (
+                          record.priority !== "P3" && (
                             <Button
                               size="small"
                               variant="secondary"

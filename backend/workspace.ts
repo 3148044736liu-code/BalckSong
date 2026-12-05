@@ -118,14 +118,40 @@ async function viewerContext(
     AND payload->>'viewer'=$2 AND received >= $4::timestamptz-interval '10 minutes' AND received < $4::timestamptz+interval '1 millisecond'
     AND occurred BETWEEN $3::timestamptz-interval '10 minutes' AND $3
     AND ($5::bigint IS NULL OR seq<$5) AND NOT coalesce((payload->>'ignored')::boolean,false)
-    AND coalesce(payload->>'intent','')<>'互动' ORDER BY occurred DESC,seq DESC LIMIT 6`,
+    AND coalesce(payload->>'intent','') NOT IN ('互动','问候') ORDER BY occurred DESC,seq DESC LIMIT 6`,
     [session, viewer, occurred, received, seq],
   );
-  return dialogue(
+  const slots: Context = dialogue(
     content,
     rows,
     k.options.merchant ? k.items.filter((r) => r.valid) : [],
   );
+  const chain = [];
+  for (const { payload } of rows) {
+    if (payload.blocked) break;
+    const original = String(payload.content).slice(0, 180);
+    chain.unshift(
+      original.replace(/\d{7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[隐去]"),
+    );
+    if (/换个话题|重新开始|不说这个|不聊.{0,6}了/.test(original)) break;
+  }
+  if (!/换个话题|重新开始|不说这个|不聊.{0,6}了/.test(content))
+    slots.turns = chain;
+  const latest = rows[0]?.payload;
+  if (
+    latest &&
+    (latest.scene === "负面反馈" ||
+      ["服务反馈", "口味反馈", "售后"].includes(latest.intent)) &&
+    /就是|那道|那份|这道|那天|上周|昨天.*吃|到店吃|私信|客服|处理|解决|态度|确实|怎么联系|联系谁|谁管|没人管|有结果|核实了/.test(
+      content,
+    ) &&
+    !/换个话题|不说这个|想买|推荐|多少钱|天气|日落/.test(content)
+  ) {
+    slots.complaint = true;
+    slots.previous = rows[0].event_id;
+    slots.trail = [rows[0].event_id];
+  }
+  return slots;
 }
 async function chat(
   c: PoolClient,
@@ -152,6 +178,7 @@ async function chat(
       null,
       k,
     )),
+    greetingSeed: event.event_id,
     stage: recent.find((r) => r.kind === "stage")?.payload.stage ?? s.stage,
     online: recent.find((r) => r.kind === "room")?.payload.online,
     speech: recent.find((r) => r.kind === "speech")?.event_id,
@@ -191,9 +218,7 @@ async function chat(
       : event.event_id;
   const duplicate = group !== event.event_id;
   const state =
-    k.options.ai &&
-    answer.priority !== "P3" &&
-    (answer.priority !== "P0" || answer.intent === "口味反馈")
+    k.options.ai && answer.priority !== "P3" && !answer.blocked
       ? "queued"
       : "rules";
   const groupStart = duplicate ? same!.payload.groupStart : Date.now();
@@ -201,7 +226,7 @@ async function chat(
     nickname,
     content,
     viewer,
-    dialogueVersion: 2,
+    dialogueVersion: 3,
     context,
     ...answer,
     baseKey: answer.groupKey,
@@ -212,11 +237,13 @@ async function chat(
     skipReason:
       state === "queued"
         ? null
-        : !k.options.ai
-          ? "账号未开启豆包"
-          : answer.priority === "P3"
-            ? "互动或已过滤"
-            : "敏感咨询直接转人工",
+        : answer.scene === "问候"
+          ? "问候模板"
+          : !k.options.ai
+            ? "账号未开启豆包"
+            : answer.priority === "P3"
+              ? "互动或已过滤"
+              : "敏感咨询直接转人工",
   };
 }
 
@@ -638,9 +665,8 @@ async function mutate(
         check(
           k.options.ai &&
             answer.priority !== "P3" &&
-            (answer.priority !== "P0" || answer.intent === "口味反馈") &&
-            (!["queued", "running"].includes(row.payload.state) ||
-              Date.now() - row.payload.groupStart > 12000),
+            !answer.blocked &&
+            !["queued", "running"].includes(row.payload.state),
           "请检查模型开关和问题状态",
         );
         patch = {
@@ -834,7 +860,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     for (const event of events) {
       if (event.kind !== "chat") continue;
       let p = event.payload;
-      if (p.dialogueVersion !== 2 && !event.answered && !p.ignored) {
+      if (p.dialogueVersion !== 3 && !event.answered && !p.ignored) {
         const { stage, online, speech } = p.context ?? {};
         const context = {
           stage,
@@ -855,7 +881,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
         const patch = {
           ...fresh,
           context,
-          dialogueVersion: 2,
+          dialogueVersion: 3,
           version,
           baseKey: fresh.groupKey,
           group: event.event_id,
@@ -869,7 +895,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
           evidenceDraft: null,
         };
         const updated = await c.query(
-          "UPDATE events SET payload=payload||$2::jsonb WHERE seq=$1 AND NOT answered AND NOT coalesce((payload->>'ignored')::boolean,false) AND (payload->>'dialogueVersion') IS DISTINCT FROM '2' RETURNING payload",
+          "UPDATE events SET payload=payload||$2::jsonb WHERE seq=$1 AND NOT answered AND NOT coalesce((payload->>'ignored')::boolean,false) AND (payload->>'dialogueVersion') IS DISTINCT FROM '3' RETURNING payload",
           [event.seq, patch],
         );
         if (updated.rowCount) event.payload = p = updated.rows[0].payload;
@@ -897,11 +923,6 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
             topic: fresh.topic,
           };
       }
-      if (
-        ["queued", "running"].includes(event.payload.state) &&
-        Date.now() - p.groupStart > 12000
-      )
-        event.payload.state = "failed";
     }
   }
   const groups = new Map<string, pg.QueryResultRow[]>();
@@ -922,9 +943,9 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       : null;
     for (const row of rows) {
       if (
-        row.payload.dialogueVersion === 2 &&
+        row.payload.dialogueVersion >= 2 &&
         !row.payload.blocked &&
-        row.payload.priority !== "P3"
+        (row.payload.priority !== "P3" || row.payload.scene === "问候")
       ) {
         row.payload.reply = addressViewer(
           row.payload.reply,
@@ -939,6 +960,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       }
       row.payload.hasViewer = !!row.payload.viewer;
       delete row.payload.viewer;
+      if (row.payload.context) delete row.payload.context.turns;
       row.payload.count = rows.length;
       row.payload.people = people;
       if (

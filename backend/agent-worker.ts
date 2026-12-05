@@ -1,3 +1,4 @@
+import { sceneInput } from "./scene-reply.ts";
 import { db, knowledge, suggestion } from "./workspace.ts";
 import { complete, model, promptVersion } from "./doubao.ts";
 import { setTimeout as delay } from "node:timers/promises";
@@ -5,22 +6,6 @@ import { bindings } from "./bindings.ts";
 import { pathToFileURL } from "node:url";
 import type { QueryResultRow } from "pg";
 
-const cache = new Map<
-  string,
-  { until: number; request: ReturnType<typeof complete> }
->();
-let failures = 0,
-  cooldown = 0;
-function shared(key: string, fn: () => ReturnType<typeof complete>) {
-  const now = Date.now();
-  for (const [id, row] of cache) if (row.until < now) cache.delete(id);
-  const hit = cache.get(key);
-  if (hit) return { request: hit.request, cached: true };
-  if (cooldown > now) throw Error("cooldown");
-  const request = fn();
-  cache.set(key, { until: now + 30000, request });
-  return { request, cached: false };
-}
 async function load(owner: string) {
   const c = await db.connect();
   try {
@@ -37,88 +22,55 @@ async function run(row: QueryResultRow) {
     k.version !== p.version ||
     row.ended ||
     row.answered ||
-    p.ignored ||
-    Date.now() - p.groupStart >= 30000
+    p.ignored
   )
     return {
       state: "rules",
       voiceRoute: "规则建议",
-      skipReason: "配置或场次已变化，或问题已过实时窗口",
+      skipReason: "配置或场次已变化，或弹幕已处理",
     };
-  const facts = k.options.merchant
-    ? k.items
-        .filter(
-          (r) =>
-            r.valid && ["门店信息", "使用规则", "环境"].includes(r.category),
-        )
-        .map((r) => r.name)
-    : [];
-  const key = JSON.stringify([
-    row.owner,
-    row.session_id,
-    p.version,
-    p.group,
-    p.baseKey,
+  const selected = suggestion(k, p.content, p.context);
+  const packet = sceneInput(p.content, selected, p.context, k.items, k.options);
+  const response = await complete(
     p.content,
+    selected.brief,
+    [],
+    fetch,
     p.contextNote,
-  ]);
-  const { request, cached } = shared(key, () =>
-    complete(
-      p.content,
-      p.brief,
-      facts,
-      fetch,
-      p.contextNote,
-      p.intent === "口味反馈",
-    ),
+    false,
+    packet,
   );
-  const { choice, reply, usage, route } = await request;
-  failures = 0;
-  // Re-resolve from server data. The model cannot supply a price, a link or an unrestricted answer.
-  const result = suggestion(k, p.content, p.context, choice);
-  const safe =
-    p.intent !== "咨询" ||
-    p.status === "可直接答" ||
-    p.status === "需追问" ||
-    p.priority === "P0" ||
-    p.status === "需实时查询" ||
-    p.ids.length > 0;
-  const selected = safe ? suggestion(k, p.content, p.context) : result;
-  if (!safe && choice.intents.length && choice.intents[0] !== "互动")
-    selected.intent = choice.intents[0];
-  if (!safe && choice.fact && p.intent === "咨询" && !result.ids.length) {
-    const r = k.items.find((item) => item.name === choice.fact && item.valid);
-    if (r && !/元|折|库存|余位|\d{7}/.test(r.detail)) {
-      selected.reply = selected.brief = r.detail;
-      selected.ids = [r.id];
-      selected.reference = r.name + " · 商家确认 · " + r.updated.toISOString();
-      selected.status = "可直接答";
-      selected.missing = [];
-    }
-  }
+  const scene = "scene" in response ? response.scene : selected.scene;
+  const negative = scene === "负面反馈";
   const evidenceDraft = selected.brief;
-  const usable = reply && evidenceDraft === p.brief && p.brief.length <= 650;
-  if (usable) selected.reply = selected.brief = reply;
-  if (
-    selected.status === "可直接答" &&
-    !selected.followup &&
-    ["商品", "套餐", "人数", "预约"].includes(selected.intent)
-  )
-    selected.followup = result.followup;
+  const reply =
+    negative &&
+    response.route.includes("采用核实") &&
+    selected.scene !== "负面反馈"
+      ? "很抱歉让您有这样的体验。可以在平台私信店铺，说说当时遇到了什么，我们帮您跟进。"
+      : response.reply;
   return {
     ...selected,
-    intents: [
-      ...new Set([
-        ...selected.intents,
-        ...choice.intents.filter((x) => x !== "互动" && x !== "咨询"),
-      ]),
-    ],
-    choice,
+    scene,
+    priority: negative ? "P0" : selected.priority,
+    reference:
+      negative && !selected.reference
+        ? selected.policyVersion + " · 服务反馈"
+        : selected.reference,
+    missing:
+      negative && !selected.missing.length
+        ? ["门店跟进反馈"]
+        : selected.missing,
+    status: negative ? "需人工核实" : selected.status,
+    intents: [...new Set([...selected.intents, ...response.choice.intents])],
+    choice: response.choice,
+    reply,
+    brief: reply,
     evidenceDraft,
-    voiceRoute: usable ? route : "豆包分类 · 采用资料原话",
+    voiceRoute: response.route,
     skipReason: null,
     state: "ready",
-    usage: cached ? { model, promptVersion, cached: true } : usage,
+    usage: response.usage,
   };
 }
 
@@ -142,10 +94,6 @@ export async function step() {
     if (row.recovered) throw Error("expired");
     patch = await run(row);
   } catch (error) {
-    if (++failures >= 3) {
-      cooldown = Date.now() + 20000;
-      failures = 0;
-    }
     patch = {
       state: "failed",
       voiceRoute: "规则建议",
