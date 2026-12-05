@@ -209,7 +209,10 @@ export function Live({
     joining: "正在连接房间",
     offline: "已断开，重连次数已用完",
     error: "数据源异常",
-    closed: "直播已结束",
+    closed:
+      w?.messages.length || w?.metrics.length
+        ? "直播已结束或连接已关闭"
+        : "未开播或已下播",
     stopped: "数据源已停止",
     reconnecting: "重连中",
     connecting: "连接中",
@@ -522,7 +525,9 @@ export function Live({
                     ? "点击「推送模拟弹幕」查看六组弹幕和在线人数样例。"
                     : session?.mode === "manual"
                       ? "点击「实时弹幕」旁的「识别弹幕」，共享本机窗口并框选弹幕区。每次识别一帧，核对后提交。"
-                      : "仅显示授权流事件。请在本场记录中核对连接状态。"}{" "}
+                      : streamState?.payload.status === "closed"
+                        ? "请结束本场记录。确认抖音已开播后，在直播间管理中重新连接。"
+                        : "仅显示授权流事件。请在本场记录中核对连接状态。"}{" "}
                 </p>
               </Card>
             </>
