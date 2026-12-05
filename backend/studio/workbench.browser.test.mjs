@@ -99,7 +99,7 @@ if(process.argv[2]==="fixture") {
     await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
     const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
     await draft.getByRole("tooltip").waitFor();
-    await desk.getByRole("button",{name:"直播间管理",exact:true}).last().click();
+    await desk.getByRole("button",{name:"场次列表",exact:true}).last().click();
     await desk.getByRole("heading",{name:"商家直播间",exact:true}).waitFor();
     assert.equal(await desk.getByText("共享商家工作台",{exact:true}).count(),0);
     assert.equal(await desk.getByText("数据来源",{exact:true}).count(),0);

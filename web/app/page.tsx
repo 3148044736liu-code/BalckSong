@@ -1,5 +1,7 @@
 "use client";
+import {useRef} from "react";
 import { PostliveReview } from "@/components/tide/postlive-review";
+import { ConnectionStrip, asrLight, type Light } from "@/components/tide/connection-strip";
 import { ContinuousRecorder } from "@/components/tide/continuous-recorder";
 import { ForecastPanel } from "@/components/tide/forecast";
 import { Archive, FollowUp } from "@/components/tide/archive";
@@ -7,7 +9,7 @@ import type { NextPlan } from "@/lib/workspace";
 import { Rooms, Timeline } from "@/components/tide/rooms";
 import { Library } from "@/components/tide/library";
 import { useWorkspace, modes, date } from "@/lib/workspace";
-import { RiVideoAddLine, RiBookOpenLine } from "@remixicon/react";
+import { RiBookOpenLine } from "@remixicon/react";
 import { ProductLogo, AppearancePicker } from "@/components/tide/brand";
 import { useState, useEffect } from "react";
 import {
@@ -28,16 +30,18 @@ import { stages, sessionTitle } from "@/lib/demo";
 import { Assistant } from "@/components/tide/assistant";
 import { useWorkspaceMotion } from "@/lib/use-workspace-motion";
 import { useDanmaku } from "@/lib/use-danmaku";
+import { WorkspaceSettings } from "@/components/tide/workspace-settings";
 import { Live } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
 
 const tabs = [
-  ["播前策划", RiCalendarScheduleLine],
-  ["直播工作台", RiLiveLine],
-  ["播后复盘", RiBarChartBoxLine],
-  ["直播间管理", RiVideoAddLine],
-  ["商家知识库", RiBookOpenLine],
+  ["rooms", "直播工作台", RiLiveLine],
+  ["plan", "播前策划", RiCalendarScheduleLine],
+  ["review", "播后复盘", RiBarChartBoxLine],
+  ["library", "商家知识库", RiBookOpenLine],
 ] as const;
+
+type Page = typeof tabs[number][0] | "live" | "settings" | "demo" | "demoReview" | "demoPlan";
 
 export default function Home() {
   const feed = useDanmaku();
@@ -47,13 +51,6 @@ export default function Home() {
     session: string;
     id: string;
   }>();
-  useEffect(() => {
-    if (location.hash === "#postlive") {
-      document
-        .getElementById("postlive-recorder")
-        ?.scrollIntoView({ block: "start" });
-    }
-  }, [w.data.workspace]);
   const current = w.session && !w.session.ended ? w.session : null;
   const [archiveId, chooseArchive] = useState("");
   const [liveLog, showLiveLog] = useState(false);
@@ -61,41 +58,50 @@ export default function Home() {
   const archive = archives.find((s) => s.id === archiveId) ?? archives[0];
   const [draft, editDraft] = useState<NextPlan>();
   const plan = draft ?? w.data.plan;
-  const [samplePlan, showSample] = useState(false);
   const [prepared, prepare] = useState<{
     room: string;
     title: string;
     key: string;
   }>();
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState<Page>("rooms");
+  const [mic,setMic]=useState<Light>({tone:"idle",state:"未启用",detail:"当前浏览器尚未启用麦克风。"});
+  const arrived=useRef<string|null>(null);
+  useEffect(()=>{
+    if(page==="rooms" && current?.mode==="dyhub" && arrived.current!==current.id){
+      arrived.current=current.id;choose(0);setPage("live");
+    }
+  },[page,current?.id]);
+  const demo = page === "demo" || page === "demoReview" || page === "demoPlan";
   const pageMotion = useWorkspaceMotion(page);
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
   const [collapsed, collapse] = useState(false);
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("view") === "forecast") {
-      setPage(0);
+      setPage("plan");
       collapse(false);
     }
   }, []);
   const [selected, choose] = useState<number | null>(0);
   const [stage, select] = useState(2);
+  const [demoSelected, chooseDemo] = useState<number | null>(0);
   function enter() {
     feed.stop();
     choose(0);
-    setPage(1);
+    setPage("live");
   }
-  async function navigate(next: number) {
+  function navigate(next: Page) {
+    if (page === "demo" && next !== page && feed.running) feed.stop();
     showLiveLog(false);
-    if (next === 1 && w.active && w.active.id !== current?.id) {
-      if (await w.act("read")) enter();
-      return;
-    }
     setPage(next);
   }
+  // A paired client can finish a session while the merchant has the live view open.
+  useEffect(() => {
+    if (page === "live" && !current) setPage("rooms");
+  }, [page, current?.id]);
   function showArchive(id: string) {
     chooseArchive(id);
-    navigate(2);
+    navigate("review");
   }
   async function savePlan(start: boolean) {
     if (!plan) return;
@@ -120,42 +126,38 @@ export default function Home() {
         title: plan.title.trim(),
         key: crypto.randomUUID(),
       });
-      navigate(3);
+      navigate("rooms");
     }
   }
-  const source =
-    page === 2
-      ? liveLog
-        ? current
-        : (archive ?? current)
-      : page === 1
-        ? current
-        : plan?.source;
-  if((w.data.access==="locked" && page!==0) || (!w.data.workspace && w.error && page!==0)) return <section className="panel room-login">
+  const activeTab = page === "live" ? "rooms" : page;
+  const heading = tabs.find(([key]) => key === activeTab)?.[1] ??
+    (page === "settings" ? "直播间设置" : "演示模式");
+  const source = page === "review" ? (liveLog ? current : archive ?? current) :
+    page === "live" ? current : page === "plan" ? plan?.source : null;
+  if((w.data.access==="locked" && page!=="plan") || (!w.data.workspace && w.error && page!=="plan")) return <section className="panel room-login">
     <ProductLogo/><h1>荣山寮商家工作台</h1>
     <p>在采集电脑点击助手的「打开工作台」。其他电脑首次使用时，打开助手复制的登录链接即可。</p>
     {w.error && <p role="alert">{w.error}</p>}
     <a href="/tide-copilot/TideCapture-1.3.0-win-x64.zip" download>下载 Windows 采集助手</a>
     <Button variant="secondary" size="small" onClick={()=>w.act("open")}>检查登录状态</Button>
   </section>;
-  const waitingForRoom=w.data.singleStore && !current && page===1;
   return (
     <div className="workspace" data-compact={collapsed}>
       <nav aria-label="主导航">
         <div className="brand" title="聊一寮"><ProductLogo /></div>
-        {tabs.map(([label, Icon], i) => (
+        {tabs.map(([key, label, Icon]) => (
           <button
             key={label}
             title={label}
             aria-label={label}
-            aria-current={page === i ? "page" : undefined}
-            onClick={() => navigate(i)}
+            aria-current={activeTab === key ? "page" : undefined}
+            onClick={() => navigate(key)}
           >
             <Icon size={21} />
             {!collapsed && <span className="nav-label">{label}</span>}
           </button>
         ))}
-        <button
+        <button className="nav-collapse"
           aria-label={collapsed ? "展开导航" : "收起导航"}
           title={collapsed ? "展开导航" : "收起导航"}
           aria-expanded={!collapsed}
@@ -164,103 +166,71 @@ export default function Home() {
           <RiSideBarLine size={20} />
           {!collapsed && <span className="nav-label">收起导航</span>}
         </button>
+        <WorkspaceSettings openSettings={() => navigate("settings")} openDemo={() => navigate("demo")} />
       </nav>
       <div className="desk">
         <header>
           <div className="wrap bar">
-            <b>{tabs[page][0]}</b>
-            {page < 3 && (
-              <span className="demo">
-                {page === 0 && !plan && !samplePlan
-                  ? "天气策划"
-                  : source
-                    ? modes[source.mode]
-                    : w.data.singleStore && page===1 ? "等待直播间" : "模拟演示"}
-              </span>
-            )}
-            {page === 1 && (
-              <Button
-                variant="secondary"
-                size="small"
-                onClick={() => navigate(3)}
-              >
-                直播间管理
-              </Button>
-            )}
+            <b>{heading}</b>
+            {source && <span className="demo">{modes[source.mode]}</span>}
+            {demo && <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>退出演示</Button>}
+            {page === "live" && <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>场次列表</Button>}
             <div className="account">
-              {page < 3 &&
-                !(page === 2 && archive) &&
-                !(page === 0 && (plan || !samplePlan)) && (
-                  <Assistant
-                    feed={feed}
-                    w={current && page !== 0 ? w : undefined}
-                    page={page}
-                    selected={selected}
-                    stage={stage}
-                  />
-                )}
+              {(page === "rooms" || (page === "live" && current) || demo) && (
+                <Assistant key={demo ? "demo" : "merchant"}
+                  feed={feed} w={demo ? undefined : w}
+                  page={page === "demoPlan" ? 0 : page === "demoReview" ? 2 : 1}
+                  selected={demo ? demoSelected : selected} stage={demo ? stage : current?.stage ?? 0}
+                />
+              )}
               <RiStore2Line size={18} />
-              {source || page >= 3 || (page === 0 && !samplePlan)
-                ? "我的工作区"
-                : "海屿露营地"}
-
+              {demo ? "海屿露营地 · 模拟数据" : "我的工作区"}
             </div>
+            {!!w.data.workspace && (
+              <div hidden={demo}>
+                <ContinuousRecorder
+                onMicStatus={setMic}
+                session={w.active}
+                workspace={w.data.workspace}
+                liveASR={!!w.data.liveASR}
+                speech={w.data.liveSpeech}
+                />
+              </div>
+            )}
             <AppearancePicker />
           </div>
         </header>
         <main className="wrap" ref={pageMotion}>
-          {!w.data.workspace && !w.error && !w.data.access && (
-            <section className="panel post-recorder" data-idle="true" aria-busy="true">
-              <div className="row"><strong>全程录音</strong><span>正在连接工作区…</span></div>
-            </section>
-          )}
-          {!!w.data.workspace && (
-            <ContinuousRecorder
-              session={w.active}
-              workspace={w.data.workspace}
-              deviceStatus={w.data.connection} refreshFailed={w.refreshFailed}
-              liveASR={!!w.data.liveASR} speech={w.data.liveSpeech}
-            />
-          )}
-          {w.error && (
+          {w.data.workspace && ["live","rooms","settings"].includes(page) && <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed} mic={mic} asr={asrLight(w.data.liveSpeech,w.refreshFailed)}/>}
+          {w.error && !demo && (
             <div className="notice" role="alert">
               {w.error}
               <button onClick={() => w.fail("")}>关闭</button>
             </div>
           )}
-          <div data-workspace-page="" hidden={page !== 3 && !waitingForRoom}>
+          <div data-workspace-page="" hidden={page !== "rooms" && page !== "settings"}>
             <Rooms
-              key={prepared?.key ?? "default"}
+              key={[w.data.workspace, w.data.configured, prepared?.key].join(":")}
               prepared={prepared}
               review={showArchive}
               w={w}
               enter={enter}
-              library={() => navigate(4)}
+              settings={page === "settings"}
+              configure={() => navigate("settings")}
+              home={() => navigate("rooms")}
             />
           </div>
-          <div data-workspace-page="" hidden={page !== 4}>
+          <div data-workspace-page="" hidden={page !== "library"}>
             <Library w={w} />
           </div>
-          <div data-workspace-page="" hidden={page !== 0}>
-            {page === 0 && (
+          <div data-workspace-page="" hidden={page !== "plan"}>
+            {page === "plan" && (
               <ForecastPanel
                 w={w}
-                change={(next) => {
-                  editDraft(next);
-                  showSample(false);
-                }}
+                change={editDraft}
               />
             )}
-            {!plan && (
-              <Button
-                variant="secondary"
-                size="small"
-                onClick={() => showSample(!samplePlan)}
-              >
-                {samplePlan ? "收起模拟计划" : "查看模拟计划"}
-              </Button>
-            )}
-            {plan ? (
+            {plan && (
               <FollowUp
                 draft={plan}
                 change={editDraft}
@@ -272,35 +242,27 @@ export default function Home() {
                   if (plan.source.id) showArchive(plan.source.id);
                 }}
               />
-            ) : (
-              samplePlan && (
-                <Plan
-                  {...{ title, setTitle, experiment }}
-                  start={() => navigate(1)}
-                />
-              )
             )}
           </div>
-          <div data-workspace-page="" hidden={page !== 1 || waitingForRoom || !w.data.workspace}>
-            <Live
-              key={current?.id ?? "demo"}
-              feed={feed}
-              w={current ? w : undefined}
-              finish={() => {
-                choose(0);
-                chooseArchive(current?.id ?? "");
-                navigate(3);
-              }}
-              {...{ title, selected, choose, stage, select }}
-              active={page === 1}
-              review={() => {
-                navigate(2);
-                showLiveLog(!!current);
-              }}
-            />
+          <div data-workspace-page="" hidden={page !== "live"}>
+            {current && <Live
+              key={current.id} feed={feed} w={w}
+              finish={() => { choose(0); chooseArchive(current.id); navigate("rooms"); }}
+              title={current.title} selected={selected} choose={choose} stage={current.stage} select={select}
+              active={page === "live"}
+              review={() => { navigate("review"); showLiveLog(true); }}
+            />}
           </div>
-          <div data-workspace-page="" hidden={page !== 2}>
-            {page === 2 && archive && !liveLog ? (
+          {demo && <div data-workspace-page="">
+            {page === "demo" && <Live
+              feed={feed} title={title} selected={demoSelected} choose={chooseDemo} stage={stage} select={select}
+              active review={() => navigate("demoReview")} finish={() => navigate("demoReview")}
+            />}
+            {page === "demoReview" && <Review title={title} plan={() => { setExperiment(true); navigate("demoPlan"); }} />}
+            {page === "demoPlan" && <Plan {...{ title, setTitle, experiment }} start={() => navigate("demo")} />}
+          </div>}
+          <div data-workspace-page="" hidden={page !== "review"}>
+            {page === "review" && archive && !liveLog ? (
               <>
                 <div className="archive-select">
                   <label>
@@ -319,7 +281,7 @@ export default function Home() {
                   <Button
                     variant="secondary"
                     size="small"
-                    onClick={() => navigate(3)}
+                    onClick={() => navigate("rooms")}
                   >
                     历史记录
                   </Button>
@@ -331,7 +293,7 @@ export default function Home() {
                   seek={postliveEvidence}
                   plan={(next) => {
                     editDraft({ ...next, revision: w.data.plan?.revision });
-                    navigate(0);
+                    navigate("plan");
                   }}
                 />
                 <Archive
@@ -343,21 +305,18 @@ export default function Home() {
                   session={archive}
                   plan={(next) => {
                     editDraft({ ...next, revision: w.data.plan?.revision });
-                    navigate(0);
+                    navigate("plan");
                   }}
                 />
               </>
             ) : current ? (
               <Timeline w={w} />
             ) : (
-              <Review
-                title={title}
-                plan={() => {
-                  showSample(true);
-                  setExperiment(true);
-                  navigate(0);
-                }}
-              />
+              <section className="panel">
+                <h2>暂无可复盘的场次</h2>
+                <p>结束一场直播记录后，就可以在这里查看弹幕和复盘。</p>
+                <Button variant="secondary" onClick={() => navigate("rooms")}>前往直播工作台</Button>
+              </section>
             )}
           </div>
         </main>

@@ -1,7 +1,7 @@
 import { appPath } from "@/lib/app-path";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { RiCalendarScheduleLine, RiCloudLine, RiDropLine, RiExternalLinkLine, RiEyeLine, RiRefreshLine, RiSunFoggyLine, RiTempHotLine, RiTimeLine, RiWindyLine } from "@remixicon/react";
+import { RiCalendarScheduleLine, RiCloudLine, RiDropLine, RiExternalLinkLine, RiEyeLine, RiRefreshLine, RiSunFoggyLine, RiTempHotLine, RiWindyLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { date, type NextPlan, type Workspace } from "@/lib/workspace";
 import { HourlyWeatherChart } from "./hourly-weather-chart";
@@ -51,7 +51,7 @@ function WeatherStrip({ hour }: { hour?: DisplayHour }) {
 
 type ForecastSummaryProps = {
   start?: string; heading: string; badge?: string; score: number | null; scoreType: string;
-  reason: string; note: ReactNode; source: ReactNode; updated: string; provider: WeatherSource;
+  reason: string; note?: ReactNode; source: ReactNode; updated: string; provider: WeatherSource;
   day: string; sunrise: string | null; sunset: string | null; event: string | null; zone: string;
   samples: DisplayHour[]; daily?: Forecast["daily"]; model?: WeatherQuery["sunset"]; history?: boolean;
   stale?: boolean; alerts?: NonNullable<WeatherQuery["weather"]["alerts"]>;
@@ -79,14 +79,6 @@ function ForecastSummary({
   const selectedTime = localTime(active?.time, zone);
   return <>
     <div className="sunset-overview">
-      <div className="sunset-start">
-        <span>{start ? "建议开播时间" : "当地日落时间"}</span>
-        <strong>{start ?? localTime(event, zone)}</strong>
-        {start && <small><RiTimeLine aria-hidden="true" />日落前 30 分钟预热</small>}
-        {advice.keywords.length > 0 && <ul className="sunset-keywords" aria-label="当前时段的推荐关键词">
-          {advice.keywords.map(word => <li key={word}>{word}</li>)}
-        </ul>}
-      </div>
       <div className="sunset-day">
         <SunsetSchedule day={day} sunrise={sunrise} set={sunset} event={event} zone={zone}
           warmup={Boolean(start)} sunset={model} daily={daily} theme={theme}
@@ -105,13 +97,13 @@ function ForecastSummary({
             {badge && <span>{badge}</span>}
             {score !== null && <b>{scoreType} {score} / 100</b>}
           </div>
-          <p>{reason}</p><small>{note}</small>
+          <p>{reason}</p>{note && <small>{note}</small>}
         </div>
       </div>
     </div>
     <WeatherStrip hour={active} />
     <div className="forecast-source">
-      <span>{source}{active && <> · {selectedTime} {history ? "历史时段" : "预报时段"}</>}</span>
+      <span>{source}{active && <> · {selectedTime} {history ? "历史时段" : "预报时段"}</>} · 天气示意配图</span>
       <span>{updated}</span>
     </div>
     <HourlyWeatherChart hours={hours} active={active} onPick={pick} zone={zone} event={event} history={history} />
@@ -272,6 +264,7 @@ export function ForecastPanel({
       day: slot.day, start: slot.start, scene: slot.scene,
       basis: "日落 " + slot.sunset + " · " + slot.label + " · 云量 " + slot.cloud + "% · 降雨概率 " + slot.rain + "%",
     } : undefined;
+  const recommendedStart = plan?.start ?? slot?.start;
   const items = w.data.items.filter(
     (i) =>
       i.valid &&
@@ -327,7 +320,13 @@ export function ForecastPanel({
             {forecastDay.replace(/^(\d{4})-0?(\d+)-0?(\d+)$/, "$1年$2月$3日")}
           </time>}
         </div>
-        <Button size="small" variant="secondary" leadingIcon={RiRefreshLine} onClick={() => reload((v) => v + 1)}>刷新预报</Button>
+        <div className="forecast-header-actions">
+          {recommendedStart && <div className="forecast-opening">
+            <span>建议开播</span>
+            <time dateTime={recommendedStart}>{recommendedStart}</time>
+          </div>}
+          <Button size="small" variant="secondary" leadingIcon={RiRefreshLine} onClick={() => reload((v) => v + 1)}>刷新预报</Button>
+        </div>
       </div>
       {external && photo ? <ExternalWeather data={external} conditions={photo} start={plan?.start} />
         : slot && data ? <ForecastSummary start={slot.start} day={slot.day} daily={data.daily}
@@ -335,7 +334,7 @@ export function ForecastPanel({
           event={fallbackEvent} zone="Asia/Shanghai" provider="open-meteo" samples={openMeteoHours(data.hourly)}
           score={slot.score} scoreType="规则指数"
           heading={slot.label.startsWith("观赏") ? "晚霞" + slot.label : slot.label} badge={slot.confidence + "置信度"}
-          reason={slot.score == null ? slot.reason : slot.scene === "室内探店" ? "建议备好室内机位，开播前复核西侧天空。" : slot.reason} note="Open-Meteo 规则估算 · 未计入西侧云层高度"
+          reason={slot.score == null ? slot.reason : slot.scene === "室内探店" ? "建议备好室内机位，开播前复核西侧天空。" : slot.reason}
           source={<SourceLink href="https://open-meteo.com/">Open-Meteo 预报</SourceLink>}
           updated={"更新于 " + date(slot.updated) + "（北京时间）"} />
         : <p role="status" className="forecast-message">{error || (data ? "预报已过期，请刷新。" : "正在读取预报…")}</p>}

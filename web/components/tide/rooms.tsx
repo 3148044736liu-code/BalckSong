@@ -1,7 +1,11 @@
 import { appPath } from "@/lib/app-path";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { RiLiveLine, RiHistoryLine, RiBookOpenLine } from "@remixicon/react";
+import {
+  RiLiveLine,
+  RiHistoryLine,
+  RiBookOpenLine,
+} from "@remixicon/react";
 import { api, type Workspace, date, modes, time } from "@/lib/workspace";
 import { stages } from "@/lib/demo";
 
@@ -84,35 +88,20 @@ function DesktopPair({ room }: { room?: string }) {
 }
 
 export function Rooms({
-  w,
-  enter,
-  library,
-  review,
-  prepared,
+  w, enter, review, prepared, settings, configure, home,
 }: {
   w: Workspace;
   enter: () => void;
-  library: () => void;
   review: (id: string) => void;
   prepared?: { room: string; title: string };
+  settings: boolean;
+  configure: () => void;
+  home: () => void;
 }) {
-  const { act, busy, data, active, session } = w;
-  const [show, setShow] = useState(false);
-  const latest = data.sessions.find((s) => s.ended);
-  const room = data.configured;
-  const title = prepared?.title || "荣山寮直播";
-  async function start(mode: "dyhub" | "demo") {
-    if (
-      await act("start", {
-        room: room || "10001",
-        mode,
-        title: mode === "demo" ? "模拟直播" : title,
-      })
-    ) {
-      setShow(false);
-      enter();
-    }
-  }
+  const {act,busy,data,active,session}=w;
+  const [show,setShow]=useState(false);
+  const latest=data.sessions.find(s=>s.ended);
+  const room=data.configured, title=prepared?.title||"荣山寮直播";
   async function open(id: string, historical: boolean) {
     if (await act("read", { view: id })) {
       setShow(historical);
@@ -121,113 +110,79 @@ export function Rooms({
   }
   return (
     <>
-      <div className="heading">
-        <h1>直播间管理</h1>
-        <span>最近 {data.sessions.length} 场</span>
-        <Button variant="secondary" className="ml-auto" onClick={library}>
-          商家知识库
-        </Button>
-      </div>
-      <div className="manager">
-        <div className="stack">
-          <section className="panel">
-            <h2>
-              <RiLiveLine />
-              商家直播间
-            </h2>
-            <div className="stack room-overview">
-              <h3>{active?.title || title}</h3>
-              <span className="room-id">
-                {room ? "抖音房间 " + room : "尚未配置采集电脑"}
-              </span>
-              {active ? (
-                <>
-                  <small>
-                    {date(active.started)} 开始 · 已收到 {active.chats} 条弹幕
-                  </small>
-                  <Button onClick={() => open(active.id, false)}>
-                    进入本场直播
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <small>
-                    {data.connection?.connected
-                      ? "助手在线，可以连接本场。"
-                      : "启动采集电脑上的助手，工作台会自动接入。"}
-                  </small>
-                  {room && (
-                    <Button
-                      disabled={
-                        busy || !data.connection?.connected || w.refreshFailed
-                      }
-                      onClick={() => start("dyhub")}
-                    >
-                      连接本场直播
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
-            <DesktopPair room={room ?? undefined} />
-            {!active && (
-              <details className="room-settings">
-                <summary>模拟演示</summary>
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => start("demo")}
-                >
-                  开始模拟场次
-                </Button>
-              </details>
-            )}
-          </section>
-        </div>
-        <section className="panel">
-          <h2>
-            <RiHistoryLine />
-            历史场次
-            {latest && !show && (
-              <Button
-                size="small"
-                className="ml-auto"
-                variant="secondary"
-                onClick={() => review(latest.id)}
-              >
-                最近一场复盘
-              </Button>
-            )}
-          </h2>
-          {!data.sessions.length && (
-            <div className="empty">
-              结束一场记录后，可在这里回看弹幕、在线人数和主播操作。
-            </div>
-          )}
-          {data.sessions.map((s) => (
-            <button
-              className="history-row"
-              key={s.id}
-              onClick={() => open(s.id, !!s.ended)}
-            >
-              <span>
-                <b>{s.title}</b>
-                <small>
-                  {s.room} · {modes[s.mode]} · {date(s.started)}
-                </small>
-              </span>
-              <span>{s.chats} 条弹幕</span>
-              <strong>{s.ended ? "查看记录" : "继续本场"}</strong>
-            </button>
-          ))}
+      <div hidden={!settings}>
+        <div className="heading"><h1>直播间设置</h1></div>
+        <section className="panel stack"><h2>采集电脑</h2>
+          <p>{room?"已绑定抖音房间 "+room:"尚未绑定"}</p>
+          <DesktopPair room={room??undefined}/>
+          <Button size="small" variant="secondary" onClick={home}>返回直播工作台</Button>
         </section>
       </div>
-      {show && session?.ended && (
-        <>
-          <Button onClick={() => review(session.id)}>查看完整复盘</Button>
-          <Timeline w={w} />
-        </>
-      )}
+      <div hidden={settings}>
+        <div className="heading">
+          <h1>直播工作台</h1>
+          {data.workspace && <span>最近 {data.sessions.length} 场</span>}
+        </div>
+        <div className="manager">
+          <section className="panel">
+            <h2><RiLiveLine/>商家直播间</h2>
+            <div className="stack room-overview"><h3>{active?.title||title}</h3>
+              <span className="room-id">{room?"抖音房间 "+room:"尚未配置采集电脑"}</span>
+              {active?<><small>{date(active.started)} 开始 · 已收到 {active.chats} 条弹幕</small>
+                <Button onClick={()=>open(active.id,false)}>进入本场直播</Button></>:
+                <><small>{data.connection?.connected?"采集助手在线，可以连接本场。":"启动采集电脑上的助手，工作台会自动接入。"}</small>
+                <Button disabled={!room||busy||!data.connection?.connected||w.refreshFailed} onClick={async()=>{
+                  if(await act("start",{mode:"dyhub",room,title})){setShow(false);enter();}
+                }}>连接本场直播</Button></>}
+              <button className="link" onClick={configure}>采集电脑设置</button>
+            </div>
+          </section>
+          <section className="panel">
+            <h2>
+              <RiHistoryLine />
+              历史场次
+              {latest && !show && (
+                <Button
+                  size="small"
+                  className="ml-auto"
+                  variant="secondary"
+                  onClick={() => review(latest.id)}
+                >
+                  最近一场复盘
+                </Button>
+              )}
+            </h2>
+            {!data.sessions.length && (
+              <div className="empty">
+                结束一场记录后，可在这里回看弹幕、在线人数和主播操作。
+              </div>
+            )}
+            {data.sessions.map((s) => (
+              <button
+                className="history-row"
+                key={s.id}
+                onClick={() => open(s.id, !!s.ended)}
+              >
+                <span>
+                  <b>{s.title}</b>
+                  <small>
+                    {s.room} · {modes[s.mode]} · {date(s.started)}
+                  </small>
+                </span>
+                <span>{s.chats} 条弹幕</span>
+                <strong>{s.ended ? "查看记录" : "继续本场"}</strong>
+              </button>
+            ))}
+          </section>
+        </div>
+        {show && session?.ended && (
+          <>
+            <Button onClick={() => review(session.id)}>查看完整复盘</Button>
+            <Timeline w={w} />
+          </>
+        )}
+
+      </div>
     </>
   );
 }

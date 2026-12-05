@@ -51,10 +51,13 @@ const post = async (path) =>
     return r.json();
   }, path);
 try {
-  await page.goto(url);
+  await page.goto(url.split("#")[0] + "#postlive");
   await page
     .getByRole("button", { name: "开始全程录音", exact: true })
     .waitFor();
+  const mic = page.getByRole("button", { name: /^录音设置/ });
+  assert.equal(await mic.getAttribute("data-state"), "permission");
+  assert.deepEqual(await page.getByRole("combobox", { name: "输入来源" }).locator("option").allTextContents(), ["直播标签页声音", "本设备输入"]);
   const snap = await call("start", {
     room: "123456",
     mode: "demo",
@@ -67,6 +70,7 @@ try {
   await page
     .getByRole("button", { name: "停止并保存", exact: true })
     .waitFor({ timeout: 10000 });
+  assert.equal(await mic.getAttribute("data-state"), "recording");
   console.log("PASS microphone AudioWorklet capture started");
   const inputRate = await page.evaluate(async () => {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -77,6 +81,7 @@ try {
   console.log("INPUT_RATE", inputRate);
   await page.getByRole("button", { name: "播前策划", exact: true }).click();
   await page.waitForTimeout(11500);
+  await page.getByRole("button", {name: /^录音设置/}).click();
   await page.getByRole("button", { name: "停止并保存", exact: true }).waitFor();
   console.log("PASS recording survives navigation");
   await context.setOffline(true);

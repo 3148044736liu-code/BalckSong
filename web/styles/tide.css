@@ -438,7 +438,7 @@ nav button {
   border-radius: 10px;
   gap: 12px;
 }
-nav button:last-child {
+nav .nav-collapse {
   margin-top: auto;
 }
 nav button:hover,
@@ -755,7 +755,7 @@ nav button[aria-current] {
     gap: 0;
     padding: 0;
   }
-  nav button:last-child,
+  nav .nav-collapse,
   .account > svg,
   .account .avatar {
     display: none;

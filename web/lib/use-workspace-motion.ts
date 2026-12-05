@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 const surfaces = ".heading, .panel, .hero, .archive-select";
 const rightColumn = ".tools, .review-grid > aside, .plan-grid > aside, .manager > :nth-child(2)";
 
-export function useWorkspaceMotion(page: number) {
+export function useWorkspaceMotion(page: string) {
   const main = useRef<HTMLElement>(null);
 
   useLayoutEffect(() => {

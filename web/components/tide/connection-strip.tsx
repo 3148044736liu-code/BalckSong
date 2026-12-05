@@ -28,7 +28,13 @@ const reasons: Record<string, string> = {
 };
 export const reasonText = (reason?: string | null) =>
   reasons[reason ?? ""] ?? "请查看采集电脑上的直播间。";
-type Light = { tone: "good" | "warn" | "idle"; state: string; detail: string };
+export type Light = { tone: "good" | "warn" | "idle"; state: string; detail: string };
+export function asrLight(speech:{state?:string;recording_state?:string}|undefined, stale:boolean):Light {
+  if(speech?.recording_state!=="recording") return {tone:"idle",state:"未启用",detail:"本场开始录音并启用实时转写后，此处显示服务状态。"};
+  if(stale || ["auth_error","retrying"].includes(speech.state??""))return {tone:"warn",state:"待检查",detail:"实时转写状态未刷新或服务已中断，请检查录音设置。"};
+  if(["streaming","waiting"].includes(speech.state??""))return {tone:"good",state:"转写中",detail:"服务器已开始处理本场录音的实时转写任务。"};
+  return {tone:"idle",state:"等待音频",detail:"已开始录音，等待实时转写服务处理首段音频。"};
+}
 function Indicator({ name, light }: { name: string; light: Light }) {
   const id = useId();
   return (

@@ -1,10 +1,10 @@
-import { ConnectionStrip } from "./connection-strip";
-import type {Connection} from "@/lib/workspace";
 import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState } from "react";
-import { RiMicLine, RiStopCircleLine, RiVolumeUpLine } from "@remixicon/react";
+import { RiMicLine, RiStopCircleLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
-import { capturePlayback, playbackLabels } from "@/lib/playback-audio";
+import styles from "./recorder-button.module.css";
+import { capturePlayback } from "@/lib/playback-audio";
+import type { Light } from "./connection-strip";
 import type { Session } from "@/lib/workspace";
 import {
   postApi,
@@ -21,10 +21,10 @@ import {
 
 export function ContinuousRecorder({
   session,
-  workspace, liveASR, speech, deviceStatus, refreshFailed,
+  workspace, liveASR, speech, onMicStatus,
 }: {
-  session?: Session;
-  workspace: string;liveASR:boolean;speech?:{text?:string;state?:string;recording_state?:string};deviceStatus?:Connection|null;refreshFailed:boolean;
+  session?: Session; onMicStatus:(value:Light)=>void;
+  workspace: string;liveASR:boolean;speech?:{text?:string;state?:string};
 }) {
   const [setupExpanded, setSetupExpanded] = useState(false);
   const [state, setState] = useState("idle"),
@@ -34,8 +34,7 @@ export function ContinuousRecorder({
     [pending, setPending] = useState(0),
     [source, setSource] = useState("tab");
   const [hostTrack,setHostTrack]=useState(true);
-  const playback = source === "tab" || source === "system" ? source : undefined;
-  const sourceLabel = playback ? playbackLabels[playback] : "录音设备";
+  const playback = source === "tab" ? "tab" : undefined;
   const [silent, setSilent] = useState(false);
   const lastSound = useRef(0);
   const starting = useRef(false);
@@ -43,6 +42,69 @@ export function ContinuousRecorder({
   activeSession.current = session?.id;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]),
     [device, setDevice] = useState("");
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [micPermission, setMicPermission] = useState<PermissionState>("prompt");
+  const [hasStream, setHasStream] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let status: PermissionStatus | undefined;
+    const update = () => { if (status) setMicPermission(status.state); };
+    navigator.permissions?.query({ name: "microphone" as PermissionName }).then(result => {
+      if (cancelled) return;
+      status = result;
+      update();
+      status.addEventListener("change", update);
+    }).catch(() => {});
+    return () => { cancelled = true; status?.removeEventListener("change", update); };
+  }, []);
+
+  useEffect(() => {
+    if (!setupExpanded || playback || !navigator.mediaDevices?.enumerateDevices) return;
+    let cancelled = false;
+    const refresh = async () => {
+      const list = (await navigator.mediaDevices.enumerateDevices())
+        .filter(d => d.kind === "audioinput" && d.deviceId && d.deviceId !== "default");
+      if (cancelled) return;
+      setDevices(list);
+      setDevice(previous => list.some(d => d.deviceId === previous) ? previous : "");
+    };
+    const refreshSafely = () => { void refresh().catch(() => {}); };
+    refreshSafely();
+    navigator.mediaDevices.addEventListener("devicechange", refreshSafely);
+    return () => {
+      cancelled = true;
+      navigator.mediaDevices.removeEventListener("devicechange", refreshSafely);
+    };
+  }, [setupExpanded, playback, micPermission]);
+
+  useEffect(() => {
+    const openFromLink = () => { if (location.hash === "#postlive") setSetupExpanded(true); };
+    openFromLink();
+    window.addEventListener("hashchange", openFromLink);
+    return () => window.removeEventListener("hashchange", openFromLink);
+  }, []);
+
+  useEffect(() => {
+    if (!setupExpanded) return;
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && !container.current?.contains(e.target)) setSetupExpanded(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setSetupExpanded(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("focusin", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("focusin", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [setupExpanded]);
   const runtime = useRef<
     | {
         stream: MediaStream;
@@ -157,6 +219,7 @@ export function ContinuousRecorder({
       await r.clock.close().catch(() => {});
       runtime.current = undefined;
       stopping.current = false;
+      setHasStream(false);
       if (mounted.current) {
         setLevel(0);
         setSilent(false);
@@ -195,12 +258,7 @@ export function ContinuousRecorder({
             video: false,
           });
       checkSession();
-      if (!playback)
-        setDevices(
-          (await navigator.mediaDevices.enumerateDevices()).filter(
-            (d) => d.kind === "audioinput",
-          ),
-        );
+      setHasStream(true);
       await localRecordings();
       const probe = await probeClock();
       const track = stream.getAudioTracks()[0];
@@ -216,7 +274,7 @@ export function ContinuousRecorder({
       await postApi("/sessions/" + session.id + "/recordings", "POST", {
         id,
         // Audience playback can include co-hosts, music and player delay.
-        source: playback ? "mixed" : source,
+        source: playback || !hostTrack ? "mixed" : "microphone",
         liveASR,hostTrack:liveASR && hostTrack,
         clock: { uncertaintyMs: probe.uncertainty },
       });
@@ -343,7 +401,10 @@ export function ContinuousRecorder({
       await clock?.close().catch(() => {});
       runtime.current = undefined;
       setState("idle");
-      setError(e instanceof Error ? e.message : "录音启动失败");
+      setHasStream(false);
+      setError(e instanceof DOMException && e.name === "NotAllowedError"
+        ? "麦克风未获授权，请检查浏览器地址栏中的麦克风权限。"
+        : e instanceof Error ? e.message : "录音启动失败");
     } finally {
       starting.current = false;
       if (!runtime.current && mounted.current) setState("idle");
@@ -430,183 +491,73 @@ export function ContinuousRecorder({
     },
     [],
   );
-  const usingMic=source==="microphone";
-  const micActive=usingMic && state==="recording" && runtime.current?.stream.getAudioTracks().some(t=>t.readyState==="live" && t.enabled && !t.muted);
-  const micProblem=usingMic && (error || (state==="recording" && (!micActive || silent)));
-  const asrOpen=speech?.recording_state==="recording";
-  const asrProblem=asrOpen && ["auth_error","retrying"].includes(speech?.state??"");
-  const asrActive=asrOpen && ["streaming","waiting"].includes(speech?.state??"");
-  const idleSetup = !session && state === "idle" && !pending && !error;
-  return (<>
-    <ConnectionStrip device={deviceStatus} refreshFailed={refreshFailed}
-     mic={micProblem ? {tone:"warn",state:"需检查",detail:error||"录音中断或持续静音，请检查本机输入设备。"} :
-       micActive?{tone:"good",state:"录音中",detail:"当前浏览器已获得麦克风音轨并正在录音。"} :
-       {tone:"idle",state:"未启用",detail:"此状态只代表本机麦克风。录制标签页或系统声音时，麦克风保持关闭。"}}
-     asr={asrProblem?{tone:"warn",state:"中断",detail:"实时转写暂时中断，请检查录音设置和转写服务。"}:
-       asrActive && !refreshFailed?{tone:"good",state:"转写中",detail:"服务器已处理本场录音的实时转写任务。"}:
-       {tone:"idle",state:asrOpen?"待确认":"未启用",detail:asrOpen?"等待服务上报转写状态。":"开始本场录音且启用实时转写后显示运行状态。"}}/>
-    <section
-      data-idle={idleSetup}
-      id="postlive-recorder"
-      className="panel post-recorder"
-      aria-label="全程录音"
-    >
-      <div className="row">
-        {playback ? (
-          <RiVolumeUpLine size={20} aria-hidden="true" />
-        ) : (
-          <RiMicLine size={20} aria-hidden="true" />
-        )}
-        <strong>全程录音</strong>
-        <span role="status">
-          {state === "recording"
-            ? sourceLabel + "录音中 · " + duration(seconds * 1000)
-            : state === "starting"
-              ? playback
-                ? "请选择共享来源并勾选音频"
-                : "正在连接录音设备"
-              : state === "finishing"
-                ? "正在保存末段"
-                : pending
-                  ? "待上传 " + pending + " 块"
-                  : liveASR?"录音将同步至火山实时转写":"音频用于播后转写与复盘"}
-        </span>
-        <div
-          className="post-level"
-          aria-label={sourceLabel + "音量 " + Math.round(level * 100) + "%"}
-        >
-          <i style={{ width: Math.min(100, level * 250) + "%" }} />
+  useEffect(()=>{
+    const mic=source==="microphone", active=state==="recording";
+    const track=runtime.current?.stream.getAudioTracks()[0];
+    if(mic && (error || micPermission==="denied" || (active && (silent || !track?.enabled || track.muted || track.readyState!=="live")))) {
+      onMicStatus({tone:"warn",state:"需检查",detail:error||(micPermission==="denied"?"本机麦克风权限已关闭。":"本机输入设备已静音或断开，请检查设备。")});
+    }else if(mic && active && hasStream) {
+      onMicStatus({tone:"good",state:"录音中",detail:"此浏览器已获得麦克风音轨并正在录音。"});
+    }else onMicStatus({tone:"idle",state:"未启用",detail:"仅显示本机麦克风。未开始录音或采集标签页声音时，此项保持灰色。"});
+  },[source,state,error,silent,hasStream,micPermission,onMicStatus]);
+  const recording = state === "recording";
+  const granted = hasStream || (!playback && micPermission === "granted");
+  const indicator = recording ? "recording" : granted ? "ready" : "permission";
+  const status = recording ? "正在录音" : state === "starting" ? "正在连接音源"
+    : state === "finishing" || state === "uploading" ? "正在保存"
+    : granted ? "已授权" : !playback && micPermission === "denied" ? "麦克风权限已关闭" : "待授权";
+  const iconLabel = "录音设置 · " + status + (error ? " · " + error : "");
+  return (
+    <div className={styles.anchor} ref={container} id="postlive-recorder">
+      <button type="button" ref={trigger} className={styles.trigger} data-state={indicator}
+        aria-label={iconLabel} title={iconLabel} aria-expanded={setupExpanded}
+        aria-controls="recorder-controls" onClick={() => setSetupExpanded(open => !open)}>
+        <RiMicLine size={21} aria-hidden="true" />
+        {error && <span className={styles.warning} aria-hidden="true">!</span>}
+      </button>
+      {setupExpanded && <section id="recorder-controls" className={styles.popover} aria-label="录音设置">
+        <div className={styles.heading}>
+          <strong>录音设置</strong>
+          <span role="status">{status}{recording && " · " + duration(seconds * 1000)}</span>
         </div>
-        {idleSetup && (
-          <button type="button" className="recorder-setup" aria-controls="recorder-controls"
-            aria-expanded={setupExpanded} onClick={() => setSetupExpanded(!setupExpanded)}>
-            {setupExpanded ? "收起设备设置" : "设备设置"}
-          </button>
-        )}
-      </div>
-      <div id="recorder-controls" hidden={idleSetup && !setupExpanded}>
-      <div className="row">
-        <label>
-          输入来源{" "}
-          <select
-            value={source}
-            disabled={state !== "idle"}
-            onChange={(e) => {
-              setSource(e.target.value);setHostTrack(["tab","microphone","soundcard"].includes(e.target.value));
-              setError("");
-            }}
-          >
-            <option value="tab">直播标签页声音（推荐）</option>
-            <option value="system">电脑系统声音</option>
-            <option value="microphone">本机麦克风</option>
-            <option value="soundcard">本机声卡输入</option>
-            <option value="mixed">混合音轨（输入设备）</option>
+        <label className={styles.field}>输入来源
+          <select value={source} disabled={state !== "idle"} onChange={e => {
+            setSource(e.target.value); setError("");
+          }}>
+            <option value="tab">直播标签页声音</option>
+            <option value="microphone">本设备输入</option>
           </select>
         </label>
-        {liveASR && <label><input type="checkbox" disabled={state!=="idle"} checked={hostTrack} onChange={e=>setHostTrack(e.target.checked)}/> 单主播音轨，自动标记已回答</label>}
-        {!playback && (
-          <label>
-            录音设备{" "}
-            <select
-              value={device}
-              disabled={state !== "idle"}
-              onChange={(e) => setDevice(e.target.value)}
-            >
-              <option value="">系统默认设备</option>
-              {devices.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || "音频输入"}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        {playback &&
-          session &&
-          session.mode !== "demo" &&
-          /^\d{1,25}$/.test(session.room) &&
-          state === "idle" && (
-            <a
-              href={"https://live.douyin.com/" + session.room}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="post-room-link"
-            >
-              打开直播间播放
-            </a>
-          )}
-        <Button
-          size="small"
-          disabled={
-            !session ||
-            state === "starting" ||
-            state === "finishing" ||
-            state === "uploading"
-          }
-          onClick={() => void (state === "recording" ? stop() : start())}
-          leadingIcon={
-            state === "recording"
-              ? RiStopCircleLine
-              : playback
-                ? RiVolumeUpLine
-                : RiMicLine
-          }
-        >
-          {state === "recording" ? "停止并保存" : "开始全程录音"}
+        {!playback && devices.length > 0 && <label className={styles.field}>输入设备
+          <select value={device} disabled={state !== "idle"} onChange={e => setDevice(e.target.value)}>
+            <option value="">系统默认设备</option>
+            {devices.map(d => <option key={d.deviceId} value={d.deviceId}>{d.label || "音频输入"}</option>)}
+          </select>
+        </label>}
+        {liveASR && <label className={styles.host}>
+          <input type="checkbox" disabled={state !== "idle"} checked={hostTrack}
+            onChange={e => setHostTrack(e.target.checked)} /> 单主播音轨，自动标记已回答
+        </label>}
+        {recording && <div className="post-level" aria-label={"输入音量 " + Math.round(level * 100) + "%"}>
+          <i style={{ width: Math.min(100, level * 250) + "%" }} />
+        </div>}
+        <small>{!session ? "进入场次后即可开始录音。"
+          : recording ? "关闭设置或切换工作台页面，录音会继续。"
+          : playback ? "选择直播标签页，并勾选「共享标签页音频」。"
+          : "可使用本机麦克风或接入的声卡。"}</small>
+        {playback && session && session.mode !== "demo" && /^\d{1,25}$/.test(session.room) && state === "idle" &&
+          <a className={styles.link} href={"https://live.douyin.com/" + session.room} target="_blank" rel="noopener noreferrer">打开直播间播放</a>}
+        {liveASR && speech?.text && <p>最近转写 · {speech.text}</p>}
+        {liveASR && ["retrying", "auth_error"].includes(speech?.state ?? "") &&
+          <p role="status">实时转写暂时中断，已上传的录音保留供复盘。</p>}
+        {silent && recording && <p role="status">连续 8 秒未检测到声音，请检查{playback ? "直播播放和共享来源" : "输入设备和音量"}。</p>}
+        {error && <p role="alert">{error}</p>}
+        {pending > 0 && <button type="button" className={styles.link} onClick={() => void pump.current()}>重试上传（{pending}）</button>}
+        <Button size="small" disabled={!session || (!recording && state !== "idle")}
+          onClick={() => void (recording ? stop() : start())} leadingIcon={recording ? RiStopCircleLine : RiMicLine}>
+          {recording ? "停止并保存" : "开始全程录音"}
         </Button>
-        {!!pending && (
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => void pump.current()}
-          >
-            重试上传
-          </Button>
-        )}
-      </div>
-      {liveASR && speech?.text && <p>最近转写 · {speech.text}</p>}
-      {liveASR && ["retrying","auth_error"].includes(speech?.state??"") && <p role="status">实时转写暂时中断，已上传的录音保留供复盘。</p>}
-      {!session && <small>进入场次后即可开始录音。</small>}
-      {state === "recording" ? (
-        <small>
-          切换工作台页面会继续录音，结束场次会保存末段。
-          {playback
-            ? "请保持直播有声播放，停止共享会结束本段。观众端播放可能有延迟。"
-            : "请保持设备连接。"}
-        </small>
-      ) : playback ? (
-        <small>
-          {playback === "tab"
-            ? "用同一浏览器另开直播间并播放。点击开始后选直播标签页，勾选「共享标签页音频」。采集助手的弹幕窗口默认静音。"
-            : "点击开始后选「整个屏幕」，勾选「共享系统音频」。会录入其他应用和通知声。若没有该选项，改用直播标签页声音。"}
-          仅保存音频，不上传画面。
-        </small>
-      ) : (
-        <small>
-          录制本机所选输入设备。首次授权后可选择设备，切换前请先停止本段。
-        </small>
-      )}
-      {silent && state === "recording" && (
-        <p role="status" className="post-silence">
-          {playback
-            ? "连续 8 秒没有检测到声音，请检查直播是否正在播放、是否静音或共享了错误的来源。"
-            : "连续 8 秒没有检测到声音，请检查输入设备和音量。"}
-        </p>
-      )}
-      {error && (
-        <p role="alert">
-          {error}{" "}
-          <button
-            onClick={() => {
-              setError("");
-              void pump.current();
-            }}
-          >
-            重试
-          </button>
-        </p>
-      )}
-      </div>
-    </section></>
+      </section>}
+    </div>
   );
 }

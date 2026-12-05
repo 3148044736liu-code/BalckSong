@@ -546,12 +546,36 @@
   flex-wrap: wrap;
 }
 
-.forecast .sunset-overview {
-  display: grid;
-  grid-template-columns: minmax(0, 22fr) minmax(0, 49fr) minmax(0, 29fr);
+.forecast-header-actions, .forecast-opening {
+  display: flex;
+  align-items: center;
 }
 
-.forecast .sunset-start,
+.forecast-header-actions {
+  gap: clamp(8px, 1.5cqi, 20px);
+  flex-wrap: wrap;
+}
+
+.forecast-opening {
+  gap: 7px;
+  color: var(--ink);
+  font-size: var(--forecast-body);
+  font-weight: 650;
+}
+
+.forecast-opening time {
+  color: var(--sky);
+  font-size: clamp(20px, 2.2cqi, 30px);
+  font-weight: 750;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.forecast .sunset-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 63fr) minmax(0, 37fr);
+}
+
 .forecast .sunset-summary {
   display: flex;
   flex-direction: column;
@@ -560,35 +584,6 @@
   padding: clamp(14px, 2.1cqi, 30px);
 }
 
-.forecast .sunset-start {
-  align-items: center;
-  background: linear-gradient(155deg, var(--wash), transparent);
-  text-align: center;
-}
-
-.forecast .sunset-start > span {
-  color: var(--ink);
-  font-size: 16px;
-  font-weight: 650;
-}
-
-.forecast .sunset-start > strong {
-  color: var(--sky);
-  font-size: clamp(40px, 5.7cqi, 78px);
-  line-height: 1.04;
-  letter-spacing: -.065em;
-  font-variant-numeric: tabular-nums;
-}
-
-.forecast .sunset-start small {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.forecast .sunset-start svg,
 .forecast .sunset-summary svg,
 .solar-context svg {
   width: 12px;
@@ -596,36 +591,10 @@
   flex: none;
 }
 
-.forecast .sunset-keywords {
-  display: flex;
-  justify-content: center;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 9px;
-  margin: 5px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.forecast .sunset-keywords li {
-  padding: 2px 7px;
-  border-radius: 5px;
-  color: var(--ink);
-  border: 1px solid var(--line);
-  font-size: 13px;
-}
-
-.forecast .sunset-keywords li:first-child {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--sky);
-  background: var(--wash);
-}
-
 .forecast .sunset-day {
   min-width: 0;
   padding: 14px clamp(12px, 1.55cqi, 23px);
-  border-inline: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
 }
 
 .forecast .sunset-summary {
@@ -703,7 +672,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
-  justify-content: space-between;
+  justify-content: flex-start;
   align-items: center;
   padding: 10px;
 }
@@ -730,6 +699,27 @@
 .sky-window-source, .sky-blue-hour, .sky-no-window { color: #e4edf8; font-size: 12px; margin: 2px 0 0; }
 .sky-blue-hour { margin: 3px 0 0; }
 .sky-no-window { padding: 14px; }
+.sky-focus-opening {
+  position: relative;
+  margin: 6px 1px 0;
+  height: 24px;
+  color: #d5f1ff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-focus-opening span {
+  position: absolute;
+  left: clamp(44px, var(--opening-at), calc(100% - 44px));
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #10395c;
+}
+
+.sky-focus-opening b { color: #fff; }
+.sky-focus-opening + .sky-focus-track { margin-top: 1px; }
 .sky-focus-track, .solar-context-track { position: relative; }
 .sky-focus-track {
   height: 18px;
@@ -794,16 +784,14 @@
 .forecast .forecast-metrics dd { margin-top: 7px; }
 
 @container (max-width: 880px) {
-  .forecast .sunset-overview { grid-template-columns: minmax(145px, 1fr) minmax(0, 2.8fr); }
-  .forecast .sunset-day { border-inline-end: 0; }
-  .forecast .sunset-summary { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+  .forecast .sunset-overview { grid-template-columns: minmax(0, 59fr) minmax(0, 41fr); }
 }
 
 @container (max-width: 540px) {
   .forecast .sunset-overview { grid-template-columns: minmax(0, 1fr); }
-  .forecast .sunset-start { padding: 12px; }
-  .forecast .sunset-day { border-inline: 0; border-top: 1px solid var(--line); }
-  .forecast .sunset-start > strong { font-size: 48px; }
+  .forecast .sunset-day { border-inline: 0; }
+  .forecast .sunset-summary { border-top: 1px solid var(--line); }
+  .forecast-header-actions { justify-content: flex-end; }
   .sky-timeline { min-height: 206px; }
   .sky-timeline-focus { padding-inline: 10px; }
   .solar-context-scale { column-gap: 3px; }

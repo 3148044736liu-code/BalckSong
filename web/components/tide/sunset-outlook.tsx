@@ -59,10 +59,10 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
   const imageType = ["drizzle", "rain", "storm"].includes(theme) ? "rain"
     : ["cloudy", "fog", "snow", "unknown"].includes(theme) ? "overcast" : night ? "night" : "sunset";
   const images = {
-    sunset: { file: "sanya-bay-sunset.jpg", label: "三亚湾晚霞示意" },
-    rain: { file: "coast-rain-11121564.webp", label: "海岸降雨示意" },
-    overcast: { file: "coast-cloud-6510279.webp", label: "海岸阴云示意" },
-    night: { file: "coast-night-10810434.webp", label: "海岸入夜示意" },
+    sunset: "sanya-bay-sunset.jpg",
+    rain: "coast-rain-11121564.webp",
+    overcast: "coast-cloud-6510279.webp",
+    night: "coast-night-10810434.webp",
   };
   const image = images[imageType];
   const golden = interval(sunset?.goldenHour);
@@ -84,12 +84,11 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
   return <>
     <div className="sky-timeline" data-theme={theme} data-scene={imageType}>
       <div className="sky-timeline-picture">
-        <img key={image.file} src={appPath("/weather/" + image.file)} alt=""
+        <img key={image} src={appPath("/weather/" + image)} alt=""
           decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
       </div>
       <div className="sky-timeline-meta">
         <span>{selected === undefined ? "天气暂无" : <><b>{formatTime(selected)}</b> · {weatherThemeLabels[theme]}</>}</span>
-        <span>{image.label}</span>
       </div>
       {view && evening ? <section className="sky-timeline-focus" aria-label="日落晚霞时间轴" data-strength={viewingStrength}>
         <div className="sky-window-heading">
@@ -100,6 +99,11 @@ export function SunsetSchedule({ day, sunrise, set, event, zone, warmup, sunset,
           {golden ? "Sunsethue 黄金时段" : blue ? "Sunsethue 蓝调时段" : "天文参考 · 日落前 15 分钟至后 25 分钟"}
           {viewingStrength === "weak" && " · 观赏条件偏弱"}
         </p>
+        {warmup && <div className="sky-focus-opening">
+          <span style={{ "--opening-at": position(opening, view) } as CSSProperties}>
+            建议开播 <b>{formatTime(opening)}</b>
+          </span>
+        </div>}
         <div className="sky-focus-track" aria-hidden="true">
           {blue && golden && <WindowMark span={blue} view={view} kind="blue" />}
           <WindowMark span={evening} view={view} kind="viewing" />

@@ -24,12 +24,17 @@ export function Assistant({
   const dialog = useRef<HTMLDialogElement>(null);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
+  const idle = !!w && !w.active;
   const prompts = ["今天几点开播？", "这条怎么回？", "下场怎么调整？"];
   function ask(text: string) {
     const query = text.trim();
     if (!query) return;
     let result = "演示助手支持回复话术、流量变化、开播时机和复盘建议。";
-    if (w) {
+    if (idle) {
+      if (/天气|几点|开播时间/.test(query)) result = "打开「播前策划」查看天气和建议开播时间。";
+      else if (/绑定|配对|设备|设置/.test(query)) result = "打开左下角设置，进入「直播间设置」填写房间号或配对采集助手。";
+      else result = "当前没有进行中的场次。在直播工作台填写场次名称并开始记录后，可查看本场弹幕和回复建议。";
+    } else if (w) {
       const msg = selected === null ? undefined : w.messages[selected];
       result = /流量|下降|在线/.test(query)
         ? w.metrics.length
@@ -89,19 +94,19 @@ export function Assistant({
           />
         </div>
         <small>
-          {w ? "本场记录 · 规则匹配" : "模拟演示 · 根据当前页面的样例数据回答"}
+          {idle ? "工作台使用指引" : w ? "本场记录 · 规则匹配" : "模拟演示 · 根据当前页面的样例数据回答"}
         </small>
         <h3>
-          {page === 1 && selected !== null && questions[selected]
+          {idle ? "如何开始记录？" : page === 1 && selected !== null && questions[selected]
             ? questions[selected][1]
             : prompts[page]}
         </h3>
         <div className="prompts">
-          {[
+          {(idle ? ["如何开始记录？", "如何配对设备？", "今天几点开播？"] : [
             prompts[page],
             "在线为什么下降？",
             page === 1 ? "接下来讲什么？" : "开播话术",
-          ].map((text) => (
+          ]).map((text) => (
             <Button
               key={text}
               variant="secondary"
