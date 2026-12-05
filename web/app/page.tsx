@@ -47,13 +47,6 @@ export default function Home() {
     session: string;
     id: string;
   }>();
-  useEffect(() => {
-    if (location.hash === "#postlive") {
-      document
-        .getElementById("postlive-recorder")
-        ?.scrollIntoView({ block: "start" });
-    }
-  }, [w.data.workspace]);
   const current = w.session && !w.session.ended ? w.session : null;
   const [archiveId, chooseArchive] = useState("");
   const [liveLog, showLiveLog] = useState(false);
@@ -197,22 +190,18 @@ export default function Home() {
                 : "海屿露营地"}
 
             </div>
+            {!!w.data.workspace && (
+              <ContinuousRecorder
+                session={w.active}
+                workspace={w.data.workspace}
+                liveASR={!!w.data.liveASR}
+                speech={w.data.liveSpeech}
+              />
+            )}
             <AppearancePicker />
           </div>
         </header>
         <main className="wrap" ref={pageMotion}>
-          {!w.data.workspace && !w.error && (
-            <section className="panel post-recorder" data-idle="true" aria-busy="true">
-              <div className="row"><strong>全程录音</strong><span>正在连接工作区…</span></div>
-            </section>
-          )}
-          {!!w.data.workspace && (
-            <ContinuousRecorder
-              session={w.active}
-              workspace={w.data.workspace}
-              liveASR={!!w.data.liveASR} speech={w.data.liveSpeech}
-            />
-          )}
           {w.error && (
             <div className="notice" role="alert">
               {w.error}
