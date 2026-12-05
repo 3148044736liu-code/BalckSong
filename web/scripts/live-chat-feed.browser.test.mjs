@@ -237,7 +237,7 @@ test("public chat through the live workspace and repeated read snapshots", async
     assert.deepEqual(await entrances(), expected);
     assert.deepEqual(await ids(), ["only"]);
     assert.deepEqual(await metrics(), ["—", "0", "0"]);
-    await page.getByText("已收到工作人员公屏发言", { exact: false }).waitFor();
+    assert.equal(await row("only").locator("strong").innerText(), "主播");
     await page.getByText("收到本场第一条咨询后，这里会显示回复建议。").waitFor();
     await page.locator('.reply-perch[data-alert="false"]').waitFor();
     assert.equal(await list.getByRole("button").count(), 0);
