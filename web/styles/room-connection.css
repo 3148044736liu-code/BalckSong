@@ -198,24 +198,16 @@ main.wrap > .live-status-wrap { margin-block: 8px 12px; }
 .live-status-line {
   display: flex;
   align-items: center;
-  gap: 16px;
   min-height: 32px;
   white-space: nowrap;
-}
-.live-status-line .session-state {
-  flex: none;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
 }
 .live-status-line .room-services {
   flex: 1 0 auto;
   flex-wrap: nowrap;
   gap: 16px;
-  padding: 0 0 0 16px;
+  padding: 0;
   margin: 0;
   border: 0;
-  border-inline-start: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
 }
@@ -231,10 +223,9 @@ main.wrap > .live-status-wrap { margin-block: 8px 12px; }
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
-    padding: 3px 2px;
+    padding-block: 3px;
   }
-  .live-status-line, .live-status-line .room-services { gap: 12px; }
-  .live-status-line .room-services { padding-inline-start: 12px; }
+  .live-status-line .room-services { gap: 12px; }
   /* Anchor help to the outer row, so horizontal scrolling does not clip it. */
   .live-status-line .room-indicator { position: static; }
   .live-status-line .room-indicator [role="tooltip"] {
