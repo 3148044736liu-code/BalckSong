@@ -261,7 +261,7 @@ export function photoConditions(data: WeatherQuery) {
 }
 
 export type DisplayHour = Pick<WeatherSample, "time" | "tempC" | "cloud" | "rainChance" |
-  "precipMm" | "windKph" | "gustKph" | "windDirection" | "visibilityKm" | "condition">;
+  "precipMm" | "windKph" | "gustKph" | "windDirection" | "visibilityKm" | "condition"> & { conditionCode?: number | null };
 
 export function openMeteoHours(hourly: Forecast["hourly"]): DisplayHour[] {
   return hourly.time.map((time, i) => ({
@@ -271,7 +271,7 @@ export function openMeteoHours(hourly: Forecast["hourly"]): DisplayHour[] {
     windKph: hourly.wind_speed_10m[i], gustKph: hourly.wind_gusts_10m?.[i] ?? null,
     windDirection: hourly.wind_direction_10m?.[i] ?? null,
     visibilityKm: Number.isFinite(hourly.visibility[i]) ? hourly.visibility[i] / 1000 : null,
-    condition: null,
+    condition: null, conditionCode: hourly.weather_code?.[i] ?? null,
   }));
 }
 

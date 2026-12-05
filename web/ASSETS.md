@@ -5,8 +5,9 @@
 | 资产 | 位置 | 使用范围 |
 | --- | --- | --- |
 | BoardUI 按钮 | components/base/buttons/button.tsx | 三个页面的主次操作，直接传入 variant、size、leadingIcon 或 trailingIcon |
-| 天气与晚霞卡片 | components/tide/forecast.tsx、components/tide/sunset-outlook.tsx、styles/workspace.css | 开播时间、晚霞参考照片和观赏条件并列。照片下方列出查询地点的日出、日落和日照进度。当地当前时间以红色进度条标注，与开播、日落及摄影窗口共用刻度。逐小时表支持选择时段和展开指标。 |
+| 天气与晚霞卡片 | components/tide/forecast.tsx、sunset-outlook.tsx、hourly-weather-chart.tsx、styles/workspace.css | 天气示意图、日落渐变和晚霞观察区间合用一条主轨。今日昼夜显示查询地当地时间。选中小时同步更新镜头建议、天气和关键词，风速与阵风显示 m/s。 |
 | 三亚湾晚霞照片 | public/weather/sanya-bay-sunset.jpg | 960 × 720 JPEG，播前天气卡片内随前端提供。使用 Wikimedia Commons 缩略图，按容器裁切。作者 Kitabc12345，于三亚湾拍摄，图内标注为示意图。[原作《三亞灣日落4》](https://commons.wikimedia.org/wiki/File:三亞灣日落4.jpg) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 海岸天气示意照片 | public/weather/coast-rain-11121564.webp（960×640）、coast-cloud-6510279.webp（960×640）、coast-night-10810434.webp（650×720） | 雨云为 [Alexey Demidov](https://www.pexels.com/photo/dark-rain-clouds-over-the-sea-11121564/)，阴云为 [Lachlan Ross](https://www.pexels.com/photo/stormy-sea-with-foamy-waves-against-cloudy-sky-6510279/)，入夜为 [Ronalds](https://www.pexels.com/photo/sky-over-the-sea-at-dusk-10810434/)。按 [Pexels 许可](https://www.pexels.com/license/) 作天气界面示意，照片适用其独立许可。 |
 | BoardUI 分段控件 | components/base/segmented-control/segmented-control.tsx | 直播弹幕的全部、待回答与已回答筛选 |
 | 主题、排版、方向 | styles/globals.css、styles/theme.css、styles/typography.css、utils/、components/foundations/ | BoardUI 基础依赖，全站入口在 app/layout.tsx |
 | 海蓝视觉变量 | styles/tide.css | 品牌色、文本、间距、内容宽度、面板、流程与断点 |

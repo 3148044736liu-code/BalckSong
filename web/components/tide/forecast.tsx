@@ -4,8 +4,10 @@ import type { ReactNode } from "react";
 import { RiCalendarScheduleLine, RiCloudLine, RiDropLine, RiExternalLinkLine, RiEyeLine, RiRefreshLine, RiSunFoggyLine, RiTempHotLine, RiTimeLine, RiWindyLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { date, type NextPlan, type Workspace } from "@/lib/workspace";
-import { HourlyOutlook, SunsetSchedule } from "./sunset-outlook";
-import { localDayBounds, localSolarDate, openMeteoHours, opportunity, photoConditions, scoreLabel, type Forecast, type WeatherQuery } from "@/lib/weather";
+import { HourlyWeatherChart } from "./hourly-weather-chart";
+import { SunsetSchedule } from "./sunset-outlook";
+import { cameraAdvice, weatherTheme, weatherThemeLabels, type WeatherSource } from "@/lib/weather-presentation";
+import { localDayBounds, localSolarDate, openMeteoHours, opportunity, photoConditions, scoreLabel, sunsetHours, type DisplayHour, type Forecast, type WeatherQuery } from "@/lib/weather";
 
 const weatherErrors: Record<string, string> = {
   WEATHERAPI_NOT_CONFIGURED: "基础天气服务待配置。",
@@ -30,48 +32,89 @@ function localTime(value: string | null | undefined, timeZone: string, withDate 
 }
 
 function metric(value: number | null | undefined, unit: string) {
-  return value == null ? "暂无" : Number(value.toFixed(1)) + unit;
+  return value == null || !Number.isFinite(value) ? "暂无" : Number(value.toFixed(1)) + unit;
 }
 
-type WeatherMetrics = {
-  temp?: number | null; cloud?: number | null; rain?: number | null;
-  visibility?: number | null; wind?: number | null;
-};
-
-function WeatherStrip({ values }: { values: WeatherMetrics }) {
+function WeatherStrip({ hour }: { hour?: DisplayHour }) {
+  const wind = hour?.windKph;
   const items = [
-    { label: "气温", value: metric(values.temp, "°C"), Icon: RiTempHotLine },
-    { label: "云量", value: metric(values.cloud, "%"), Icon: RiCloudLine },
-    { label: "降雨概率", value: metric(values.rain, "%"), Icon: RiDropLine },
-    { label: "能见度", value: metric(values.visibility, " km"), Icon: RiEyeLine },
-    { label: "风速", value: metric(values.wind, " km/h"), Icon: RiWindyLine },
+    { label: "气温", value: metric(hour?.tempC, "°C"), Icon: RiTempHotLine },
+    { label: "云量", value: metric(hour?.cloud, "%"), Icon: RiCloudLine },
+    { label: "降雨概率", value: metric(hour?.rainChance, "%"), Icon: RiDropLine },
+    { label: "能见度", value: metric(hour?.visibilityKm, " km"), Icon: RiEyeLine },
+    { label: "风速", value: metric(wind == null ? null : wind / 3.6, " m/s"), Icon: RiWindyLine },
   ];
   return <dl className="forecast-metrics">{items.map(({ label, value, Icon }) => (
     <div key={label}><dt><Icon aria-hidden="true" />{label}</dt><dd>{value}</dd></div>
   ))}</dl>;
 }
 
-function ForecastSummary({ start, set, heading, badge, score, scoreType, reason, note, values, source, updated, daylight, children }: {
-  start?: string; set: string; heading: string; badge?: string; score: number | null; scoreType: string;
-  reason: string; note: ReactNode; values: WeatherMetrics; source: ReactNode; updated: string; daylight: ReactNode; children: ReactNode;
-}) {
+type ForecastSummaryProps = {
+  start?: string; heading: string; badge?: string; score: number | null; scoreType: string;
+  reason: string; note: ReactNode; source: ReactNode; updated: string; provider: WeatherSource;
+  day: string; sunrise: string | null; sunset: string | null; event: string | null; zone: string;
+  samples: DisplayHour[]; daily?: Forecast["daily"]; model?: WeatherQuery["sunset"]; history?: boolean;
+  stale?: boolean; alerts?: NonNullable<WeatherQuery["weather"]["alerts"]>;
+};
+
+function ForecastSummary({
+  start, heading, badge, score, scoreType, reason, note, source, updated, provider,
+  day, sunrise, sunset, event, zone, samples, daily, model, history, stale, alerts,
+}: ForecastSummaryProps) {
+  const hours = sunsetHours(samples, event);
+  const dusk = Date.parse(event ?? "");
+  const [picked, pick] = useState<number>();
+  const nearest = hours.reduce<(typeof hours)[number] | undefined>((best, h) =>
+    !best || Math.abs(h.stamp - dusk) < Math.abs(best.stamp - dusk) ? h : best, undefined);
+  const active = hours.find(h => h.stamp === picked) ?? nearest;
+  const theme = weatherTheme(active, provider);
+  const severe = active !== undefined && alerts?.some(alert => {
+    if (!/severe|extreme|严重|极端|橙色|红色/i.test(alert.severity ?? "")) return false;
+    const starts = Date.parse(alert.effective ?? ""), ends = Date.parse(alert.expires ?? "");
+    return (!Number.isFinite(starts) || starts <= active.stamp) && (!Number.isFinite(ends) || ends >= active.stamp);
+  });
+  const advice = cameraAdvice({ hour: active, event, source: provider, stale, history, severe });
+  const viewingStrength = stale || history || (score !== null && score < 35) ? "weak"
+    : score !== null && score >= 65 ? "good" : "fair";
+  const selectedTime = localTime(active?.time, zone);
   return <>
     <div className="sunset-overview">
-      <div className="sunset-start"><span>{start ? "建议开播时间" : "当地日落时间"}</span>
-        <strong>{start ?? set}</strong>
+      <div className="sunset-start">
+        <span>{start ? "建议开播时间" : "当地日落时间"}</span>
+        <strong>{start ?? localTime(event, zone)}</strong>
         {start && <small><RiTimeLine aria-hidden="true" />日落前 30 分钟预热</small>}
+        {advice.keywords.length > 0 && <ul className="sunset-keywords" aria-label="当前时段的推荐关键词">
+          {advice.keywords.map(word => <li key={word}>{word}</li>)}
+        </ul>}
       </div>
-      <div className="sunset-day">{daylight}</div>
+      <div className="sunset-day">
+        <SunsetSchedule day={day} sunrise={sunrise} set={sunset} event={event} zone={zone}
+          warmup={Boolean(start)} sunset={model} daily={daily} theme={theme}
+          selected={active?.stamp} viewingStrength={viewingStrength} />
+      </div>
       <div className="sunset-summary">
-        <h3><RiCloudLine aria-hidden="true" />{heading}</h3>
-        <div className="sunset-tags">{badge && <span>{badge}</span>}
-          {score != null && <b>{scoreType} {score} / 100</b>}</div>
-        <p>{reason}</p><small>{note}</small>
+        <div className="sunset-tags">
+          <span className="forecast-camera-hour">{active ? selectedTime + " · " + weatherThemeLabels[theme] : "时段暂无"}</span>
+          <b>{history ? "主播镜头回看" : "主播镜头建议"}</b>
+        </div>
+        <h3>{advice.label}</h3>
+        <p aria-live="polite">{advice.text}</p>
+        <div className="forecast-sunset-score">
+          <strong>{heading}</strong>
+          <div className="sunset-tags">
+            {badge && <span>{badge}</span>}
+            {score !== null && <b>{scoreType} {score} / 100</b>}
+          </div>
+          <p>{reason}</p><small>{note}</small>
+        </div>
       </div>
     </div>
-    <WeatherStrip values={values} />
-    <div className="forecast-source"><span>{source}</span><span>{updated}</span></div>
-    {children}
+    <WeatherStrip hour={active} />
+    <div className="forecast-source">
+      <span>{source}{active && <> · {selectedTime} {history ? "历史时段" : "预报时段"}</>}</span>
+      <span>{updated}</span>
+    </div>
+    <HourlyWeatherChart hours={hours} active={active} onPick={pick} zone={zone} event={event} history={history} />
   </>;
 }
 
@@ -91,22 +134,18 @@ function ExternalWeather({ data, conditions, start }: {
   return <>
     {(weather.stale || sunset.stale) && <p role="status" className="forecast-status">部分数据来自过期缓存</p>}
     {conditions.alerts.map((alert, index) => <p key={index} role="status" className="forecast-status forecast-alert">天气预警 · {alert.title ?? alert.event ?? "查看当地气象预警"}</p>)}
-    <ForecastSummary start={start} set={localTime(conditions.event, zone)}
+    <ForecastSummary start={start} day={data.date} sunrise={weather.sunrise}
+      sunset={weather.sunset ?? conditions.event} event={conditions.event} zone={zone}
+      provider="weatherapi" samples={weather.hourly} model={sunset}
+      history={data.kind === "history"} stale={weather.stale || sunset.stale} alerts={weather.alerts ?? undefined}
       score={score} scoreType="模型质量分"
       heading={score == null ? "晚霞评分暂无" : "晚霞" + scoreLabel(score)}
       reason={conditions.reason}
       note={score == null ? (data.kind === "history" ? "历史日期无晚霞预测" : weatherErrors[sunset.status] ?? "晚霞模型暂不可用")
         : sunset.qualityText ?? "Sunsethue 日落质量预测"}
-      values={{ temp: sample?.tempC, cloud: sample?.cloud, rain: sample?.rainChance, visibility: sample?.visibilityKm, wind: sample?.windKph }}
       source={<><SourceLink href="https://www.weatherapi.com/">WeatherAPI.com</SourceLink>
-        {sunset.time && <> · <SourceLink href="https://sunsethue.com/">Sunsethue</SourceLink></>}
-        {" · "}{localTime(sample?.time, zone)} {data.kind === "history" ? "历史时段" : "预报时段"}</>}
-      updated={"更新于 " + localTime(weather.updatedAt, zone, true) + "（" + zone + "）"}
-      daylight={<SunsetSchedule day={data.date} sunrise={weather.sunrise} set={weather.sunset ?? conditions.event} event={conditions.event}
-        zone={zone} warmup={Boolean(start)} sunset={sunset} />}
-    >
-      <HourlyOutlook samples={weather.hourly} event={conditions.event} zone={zone} history={data.kind === "history"} />
-    </ForecastSummary>
+        {sunset.time && <> · <SourceLink href="https://sunsethue.com/">Sunsethue</SourceLink></>}</>}
+      updated={"更新于 " + localTime(weather.updatedAt, zone, true) + "（" + zone + "）"} />
     <details className="forecast-tools"><summary>更多天气详情</summary>
       <div className="forecast-details">
         <p>{placeName} · {zone}{weather.moonPhase && " · 月相 " + weather.moonPhase}</p>
@@ -291,17 +330,14 @@ export function ForecastPanel({
         <Button size="small" variant="secondary" leadingIcon={RiRefreshLine} onClick={() => reload((v) => v + 1)}>刷新预报</Button>
       </div>
       {external && photo ? <ExternalWeather data={external} conditions={photo} start={plan?.start} />
-        : slot && data ? <ForecastSummary start={slot.start} set={slot.sunset}
+        : slot && data ? <ForecastSummary start={slot.start} day={slot.day} daily={data.daily}
+          sunrise={slot.day + "T" + slot.sunrise + ":00+08:00"} sunset={fallbackEvent}
+          event={fallbackEvent} zone="Asia/Shanghai" provider="open-meteo" samples={openMeteoHours(data.hourly)}
           score={slot.score} scoreType="规则指数"
           heading={slot.label.startsWith("观赏") ? "晚霞" + slot.label : slot.label} badge={slot.confidence + "置信度"}
           reason={slot.score == null ? slot.reason : slot.scene === "室内探店" ? "建议备好室内机位，开播前复核西侧天空。" : slot.reason} note="Open-Meteo 规则估算 · 未计入西侧云层高度"
-          values={{ temp: slot.temp, cloud: slot.cloud, rain: slot.rain, visibility: slot.visibility / 1000, wind: slot.wind }}
-          source={<><SourceLink href="https://open-meteo.com/">Open-Meteo 预报</SourceLink> · {slot.hour} 时段</>}
-          updated={"更新于 " + date(slot.updated) + "（北京时间）"}
-          daylight={<SunsetSchedule day={slot.day} daily={data.daily} sunrise={null} set={null}
-            event={fallbackEvent} warmup zone="Asia/Shanghai" />} >
-            <HourlyOutlook samples={openMeteoHours(data.hourly)} event={fallbackEvent} zone="Asia/Shanghai" />
-          </ForecastSummary>
+          source={<SourceLink href="https://open-meteo.com/">Open-Meteo 预报</SourceLink>}
+          updated={"更新于 " + date(slot.updated) + "（北京时间）"} />
         : <p role="status" className="forecast-message">{error || (data ? "预报已过期，请刷新。" : "正在读取预报…")}</p>}
       <details className="forecast-tools"><summary>更换地点或日期</summary>
         <form className="forecast-search" onSubmit={(e) => {

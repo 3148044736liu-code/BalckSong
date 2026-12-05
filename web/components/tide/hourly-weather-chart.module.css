@@ -1,0 +1,119 @@
+.outlook {
+  --weather-series: var(--ocean);
+  min-width: 0;
+  margin-inline: var(--space);
+  padding-block: 18px 14px;
+}
+
+.outlook:is([data-metric="windKph"], [data-metric="gustKph"]) { --weather-series: var(--green); }
+.outlook[data-metric="tempC"] { --weather-series: #c06329; }
+.outlook[data-metric="cloud"] { --weather-series: #597291; }
+
+.header,
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.header h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--ink);
+  font-size: clamp(16px, 1.6cqi, 20px);
+  font-weight: 700;
+}
+
+.header svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--ocean);
+}
+
+.readout {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.readout b {
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 730;
+  white-space: nowrap;
+}
+
+.controls { margin-block: 11px; }
+.metrics { display: flex; flex-wrap: wrap; gap: 5px; }
+
+.metric[aria-pressed="true"] {
+  background: var(--wash);
+  color: var(--ocean);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ocean) 32%, white);
+}
+
+.plot {
+  height: clamp(145px, 21cqi, 205px);
+  background: linear-gradient(180deg, #fff 15%, #f7fbff);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.hours {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.hour {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 5px;
+  min-height: 40px;
+  padding: 4px 3px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: #f5f9fd;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 640;
+}
+
+.hour svg { flex: none; width: 12px; height: 12px; color: var(--ocean); }
+.hour:hover { border-color: var(--line); background: var(--wash); }
+.hour[aria-pressed="true"] { border-color: #b4d8fc; background: var(--wash); color: #075aaf; }
+
+.detail,
+.empty {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  min-height: 110px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+@media (max-width: 540px) {
+  .outlook { padding-block: 14px; }
+  .header { align-items: flex-start; gap: 5px 14px; }
+  .hour { min-height: 44px; }
+}
