@@ -1,3 +1,5 @@
+import { needs, contextNote, type Context } from "./dialogue.ts";
+export type { Context } from "./dialogue.ts";
 import { createHash } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import {
@@ -14,13 +16,6 @@ export type Spec = {
   people: number[];
   flavor: string;
   provisional?: boolean;
-};
-export type Context = {
-  topic?: string;
-  stage?: number;
-  online?: number;
-  speech?: string;
-  previous?: string;
 };
 export type Options = { common: boolean; merchant: boolean; ai: boolean };
 export type Choice = {
@@ -138,29 +133,52 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
       ].map((m) => num(m[1])),
     ),
   ];
-  const sizes = [
-    ...q.matchAll(/(\d+|[一二两三四五六七八九十双])个?[人位]/g),
-  ].map((m) => num(m[1]));
-  const budget = q.match(
-    /(?:预算|不超过|最多|不高于|上限)(\d+)|(\d+)(?:元|块)?(?:以内|以下|预算)/,
-  );
+  const current = needs(q);
+  const sizes = current.sizes.length
+    ? current.sizes
+    : context.party
+      ? [context.party]
+      : [];
+  const cap = current.budget ?? context.budget ?? Infinity;
+  const preference = current.flavor ?? context.flavor;
+  const hearty = current.hearty || context.hearty;
+  const value = current.value || context.value;
   const exact = q.match(
     /(?:两款|两种|这款)?(\d+)元(?:的)?(?:怎么选|选哪|有哪些|有什么|哪款)/,
   );
-  const cap = budget ? Number(budget[1] ?? budget[2]) : Infinity;
+  const compact = (v: string) => v.replace(/\s/g, "").replace(/[–—~至]/g, "-");
   const named = products.filter(
     (r) =>
-      q.includes(r.name.replaceAll(" ", "")) ||
+      compact(q).includes(compact(r.name.split("｜").at(-1))) ||
       r.spec?.aliases.some((a: string) => q.includes(a)),
   );
-  const preference = q.match(
-    /不辣|不吃辣|酸辣|咸香|清汤|清甜|椰子鸡|椰奶鸡|盐焗鸡|糟粕醋|椰香/,
-  )?.[0];
+  const pointing =
+    /第[一二三123]款|多少钱|啥价|价格|几人|多少人|里面|有什么|有啥|包含|哪些菜|口味|味道|辣不辣|能退|能用|够吃|锅底|这个|那款|第[一二三123]个|前者|后者/.test(
+      q,
+    );
+  const useFocus = !links.length && !named.length && context.topic && pointing;
+  const ambiguous =
+    !links.length &&
+    !named.length &&
+    !context.topic &&
+    pointing &&
+    (context.candidates?.length ?? 0) > 1 &&
+    !current.sizes.length &&
+    !current.flavor &&
+    current.budget === undefined &&
+    !current.hearty &&
+    !/推荐|怎么选/.test(q);
   const recommend =
+    !links.length &&
+    !useFocus &&
+    !ambiguous &&
     !!(
       sizes.length ||
-      budget ||
+      Number.isFinite(cap) ||
       exact ||
+      hearty ||
+      value ||
+      (preference && context.previous) ||
       /推荐|吃哪个|怎么选|哪款|看几号|哪几号|适合|想吃|有.*口.*吗/.test(q)
     ) &&
     (!named.length || /推荐|吃哪个|怎么选|选哪|看几号|适合/.test(q));
@@ -169,6 +187,7 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
     matches = links
       .map((n) => products.find((r) => r.spec?.link === n))
       .filter(Boolean) as QueryResultRow[];
+  else if (useFocus) matches = products.filter((r) => r.id === context.topic);
   else if (recommend) {
     matches = products.filter(
       (r) =>
@@ -183,18 +202,31 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
         sizes.some((n) => n >= r.spec.people[0] && n <= r.spec.people.at(-1)),
       );
     if (preference)
-      matches = matches.filter((r) =>
-        (r.name + r.spec.flavor).includes(preference),
-      );
-    matches.sort((a, b) => a.spec.link - b.spec.link);
-  } else if (
-    !matches.length &&
-    context.topic &&
-    /多少钱|那|这|它|刚才|用吗|几人|多少人|辣|能退|怎么卖|包含|有啥/.test(q)
-  ) {
+      matches = matches.filter((r) => {
+        const flavor = r.name + r.spec.flavor;
+        if (/清淡|清汤/.test(preference)) return /清甜|清汤|清淡/.test(flavor);
+        if (/不辣|不吃辣/.test(preference)) return !/辣/.test(flavor);
+        return flavor.includes(preference);
+      });
+    matches.sort((a, b) => {
+      if (hearty && a.spec.people.at(-1) !== b.spec.people.at(-1))
+        return b.spec.people.at(-1) - a.spec.people.at(-1);
+      if (value && +a.price !== +b.price) return +a.price - +b.price;
+      return a.spec.link - b.spec.link;
+    });
+  } else if (!matches.length && context.topic)
     matches = products.filter((r) => r.id === context.topic);
-  }
-  return { matches, links, sizes, cap, recommend, preference };
+  return {
+    matches,
+    links,
+    sizes,
+    cap,
+    recommend,
+    preference,
+    hearty,
+    value,
+    ambiguous,
+  };
 }
 const storeTopics: [RegExp, string][] = [
   [/最后点单|还能点|能点菜/, "最后点单"],
@@ -218,16 +250,24 @@ export function analyze(
   w?: Weather,
   now = Date.now(),
 ) {
-  const q = text.normalize("NFKC").replace(/\s/g, "");
+  const q = (text + (context.weather ?? ""))
+    .normalize("NFKC")
+    .replace(/\s/g, "");
   const blocked = unsafe.test(q) || /^(.)\1{5,}$/u.test(q);
   const valid = options.merchant
     ? rows.filter((r) => r.valid && !unsafe.test(r.name + r.detail))
     : [];
-  const { matches, links, sizes, cap, recommend, preference } = resolve(
-    q,
-    valid,
-    context,
-  );
+  const {
+    matches,
+    links,
+    sizes,
+    cap,
+    recommend,
+    preference,
+    hearty,
+    value,
+    ambiguous,
+  } = resolve(q, valid, context);
   const found = rules.filter(([, rx]) => rx.test(q)).map(([name]) => name);
   if (
     links.length ||
@@ -235,6 +275,8 @@ export function analyze(
     /商品|单品|生蚝|鱼饼|椰奶鸡|椰子鸡|盐焗鸡|糟粕醋|鱿鱼煲/.test(q)
   )
     found.push("商品");
+  if ((hearty || value || recommend || ambiguous) && !found.includes("套餐"))
+    found.push("套餐");
   const silent =
     blocked ||
     /^(晚霞|风景|日落|这里|海边)(真|好|太|很)?(美|漂亮|好看)[啊呀！!]*$/.test(
@@ -309,6 +351,20 @@ export function analyze(
     parts.push(question);
   }
   function product() {
+    if (ambiguous) {
+      ask("您说的是刚才推荐里的几号套餐？");
+      return;
+    }
+    if (hearty && !sizes.length && !matches.length && !links.length) {
+      ask(
+        context.hint
+          ? "您是刚才说的" +
+              context.hint +
+              "位吗？饭量大的话，咱们可以按人数选份量宽裕些的套餐。"
+          : "您一共几位呀？我按人数帮您挑份量宽裕些的套餐。",
+      );
+      return;
+    }
     if (links.length && matches.length !== links.length) {
       need("该链接的有效资料");
       return;
@@ -338,6 +394,36 @@ export function analyze(
       return;
     }
     if (matches.length === 1) topic = matches[0].id;
+    if (
+      hearty &&
+      recommend &&
+      matches.length &&
+      matches[0].spec?.people.length &&
+      sizes.length === 1 &&
+      !links.length
+    ) {
+      const n = sizes[0];
+      const roomy = matches.filter((r) => r.spec.people.at(-1) > n);
+      const options = (roomy.length ? roomy : matches).slice(0, 2);
+      for (const r of options) cite(r);
+      parts.push(
+        n +
+          "位饭量大，可以看看" +
+          options
+            .map(
+              (r) => r.name.replace("｜", "") + "（" + Number(r.price) + "元）",
+            )
+            .join("或") +
+          "。",
+      );
+      const room = options.some((r) => r.spec.people.at(-1) > n);
+      parts.push(
+        room
+          ? "按标注人数选会宽裕些，实际分量还得看大家的食量。"
+          : "按标注人数已经到上限，建议先看看菜量再决定是否加菜。",
+      );
+      return;
+    }
     for (const r of matches.slice(0, 3)) {
       const spec: Spec | undefined = r.spec;
       if (has("价格") && r.price == null) {
@@ -374,9 +460,11 @@ export function analyze(
         need("每份只数");
         continue;
       }
-      const ingredient = q.match(
-        /(?:有没?有?|包含|含不含|含)([\u4e00-\u9fa5]{1,8}?)(?:吗|么|不|没有|[?？]|$)/,
-      )?.[1];
+      const ingredient = /有什[么麼]|含什[么麼]|有啥|有哪些|包含哪些/.test(q)
+        ? undefined
+        : q.match(
+            /(?:有没?有?|包含|含不含|含)([\u4e00-\u9fa5]{1,8}?)(?:吗|么|不|没有|[?？]|$)/,
+          )?.[1];
       if (
         (ingredient &&
           !/什么|哪些|几|锅底|啥|价格|位|房|货|桌|人|口味|海鲜/.test(
@@ -388,6 +476,11 @@ export function analyze(
       ) {
         parts.push(label + "的菜品明细没有写清这一项，我帮您问一下店里。");
         need("菜品明细");
+        continue;
+      }
+      if (/锅底(里|里面|中).*(什么|哪些|啥)/.test(q)) {
+        parts.push(label + "是" + spec.flavor + "，锅底的具体配料要问店里。");
+        need("锅底配料");
         continue;
       }
       if (/锅底/.test(q) && !r.detail.includes("锅底")) {
@@ -427,10 +520,17 @@ export function analyze(
             "。",
         );
       }
+      if (hearty && spec.people.length) {
+        parts.push("这是标注的用餐人数，饭量大的话可以先看菜量再加菜。");
+      }
       if (/辣|能调|换口味/.test(q)) {
         parts.push("具体辣度和能否调整要向门店确认。");
         need("辣度调整");
       }
+    }
+    if (recommend && /不辣|不吃辣/.test(preference ?? "")) {
+      parts.push("能否做成不辣的要问店里。");
+      need("辣度");
     }
     if (recommend && matches.length > 1 && !preference) {
       followup = questions[4];
@@ -549,7 +649,7 @@ export function analyze(
     if (/最后点单|还能点|低消|发票|换菜|加工费|野生|包场|能调|换锅/.test(q))
       need("门店当日安排");
     if (has("购买意向")) need("购买入口");
-    if (has("优惠") && !has("停车")) fact("优惠", "优惠");
+    if (has("优惠") && !has("停车") && !value) fact("优惠", "优惠");
     const productRequest =
       has("商品", "价格", "人数", "套餐", "口味", "房型") || recommend;
     if (
@@ -596,6 +696,7 @@ export function analyze(
   const ids = evidence.map((r) => r.id);
   const groupKey = hash([
     intents,
+    contextNote(context, valid),
     ids,
     links,
     sizes,
@@ -630,6 +731,7 @@ export function analyze(
     ids,
     topic,
     groupKey,
+    contextNote: contextNote(context, valid),
     material: evidence.find((r) => r.mime)?.id ?? null,
   };
 }

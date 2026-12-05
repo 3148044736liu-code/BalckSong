@@ -53,7 +53,9 @@ export type Entry = {
     ignored?: boolean;
     ids?: string[];
     version?: string;
-    context?: { previous?: string };
+    context?: { previous?: string; trail?: string[]; hint?: number };
+    contextNote?: string;
+    hasViewer?: boolean;
     usage?: { ms?: number; cached?: boolean };
 
     reply: string;

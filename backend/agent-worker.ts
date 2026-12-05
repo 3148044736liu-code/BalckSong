@@ -57,7 +57,7 @@ async function run(row: QueryResultRow) {
     p.baseKey,
   ]);
   const { request, cached } = shared(key, () =>
-    complete(p.content, p.brief, facts),
+    complete(p.content, p.brief, facts, fetch, p.contextNote),
   );
   const { choice, reply, usage } = await request;
   failures = 0;

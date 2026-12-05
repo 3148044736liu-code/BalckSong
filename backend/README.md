@@ -123,4 +123,8 @@ if (current) {
 
 主服务维持 Unix 套接字隔离。主服务和 worker 通过 TIDE_FORECAST 读取相同的本地预报文件，约定见 local-guide.ts。校验坐标、北京时间日期、更新时刻及 3 小时有效窗口。worker 独立使用 systemd 环境文件配置 ARK_API_KEY、TIDE_AGENT_MODEL，可选 TIDE_INPUT_PER_MILLION 和 TIDE_OUTPUT_PER_MILLION（元/百万 token），未配置单价时费用为空。仅绑定工作区可在商家知识库启用豆包。新问题会发送截短的弹幕、规则建议与可用资料标题，连续七位以上数字被遮盖。启用后模拟验收也会消耗额度。自动重试次数为零，超时和未知结果保留规则建议，主播可手动重新生成。
 
-POST /workspace 的 configure 同时传 common、merchant、ai 布尔值。save 支持 link、aliases、people、flavor 字符串，私有导入的暂定报价允许沿用至人工更新。ignore 传 session、event、ignored，retry 传 session、event，answer 可传 together 标记当前未答组。所有写操作附带独立 request UUID。state 为 rules、queued、running、ready 或 failed。people 为空表示身份不足，count 为当前窗口内同组次数。商品上下文只接受同场最近两分钟可区分的观众。组内保留每条事件，按 seq 处理，两个后台任务并行，共用 30 秒内相同问题的模型结果。归档按事件记录复盘，已回答表示主播操作，采纳程度未知。
+POST /workspace 的 configure 同时传 common、merchant、ai 布尔值。save 支持 link、aliases、people、flavor 字符串，私有导入的暂定报价允许沿用至人工更新。ignore 传 session、event、ignored，retry 传 session、event，answer 可传 together 标记当前未答组。所有写操作附带独立 request UUID。state 为 rules、queued、running、ready 或 failed。people 为空表示身份不足，count 为当前窗口内同组次数。个人上下文按工作区、场次和匿名标识关联。每次在近 10 分钟有效窗口内检索最近 6 条未忽略的咨询，人数、预算和口味以最新明确条件为准。已答仍可追问，切场或换话题后停止引用。回放事件用于复盘，临时上下文在读取时生成。只有昵称时，近两分钟内的单一人数仅用于反问核对。组内保留每条事件，按 seq 处理，两个后台任务并行，共用 30 秒内相同问题的模型结果。归档按事件记录复盘，已回答表示主播操作，采纳程度未知。
+
+### 连续追问验收
+
+已有库可再次执行 agent.sql 增加观众检索索引。在「模拟验收」选择观众 A 输入人数和预算，切换观众 B 询问另一款，再切回 A 追问饭量。展开依据查看同场提问时间和内容。追问版采集助手传递匿名标识，旧版及窗口识别无法确认身份时不继承个人商品。切换时间、商品、资料版本时重新检索，豆包仅接收结构化条件摘要。

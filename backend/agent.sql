@@ -9,4 +9,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS unique_active_link ON knowledge(owner,(spec->>
 CREATE INDEX IF NOT EXISTS agent_jobs ON events(seq)
  WHERE payload->>'state' IN ('queued','running');
 CREATE INDEX IF NOT EXISTS agent_timeline ON events(session_id,seq DESC);
+CREATE INDEX IF NOT EXISTS agent_viewer_history ON events(session_id,(payload->>'viewer'),seq DESC)
+ WHERE kind='chat';
 COMMIT;

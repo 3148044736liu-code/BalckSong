@@ -1,3 +1,4 @@
+import { dialogue } from "./dialogue.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "./agent.ts";
@@ -128,4 +129,31 @@ test("reject untrusted generation and transport failure", async () => {
     }),
     /timeout/,
   );
+});
+test("follow-up reuses constraints, never prior prices, and resets on a topic change", () => {
+  const history: { event_id: string; payload: Record<string, unknown> }[] = [];
+  function say(content: string) {
+    const context = dialogue(content, history, rows);
+    const answer = analyze(content, rows, options, context);
+    history.unshift({
+      event_id: String(history.length),
+      payload: { content, ...answer, context },
+    });
+    return answer;
+  }
+  assert.match(say("两个人预算35元，性价比高的").reply, /31元/);
+  assert.doesNotMatch(say("那我们比较能吃呢").reply, /38元/);
+  say("重新开始，1号多少钱");
+  rows[0].price = "30";
+  try {
+    assert.match(say("里面有什么").reply, /30元.*雪梨/);
+  } finally {
+    rows[0].price = "31";
+  }
+  say("店几点营业");
+  assert.equal(say("多少钱").status, "需追问");
+  say("两个人吃哪个");
+  assert.equal(say("多少钱").status, "需追问");
+  assert.match(say("第二个呢").reply, /38元/);
+  assert.match(say("1号套餐里都有什么").reply, /冰糖/);
 });

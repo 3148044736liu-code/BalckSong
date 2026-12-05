@@ -68,6 +68,7 @@ paths:
                 title: {type: string, maxLength: 80}
                 mode: {enum: [manual, demo, dyhub]}
                 content: {type: string, maxLength: 1000, description: note 最多 500 字，speech 最多 1000 字}
+                person: {type: string, enum: [A, B], default: A, description: 仅限模拟验收时 note 选择独立观众}
                 ocr: {type: boolean, default: false, description: DyHub 场次 note 仅允许 ocr 为 true 且提供 content 并省略 online。记录来源为 ocr。}
                 online: {type: string, pattern: '^[0-9]{1,9}$'}
                 stage: {type: integer, minimum: 0, maximum: 5}
@@ -96,7 +97,7 @@ paths:
             application/json:
               schema:
                 oneOf:
-                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失'}
+                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失'}
                   - {type: object, required: [room, authorized]}
                   - type: object
                     required: [code, expires]

@@ -39,10 +39,12 @@ export async function complete(
   answer: string,
   facts: string[],
   transport = fetch,
+  context = "",
 ) {
   const start = Date.now();
   const input = JSON.stringify({
     弹幕: text.slice(0, 300),
+    已确认的同场追问条件: context.slice(0, 100),
     建议: answer.slice(0, 350),
     资料: facts.slice(0, 28),
   }).replace(/\d{7,}/g, "[隐去]");
