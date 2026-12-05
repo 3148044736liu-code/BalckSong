@@ -126,10 +126,34 @@ export function PostliveReview({
     jobs: Job[];
     capabilities: { model: boolean; modelReason?: string | null };
   };
-  const sessionRead = useReviewRead<ReviewInfo>("/sessions/" + session.id, "场次资料", updating);
+  const [listGeneration, setListGeneration] = useState(0);
+  const channel = useRef<BroadcastChannel | null>(null);
+  const sessionRead = useReviewRead<ReviewInfo>("/sessions/" + session.id, "场次资料", updating, listGeneration);
   const info = sessionRead.data;
-  const [selection, chooseJob] = useState("");
-  const jobId = info ? selection || info.jobs[0]?.id || "" : "";
+  // The server orders this session's jobs by creation time, newest first.
+  const jobId = info?.jobs[0]?.id ?? "";
+  const reloadList = sessionRead.reload;
+  useEffect(() => {
+    const resume = () => { if (!document.hidden) void reloadList(); };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("online", resume);
+    let bus: BroadcastChannel | undefined;
+    try {
+      bus = new BroadcastChannel("tide-postlive-latest");
+      bus.onmessage = e => {
+        if (e.data === session.id) setListGeneration(n => n + 1);
+      };
+    } catch { /* Focus and explicit refresh also revalidate the list. */ }
+    channel.current = bus ?? null;
+    return () => {
+      channel.current = null;
+      bus?.close();
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("online", resume);
+    };
+  }, [session.id, reloadList]);
   const jobRead = useReviewRead<Job>(jobId ? "/jobs/" + jobId : "", "复盘报告", processing);
   const job = jobRead.data;
   const [error, setError] = useState(""),
@@ -141,7 +165,9 @@ export function PostliveReview({
     [nextText, setNextText] = useState<number | null>(null);
   const [search, setSearch] = useState(""),
     [query, setQuery] = useState("");
-  const [matchOffset, setMatchOffset] = useState(0);
+  const [matchPage, setMatchPage] = useState({ jobId: "", offset: 0 });
+  const matchOffset = matchPage.jobId === jobId ? matchPage.offset : 0;
+  const setMatchOffset = (offset: number) => setMatchPage({ jobId, offset });
   const matchRead = useReviewRead<{ items: QuestionMatch[]; nextOffset: number | null }>(
     job?.result ? "/jobs/" + jobId + "/matches?offset=" + matchOffset : "", "问答明细"
   );
@@ -240,7 +266,7 @@ export function PostliveReview({
   }
   async function startAnalysis(model: boolean) {
     await perform(async () => {
-      const r = await postApi("/sessions/" + session.id + "/analyses", "POST", {
+      await postApi("/sessions/" + session.id + "/analyses", "POST", {
         request: crypto.randomUUID(),
         config: {
           minSeconds: min,
@@ -249,10 +275,9 @@ export function PostliveReview({
           model,
         },
       });
-      chooseJob(r.id);
-      setMatchOffset(0);
+      setListGeneration(n => n + 1);
+      channel.current?.postMessage(session.id);
       setTab("summary");
-      await sessionRead.reload();
     });
   }
   async function editMatch(row: QuestionMatch) {
@@ -414,28 +439,6 @@ export function PostliveReview({
               )}
           </div>
         ))}
-      {!!info?.jobs.length && (
-        <label className="post-version">
-          报告版本
-          <select
-            value={jobId}
-            onChange={(e) => {
-              chooseJob(e.target.value);
-              setMatchOffset(0);
-            }}
-          >
-            {info.jobs.map((j) => (
-              <option value={j.id} key={j.id}>
-                {new Date(
-                  (j as Job & { created_at: string }).created_at,
-                ).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}{" "}
-                · {j.config?.model ? reviewProvider(j) + " 任务" : "规则复盘"} ·{" "}
-                {statusLabels[j.state] ?? j.state}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       {job && (
         <div className="post-progress" role="status">
           <strong>
@@ -720,11 +723,6 @@ export function PostliveReview({
               >
                 带入下一场策划
               </Button>
-              {summary.limitations.map((x) => (
-                <small className="post-note" key={x}>
-                  {x}
-                </small>
-              ))}
             </>
           )}
         </div>
