@@ -59,6 +59,8 @@ test("a workbench reconnect, ended room and closed window never launch or reload
   const snap=async (run) => {sockets.at(-1).emit("message",JSON.stringify({sync,roomId:"71",run}));await flush();};
   const reconnect=async()=>{sockets.at(-1).emit("close",1006);t.mock.timers.tick(2100);await flush();};
   input.emit("line","resume 71 "+"a".repeat(64));
+  sockets.at(-1).emit("message",JSON.stringify({sync,roomId:"71",run:null,awaitingVersion:true}));
+  await flush(); assert.ok(!logs.includes("workbench-online"));
   await snap(a); assert.equal(launches,0); assert.ok(logs.includes("workbench-online")); assert.ok(logs.includes("window-paused"));
   input.emit("line","retry");await flush();assert.equal(launches,1);
   t.mock.timers.tick(1000);await flush();

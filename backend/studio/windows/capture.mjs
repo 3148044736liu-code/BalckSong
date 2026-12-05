@@ -301,6 +301,7 @@ function attach(code) {
       return;
     }
     if (token && (frame.run === null || /^[0-9a-f-]{36}$/.test(frame.run))) {
+      if (frame.awaitingVersion === true) return;
       attempts = 0;
       const updated = acceptRoomSnapshot(frame,roomId,sync);
       if (!updated) return;

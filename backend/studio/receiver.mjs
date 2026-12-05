@@ -62,7 +62,8 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
   function notify() {
     if (source?.readyState !== WebSocket.OPEN) return;
     const canFollow = supportsRoomSync(source.version) || roomId === anchor;
-    source.send(JSON.stringify({ roomId, sync, run: canFollow ? current?.id ?? null : null }));
+    source.send(JSON.stringify({ roomId, sync, run: canFollow ? current?.id ?? null : null,
+      ...(current && !canFollow ? { awaitingVersion: true } : {}) }));
   }
   server.on("upgrade", (req, socket, head) => {
     const auth = req.headers.authorization ?? "";
