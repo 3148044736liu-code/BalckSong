@@ -115,19 +115,13 @@ function LiveStatusRow({ status, deviceStatus }: { status: string; deviceStatus?
   );
 }
 
-export function LiveStandby({ status, deviceStatus, hasSession, busy, prepare }: {
-  status: string; deviceStatus: ReactNode; hasSession: boolean; busy: boolean; prepare: () => void;
+export function LiveStandby({ status, deviceStatus }: {
+  status: string; deviceStatus: ReactNode;
 }) {
   const [pane, setPane] = useState<Pane>("reply");
   const [filter, setFilter] = useState("全部");
   return (
     <>
-      <div className="heading">
-        <h1>直播工作台</h1>
-        <Button className="ml-auto" disabled={busy} onClick={prepare} trailingIcon={RiArrowRightLine}>
-          {hasSession ? "继续本场" : "准备开播"}
-        </Button>
-      </div>
       <LiveStatusRow status={status} deviceStatus={deviceStatus} />
       <PanePicker value={pane} onChange={setPane} />
       <div className="live-grid live-standby" data-pane={pane}>
@@ -388,7 +382,7 @@ export function Live({
       <div className="heading">
         {w && session ? (
           <>
-            <h1>{session.title}</h1>
+            <h2>{session.title}</h2>
             <a
               href={"https://live.douyin.com/" + session.room}
               rel="noreferrer"
@@ -409,7 +403,7 @@ export function Live({
           </>
         ) : (
           <>
-            <h1>{title}</h1>
+            <h2>{title}</h2>
             <span className="live-dot">
               <i />
               直播中

@@ -100,6 +100,8 @@ function ForecastSummary({
   const advice = cameraAdvice({ hour: active, event, sunrise, source: provider, stale, history, severe });
   const topics = openingTopics({ label: advice.label, theme, knowledge, day });
   const selectedTime = localTime(active?.time, zone);
+  const previewLabel = history ? "历史回看" : picked ? "所选预报" : today ? "自动跟随" : "推荐时段";
+  const previewTime = today ? selectedTime : day.slice(5).replace("-", "/") + " " + selectedTime;
   return <>
     <div className="sunset-overview">
       <div className="forecast-opening">
@@ -120,12 +122,12 @@ function ForecastSummary({
       </div>
       <div className="sunset-summary">
         <div className="forecast-mode">
-          <span role="status">{active ? (picked ? "正在查看 " : today ? "自动跟随 " : "推荐时段 ") +
-            day.slice(5).replace("-", "/") + " " + selectedTime : "暂无预报时段"}</span>
+          <span className="forecast-camera-hour" role="status">{active
+            ? previewLabel + " " + previewTime + " · " + weatherThemeLabels[theme]
+            : "暂无天气时段"}</span>
           {picked && <Button size="small" variant="secondary" onClick={() => onSelect()}>回到自动</Button>}
         </div>
         <div className="sunset-tags">
-          <span className="forecast-camera-hour">{active ? selectedTime + " · " + weatherThemeLabels[theme] : "时段暂无"}</span>
           <b>{history ? "主播镜头回看" : "主播镜头建议"}</b>
         </div>
         <p aria-live="polite" title={advice.text}>{cameraCue(advice.label, theme)}</p>

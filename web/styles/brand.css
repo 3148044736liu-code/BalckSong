@@ -127,7 +127,7 @@ body { background:var(--canvas); color:var(--ink); }
   }
 }
 @media (min-width: 841px) and (prefers-reduced-motion: no-preference) {
-  .workspace[data-compact="false"] > nav {
+  .workspace[data-compact="false"] > nav > :is(.brand, button) {
     animation: liao-rail-open 360ms cubic-bezier(.22,.78,.26,1) backwards;
   }
   .workspace[data-compact="false"] > nav .nav-label {
@@ -246,6 +246,9 @@ body { background:var(--canvas); color:var(--ink); }
   background: var(--surface);
 }
 .nav-actions .workspace-settings { flex: none; }
+@media (prefers-reduced-motion: reduce) {
+  .nav-actions :is(.liao-appearance, .settings-trigger, .nav-collapse) { translate: none !important; }
+}
 .nav-actions :is(.liao-appearance, .settings-trigger, .nav-collapse) {
   display: inline-flex;
   align-items: center;
@@ -367,7 +370,9 @@ body { background:var(--canvas); color:var(--ink); }
 
 @media (max-width: 700px) {
   .bar:has(.account-menu-trigger) { display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; height:auto; min-height:52px; padding-block:6px; gap:4px; }
-  .bar:has(.account-menu-trigger) > b { grid-area:1/1; }
+  .bar:has(.account-menu-trigger) > .page-title { grid-area:1/1; }
+  .bar:has(.account-menu-trigger) > .live-page-actions { grid-row:2; grid-column:1 / -1; }
+  .bar:has(.account-menu-trigger) > .demo ~ .live-page-actions { grid-column:2 / -1; }
   .bar:has(.account-menu-trigger) > .account { grid-area:1/2; }
   .bar:has(.account-menu-trigger) > div:has(#postlive-recorder) { grid-area:1/3; }
   .bar .account-menu-trigger { grid-area:1/4; }

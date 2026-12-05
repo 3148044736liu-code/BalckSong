@@ -128,7 +128,7 @@ export function SunsetSchedule({ source, now }: { source: TodaySky; now: number 
           decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
       </div>
       <div className="sky-timeline-meta">
-        <span><b>今日 {date.slice(5).replace("-", "/")}</b> · {weatherThemeLabels[theme]}</span>
+        <span><b>当地现在 <time dateTime={new Date(now).toISOString()} title={date}>{clock(now, zone)}</time></b> · {weatherThemeLabels[theme]}</span>
       </div>
       {view && evening ? <section className="sky-timeline-focus" aria-label="今日日落晚霞时间轴" data-strength={viewingStrength} data-phase={phase}>
         <div className="sky-window-heading">

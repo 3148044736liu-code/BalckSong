@@ -1,5 +1,6 @@
 "use client";
-import {useRef} from "react";
+import { useRef } from "react";
+import { flushSync } from "react-dom";
 import { PostliveReview } from "@/components/tide/postlive-review";
 import { ConnectionStrip, asrLight, type Light } from "@/components/tide/connection-strip";
 import { ContinuousRecorder } from "@/components/tide/continuous-recorder";
@@ -42,7 +43,7 @@ const tabs = [
   ["live", "直播工作台", RiLiveLine],
   ["plan", "播前策划", RiCalendarScheduleLine],
   ["review", "播后复盘", RiBarChartBoxLine],
-  ["library", "商家知识库", RiBookOpenLine],
+  ["library", "知识库", RiBookOpenLine],
 ] as const;
 
 type Page = typeof tabs[number][0] | "rooms" | "settings" | "demo" | "demoReview" | "demoPlan";
@@ -131,6 +132,36 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
   const [collapsed, collapse] = useState(false);
+  const navTools = useRef<HTMLDivElement>(null);
+  function toggleNavigation() {
+    const buttons = Array.from(navTools.current?.querySelectorAll<HTMLButtonElement>(
+      ".liao-appearance, .settings-trigger, .nav-collapse"
+    ) ?? []);
+    const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Capture the visible positions first so reversing an unfinished move is continuous.
+    const from = buttons.map(button => button.getBoundingClientRect());
+    for (const button of buttons) {
+      for (const animation of button.getAnimations()) {
+        if (animation.id === "nav-tool-reorder") animation.cancel();
+      }
+    }
+    flushSync(() => collapse(value => !value));
+    if (reduceMotion) return;
+    const to = buttons.map(button => button.getBoundingClientRect());
+    buttons.forEach((button, index) => {
+      const dx = from[index].left - to[index].left;
+      const dy = from[index].top - to[index].top;
+      if (Math.abs(dx) + Math.abs(dy) < 1) return;
+      button.animate([
+        { translate: dx + "px " + dy + "px" },
+        { translate: "0px 0px" },
+      ], {
+        id: "nav-tool-reorder",
+        duration: 260, delay: (collapsed ? 2 - index : index) * 16,
+        easing: "cubic-bezier(.22,.72,.22,1)", fill: "backwards",
+      });
+    });
+  }
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("view") === "forecast") {
       setPage("plan");
@@ -148,6 +179,10 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
   function navigate(next: Page) {
     if (page === "demo" && next !== page && feed.running) feed.stop();
     setPage(next);
+  }
+  async function prepareLive() {
+    if (!w.active) { navigate("rooms"); return; }
+    if (await w.act("read", { view: w.active.id })) enter();
   }
   function showArchive(id: string) {
     chooseArchive(id);
@@ -211,14 +246,14 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             {!collapsed && <span className="nav-label">{label}</span>}
           </button>
         ))}
-        <div className="nav-actions" role="group" aria-label="导航工具">
+        <div className="nav-actions" ref={navTools} role="group" aria-label="导航工具">
           <AppearancePicker fromBottomLeft />
           <WorkspaceSettings openSettings={() => navigate("settings")} openDemo={() => navigate("demo")} />
           <button className="nav-collapse" type="button"
             aria-label={collapsed ? "展开导航" : "收起导航"}
             title={collapsed ? "展开导航" : "收起导航"}
             aria-expanded={!collapsed}
-            onClick={() => collapse(value => !value)}
+            onClick={toggleNavigation}
           >
             <RiSideBarLine size={20} aria-hidden />
           </button>
@@ -227,10 +262,16 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
       <div className="desk">
         <header>
           <div className="wrap bar">
-            <b>{heading}</b>
+            <h1 className="page-title">{heading}</h1>
             {source && <span className="demo">{modes[source.mode]}</span>}
             {demo && <Button variant="secondary" size="small" onClick={() => navigate("live")}>退出演示</Button>}
-            {page === "live" && <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>场次管理</Button>}
+            {page === "live" && <div className="live-page-actions">
+              <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>场次管理</Button>
+              {!current && <Button size="small" disabled={!w.data.workspace || w.busy}
+                onClick={prepareLive} trailingIcon={RiArrowRightLine}>
+                {w.active ? "继续本场" : "准备开播"}
+              </Button>}
+            </div>}
             <div className="account">
               {(page === "rooms" || page === "live" || demo) && (
                 <Assistant key={demo ? "demo" : "merchant"}
@@ -324,11 +365,6 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
               <LiveStandby
                 deviceStatus={deviceStatus}
                 status={!w.data.workspace ? (w.error ? "工作区未连接" : "正在同步场次…") : w.active ? "有进行中的场次" : "未开播"}
-                hasSession={!!w.active} busy={!w.data.workspace || w.busy}
-                prepare={async () => {
-                  if (!w.active) { navigate("rooms"); return; }
-                  if (await w.act("read", { view: w.active.id })) enter();
-                }}
               />
             )}
           </div>
@@ -423,7 +459,7 @@ function Plan({
   return (
     <>
       <div className="heading">
-        <h1>今日直播计划</h1>
+        <h2>今日直播计划</h2>
         <span>12 月 4 日 · 周五</span>
         <Button
           className="ml-auto"

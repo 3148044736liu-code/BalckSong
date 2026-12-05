@@ -54,13 +54,13 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 
 - 当前 Logo 使用产品方提供的草帽直播图形和手写字标。public/brand/liao-symbol.svg 保留原图图形，liao-lettering.svg 提供字形蒙版。ProductLogo 统一渲染入口及导航，右侧两行文字由主题控制，窄屏只保留图形。
 - 入口和工作台复用 AppearancePicker。BoardUI Button 的 iconOnly 变体配 Remix 月亮／太阳图标。单击切换主题，右键恢复跟随系统；圆形遮罩从按钮中心扩展，减少动态效果时即时切换。
-直播工作台以商家工作区和场次数据为准。左下角依次为主题、设置、收起或展开三个图标，导航展开时横排，收起时从上到下竖排，主题从视口左下角圆形展开。WorkspaceSettings 向上打开直播间设置和独立演示；示例直播、复盘和策划仅在演示视图内导航。
+直播工作台以商家工作区和场次数据为准。左下角依次为主题、设置、收起或展开三个图标，导航展开时横排，收起时从上到下竖排，图标按实际位置平滑移动，支持中途反向和减少动态效果，主题从视口左下角圆形展开。WorkspaceSettings 向上打开直播间设置和独立演示；示例直播、复盘和策划仅在演示视图内导航。
 
 设备状态统一使用 `components/tide/connection-strip.tsx` 和工作台主题样式。绿点表示当前可用，橙点附原因及处理步骤，未启用的麦克风和转写使用灰点。鼠标悬停及键盘聚焦可读取说明。
 
 ### 知识库
 
-商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
+工作台的页面名称由顶栏的一级标题统一展示，正文标题用于场次或业务模块。知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
 
 - AI 回复建议卡的鱼多多使用 public/brand/yuduoduo-perch-rest.png 和 yuduoduo-perch-alert.png，均为 340 × 285 透明 PNG。ImageGen 依据产品方提供的鱼多多角色图生成同一姿态的两帧。两帧共用手鳍落点；任一未回答且未忽略的负面反馈会触发提醒。动效及减少动态效果适配见 styles/brand.css，图标按钮复用 BoardUI Button 与 Remix ZoomInLine / ZoomOutLine。
 - 默认直播工作台在未开播时显示 LiveStandby；与正在直播和演示页面共用回复卡、鱼多多、字号按钮及弹幕筛选。未接入时流量指标以空值显示，准备开播和场次管理沿用 Rooms。

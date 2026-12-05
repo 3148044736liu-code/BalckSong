@@ -154,7 +154,7 @@ export function Archive({
   return (
     <div className="archive">
       <div className="heading">
-        <h1>本场表现</h1>
+        <h2>本场表现</h2>
         <span>
           {date(session.started)} – {date(session.ended!)} ·{" "}
           {modes[session.mode]}
@@ -423,7 +423,7 @@ export function FollowUp({
   return (
     <div className="archive">
       <div className="heading">
-        <h1>下一场策划</h1>
+        <h2>下一场策划</h2>
         <span>
           {modes[source.mode]} · {date(source.started)}
         </span>

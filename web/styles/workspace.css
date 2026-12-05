@@ -126,14 +126,14 @@
   height: auto;
   padding: 14px 0;
 }
-.heading h1 {
+.heading > h2 {
   max-width: 42%;
 }
 @media (max-width: 1050px) {
   .manager {
     grid-template-columns: 1fr;
   }
-  .heading h1 {
+  .heading > h2 {
     max-width: 100%;
   }
 }
@@ -590,7 +590,6 @@
   padding: 1px 6px;
 }
 
-.forecast .sunset-tags .forecast-camera-hour { color: var(--sky); font-weight: 650; }
 .forecast .forecast-sunset-score { padding-top: 8px; border-top: 1px solid var(--line); width: 100%; }
 .forecast .forecast-sunset-score > strong { color: var(--ink); }
 .forecast .forecast-sunset-score > p { color: var(--muted); font-size: var(--forecast-caption); margin-block: 4px 2px; }
