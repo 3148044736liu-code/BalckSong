@@ -1,5 +1,5 @@
 import { appPath } from "@/lib/app-path";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { RiCalendarScheduleLine, RiCloudLine, RiDropLine, RiExternalLinkLine, RiEyeLine, RiRefreshLine, RiSunFoggyLine, RiTempHotLine, RiWindyLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
@@ -49,6 +49,30 @@ function WeatherStrip({ hour }: { hour?: DisplayHour }) {
   ))}</dl>;
 }
 
+function OpeningWords({ words }: { words: string[] }) {
+  const panel = useRef<HTMLElement>(null);
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setRevealed(true);
+        observer.disconnect();
+      }
+    }, { threshold: 0.18 });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return <aside className="forecast-word-cloud" ref={panel} data-revealed={revealed} aria-label="开播关键词">
+    <h3>开播文字</h3>
+    <ul key={words.join("|")}>
+      {words.map(word => <li key={word}>{word}</li>)}
+    </ul>
+  </aside>;
+}
+
 type ForecastSummaryProps = {
   start?: string; heading: string; badge?: string; score: number | null; scoreType: string;
   reason: string; note?: ReactNode; source: ReactNode; updated: string; provider: WeatherSource;
@@ -79,6 +103,10 @@ function ForecastSummary({
   const selectedTime = localTime(active?.time, zone);
   return <>
     <div className="sunset-overview">
+      <div className="forecast-opening">
+        <span>{start ? "建议开播" : "当地日落"}</span>
+        <time dateTime={start ?? event ?? undefined}>{start ?? localTime(event, zone)}</time>
+      </div>
       <div className="sunset-day">
         <SunsetSchedule day={day} sunrise={sunrise} set={sunset} event={event} zone={zone}
           warmup={Boolean(start)} sunset={model} daily={daily} theme={theme}
@@ -106,7 +134,12 @@ function ForecastSummary({
       <span>{source}{active && <> · {selectedTime} {history ? "历史时段" : "预报时段"}</>} · 天气示意配图</span>
       <span>{updated}</span>
     </div>
-    <HourlyWeatherChart hours={hours} active={active} onPick={pick} zone={zone} event={event} history={history} />
+    <div className="forecast-hourly-layout" data-keywords={advice.keywords.length > 0}>
+      {advice.keywords.length > 0 && (
+        <OpeningWords words={[...advice.keywords].reverse().concat(advice.label)} />
+      )}
+      <HourlyWeatherChart hours={hours} active={active} onPick={pick} zone={zone} event={event} history={history} />
+    </div>
   </>;
 }
 
@@ -264,7 +297,6 @@ export function ForecastPanel({
       day: slot.day, start: slot.start, scene: slot.scene,
       basis: "日落 " + slot.sunset + " · " + slot.label + " · 云量 " + slot.cloud + "% · 降雨概率 " + slot.rain + "%",
     } : undefined;
-  const recommendedStart = plan?.start ?? slot?.start;
   const items = w.data.items.filter(
     (i) =>
       i.valid &&
@@ -320,13 +352,7 @@ export function ForecastPanel({
             {forecastDay.replace(/^(\d{4})-0?(\d+)-0?(\d+)$/, "$1年$2月$3日")}
           </time>}
         </div>
-        <div className="forecast-header-actions">
-          {recommendedStart && <div className="forecast-opening">
-            <span>建议开播</span>
-            <time dateTime={recommendedStart}>{recommendedStart}</time>
-          </div>}
-          <Button size="small" variant="secondary" leadingIcon={RiRefreshLine} onClick={() => reload((v) => v + 1)}>刷新预报</Button>
-        </div>
+        <Button size="small" variant="secondary" leadingIcon={RiRefreshLine} onClick={() => reload((v) => v + 1)}>刷新预报</Button>
       </div>
       {external && photo ? <ExternalWeather data={external} conditions={photo} start={plan?.start} />
         : slot && data ? <ForecastSummary start={slot.start} day={slot.day} daily={data.daily}

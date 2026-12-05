@@ -5,6 +5,8 @@ import { ScreenReader } from "./screen-reader";
 import { time, modes, type Workspace } from "@/lib/workspace";
 import { useState, useEffect, type ReactNode } from "react";
 import {
+  RiZoomInLine,
+  RiZoomOutLine,
   RiPulseLine,
   RiMessage3Line,
   RiSparkling2Fill,
@@ -17,6 +19,8 @@ import {
   RiChatQuoteLine,
   RiArrowGoBackLine,
 } from "@remixicon/react";
+import perchRest from "../../public/brand/yuduoduo-perch-rest.png";
+import perchAlert from "../../public/brand/yuduoduo-perch-alert.png";
 import { Button } from "@/components/base/buttons/button";
 import {
   SegmentedControl,
@@ -127,6 +131,10 @@ export function Live({
     ? w.messages.flatMap((m, i) => (m.answered ? [i] : []))
     : demoAnswered;
   const [large, zoom] = useState(false);
+  const alertPerch = !!w?.messages.some(message =>
+    message.payload.scene === "负面反馈" && !message.answered && !message.payload.ignored
+  );
+  const zoomLabel = large ? "恢复标准字号" : "放大回复字号";
   const seen = new Set<string>();
   function first(i: number) {
     const group = w?.messages[i].payload.group;
@@ -485,18 +493,26 @@ export function Live({
         </section>
         <div className="focus-stack">
           <section className="panel prompt">
+            <div className="reply-perch" data-alert={active && alertPerch}>
+              <span className="perch-notice" role="status">
+                {active && alertPerch ? "负面反馈待处理" : ""}
+              </span>
+              <span className="perch-pose" aria-hidden="true">
+                <img className="perch-rest" src={perchRest.src} alt="" width={340} height={285} />
+                <img className="perch-alert" src={perchAlert.src} alt="" width={340} height={285} />
+              </span>
+            </div>
             <div className="between">
               <h2>
                 <RiSparkling2Fill />
                 AI 回复建议
               </h2>
-              <Button
-                variant="secondary"
-                size="small"
-                onClick={() => zoom(!large)}
-              >
-                {large ? "标准字号" : "放大字号"}
-              </Button>
+              <Button variant="ghost" size="small" iconOnly
+                className="reply-zoom"
+                leadingIcon={large ? RiZoomOutLine : RiZoomInLine}
+                aria-label={zoomLabel} title={zoomLabel}
+                onClick={() => zoom(previous => !previous)}
+              />
             </div>
             {w && session?.mode === "dyhub" && !session.ended && (
               <AutoReply w={w} />

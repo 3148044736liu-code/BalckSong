@@ -5,13 +5,14 @@
 | 资产 | 位置 | 使用范围 |
 | --- | --- | --- |
 | BoardUI 按钮 | components/base/buttons/button.tsx | 三个页面的主次操作，直接传入 variant、size、leadingIcon 或 trailingIcon |
-| 天气与晚霞卡片 | components/tide/forecast.tsx、sunset-outlook.tsx、hourly-weather-chart.tsx、styles/workspace.css | 天气示意图、日落渐变和晚霞观察区间合用一条主轨。今日昼夜显示查询地当地时间。选中小时同步更新镜头建议、天气和关键词，风速与阵风显示 m/s。 |
+| 天气与晚霞卡片 | components/tide/forecast.tsx、sunset-outlook.tsx、hourly-weather-chart.tsx、styles/workspace.css | 天气示意图、日落渐变和晚霞观察区间合用一条主轨。今日昼夜显示查询地当地时间。选中小时同步更新镜头建议、天气和折线旁的开播关键词。词云使用 Noto Sans SC 四档字重，进入视野时缓慢显现。风速与阵风显示 m/s。 |
 | 三亚湾晚霞照片 | public/weather/sanya-bay-sunset.jpg | 960 × 720 JPEG，播前天气卡片内随前端提供。使用 Wikimedia Commons 缩略图，按容器裁切。作者 Kitabc12345，于三亚湾拍摄，图内标注为示意图。[原作《三亞灣日落4》](https://commons.wikimedia.org/wiki/File:三亞灣日落4.jpg) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | 海岸天气示意照片 | public/weather/coast-rain-11121564.webp（960×640）、coast-cloud-6510279.webp（960×640）、coast-night-10810434.webp（650×720） | 雨云为 [Alexey Demidov](https://www.pexels.com/photo/dark-rain-clouds-over-the-sea-11121564/)，阴云为 [Lachlan Ross](https://www.pexels.com/photo/stormy-sea-with-foamy-waves-against-cloudy-sky-6510279/)，入夜为 [Ronalds](https://www.pexels.com/photo/sky-over-the-sea-at-dusk-10810434/)。按 [Pexels 许可](https://www.pexels.com/license/) 作天气界面示意，照片适用其独立许可。 |
 | BoardUI 分段控件 | components/base/segmented-control/segmented-control.tsx | 直播弹幕的全部、待回答与已回答筛选 |
 | 主题、排版、方向 | styles/globals.css、styles/theme.css、styles/typography.css、utils/、components/foundations/ | BoardUI 基础依赖，全站入口在 app/layout.tsx |
 | 海蓝视觉变量 | styles/tide.css | 品牌色、文本、间距、内容宽度、面板、流程与断点 |
 | 图标、字体 | @remixicon/react、@fontsource-variable/inter | 以组件名引入图标；Inter 本地加载，中文使用系统字体 |
+| 词云汉字可变字体 | styles/fonts/noto-sans-sc-keywords.woff2 | 只包含词云标题、镜头方向和关键词使用的汉字。由 [Google Fonts Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) 提供，采用 [SIL OFL 1.1](styles/fonts/noto-sans-sc.OFL.txt)。其他字符沿用系统中文字体。 |
 | 在线趋势 | components/tide/audience-chart.tsx | 直播与复盘共用 Recharts，传入 minute、onPick 启用复盘时间选择 |
 | 弹幕、诊断与复盘 | components/tide/live.tsx、components/tide/review.tsx | 两个业务视图，共用 lib/demo.ts 模拟时间轴 |
 | 全局导航与助手 | app/page.tsx、components/tide/assistant.tsx | 三页共用，右侧抽屉用原生 dialog，Esc 关闭。当前根据样例上下文匹配演示问答 |
@@ -57,3 +58,5 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 ### 知识库
 
 商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
+
+- AI 回复建议卡的鱼多多使用 public/brand/yuduoduo-perch-rest.png 和 yuduoduo-perch-alert.png，均为 340 × 285 透明 PNG。ImageGen 依据产品方提供的鱼多多角色图生成同一姿态的两帧。两帧共用手鳍落点；任一未回答且未忽略的负面反馈会触发提醒。动效及减少动态效果适配见 styles/brand.css，图标按钮复用 BoardUI Button 与 Remix ZoomInLine / ZoomOutLine。
