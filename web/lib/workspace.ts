@@ -95,7 +95,7 @@ export type NextPlan = {
   check: string;
   revision?: string;
 };
-export type Connection={connected:boolean;sender:boolean;roomStatus:string;reason:string;seenAt:number|null;version:string|null};
+export type Connection={targetRoom?:string|null;synced?:boolean;connected:boolean;sender:boolean;roomStatus:string;reason:string;seenAt:number|null;version:string|null};
 type Snapshot = {
   libraryResult?: {added:number;merged:number};
   access?:"merchant"|"locked"; singleStore?:boolean; connection?:Connection|null;
@@ -121,6 +121,8 @@ type Snapshot = {
   sessions: Session[];
   events: Entry[];
   view: string | null;
+  activeSession?: string|null;
+  authorizedRooms?: string[];
   configured: string | null;
 };
 export const modes = {
@@ -174,6 +176,8 @@ export function useWorkspace() {
   const [busy, loading] = useState(false);
   const lock = useRef(false);
   const actionRevision = useRef(0);
+  const dataRef=useRef(data);
+  dataRef.current=data;
   const active = data.sessions.find((s) => !s.ended);
   const session = data.sessions.find((s) => s.id === data.view);
   const [probe, setProbe] = useState<{ room: string; authorized: boolean }>();
@@ -241,9 +245,13 @@ export function useWorkspace() {
       const revision = actionRevision.current;
       try {
         const response = await api(session?.ended?"connectionStatus":"read", { session: id });
-        const snapshot: Snapshot = await response.json();
+        let snapshot: Snapshot = await response.json();
+        const changed=session?.ended && snapshot.activeSession!==undefined &&
+          snapshot.activeSession!==(dataRef.current.sessions.find(s=>!s.ended)?.id??null);
+        if(changed && !disposed && actionRevision.current===revision)
+          snapshot=await (await api("read",{view:id})).json();
         if (!disposed && actionRevision.current === revision) {
-          if(session?.ended) set(previous=>({...previous,connection:snapshot.connection,senderReady:snapshot.senderReady}));
+          if(session?.ended&&!changed) set(previous=>({...previous,configured:snapshot.configured??previous.configured,connection:snapshot.connection,senderReady:snapshot.senderReady}));
           else set(snapshot);
           setRefreshError("");
         }

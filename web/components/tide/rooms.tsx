@@ -1,3 +1,4 @@
+import { RoomSync } from "./room-sync";
 import { appPath } from "@/lib/app-path";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -38,8 +39,8 @@ function DesktopPair({ room }: { room?: string }) {
     <details className="room-settings">
       <summary>配置采集电脑</summary>
       <div className="stack">
-        <a href={appPath("/TideCapture-1.3.0-win-x64.zip")} download>
-          下载 Windows 采集助手 1.3
+        <a href={appPath("/TideCapture-1.4.0-win-x64.zip")} download>
+          下载 Windows 采集助手 1.4
         </a>
         <small>
           新采集电脑首次配对一次。已配对的电脑直接启动助手即可，副播账号在同一个直播间窗口登录。
@@ -113,6 +114,7 @@ export function Rooms({
       <div hidden={!settings}>
         <section className="panel stack"><h2>采集电脑</h2>
           <p>{room?"已绑定抖音房间 "+room:"尚未绑定"}</p>
+          <RoomSync key={room} w={w} title={title} enter={enter}/>
           <DesktopPair room={room??undefined}/>
           <Button size="small" variant="secondary" onClick={home}>返回直播工作台</Button>
         </section>
@@ -123,12 +125,9 @@ export function Rooms({
             <h2><RiLiveLine/>商家直播间</h2>
             <div className="stack room-overview"><h3>{active?.title||title}</h3>
               <span className="room-id">{room?"抖音房间 "+room:"尚未配置采集电脑"}</span>
-              {active?<><small>{date(active.started)} 开始 · 已收到 {active.chats} 条弹幕</small>
-                <Button onClick={()=>open(active.id,false)}>进入本场直播</Button></>:
-                <><small>{data.connection?.connected?"采集助手在线，可以连接本场。":"启动采集电脑上的助手，工作台会自动接入。"}</small>
-                <Button disabled={!room||busy||!data.connection?.connected||w.refreshFailed} onClick={async()=>{
-                  if(await act("start",{mode:"dyhub",room,title})){setShow(false);enter();}
-                }}>连接本场直播</Button></>}
+              {active&&<><small>{date(active.started)} 开始 · 已收到 {active.chats} 条弹幕</small>
+                <Button onClick={()=>open(active.id,false)}>进入本场直播</Button></>}
+              <RoomSync key={room} w={w} title={title} enter={()=>{setShow(false);enter()}}/>
               <button className="link" onClick={configure}>采集电脑设置</button>
             </div>
           </section>

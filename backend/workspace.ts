@@ -1,3 +1,4 @@
+import { roomChoices, preferredRoom, parseLiveRoom } from "./room-sync.ts";
 import {
   ownerByDigest,
   deviceRequest,
@@ -5,7 +6,7 @@ import {
   queueAutomatic,
 } from "./desktop.ts";
 let desktop:
-  | { roomId: string; boot: string; run: string | null; sender: boolean; connected?:boolean; seenAt?:number; roomStatus?:string; reason?:string; version?:string }
+  | { roomId: string; anchor?:string; synced?:boolean; boot: string; run: string | null; sender: boolean; connected?:boolean; seenAt?:number; roomStatus?:string; reason?:string; version?:string }
   | undefined;
 let deviceSeen = 0;
 import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
@@ -69,14 +70,16 @@ function room(input: unknown) {
   );
   return digits;
 }
-function publicConnection(owner:string){
-  const matched=desktop && desktop.roomId===bindings().get(owner)?.room && Date.now()-deviceSeen<8000 ? desktop : null;
-  return { connected:!!matched?.connected, roomStatus:matched?.roomStatus??"idle",
-    sender:!!matched?.sender, reason:matched?.reason??"device_offline", version:matched?.version??null,
+function publicConnection(owner:string, desired?:string|null, live?:boolean){
+  const matched=desktop && (desktop.anchor??desktop.roomId)===bindings().get(owner)?.room && Date.now()-deviceSeen<8000 ? desktop : null;
+  const correct=!!matched && (!desired || matched.roomId===desired) && (live===undefined || Boolean(matched.run)===live);
+  return { connected:!!matched?.connected, roomStatus:correct ? matched?.roomStatus??"idle":"idle",
+    targetRoom:matched?.roomId??null, synced:!!(correct && matched?.synced),
+    sender:!!(correct && matched?.sender), reason:matched?.reason??"device_offline", version:matched?.version??null,
     seenAt:matched?.seenAt??null };
 }
 function authorized(owner: string, code: string) {
-  return bindings().get(owner)?.room === code;
+  return roomChoices(owner).includes(code);
 }
 export async function knowledge(c: PoolClient, owner: string) {
   const {
@@ -600,14 +603,31 @@ async function mutate(
     check(result.rowCount, "资料不存在");
     return;
   }
-  if (b.action === "start") {
-    const code = room(b.room);
+  if (b.action === "start" || b.action === "switchRoom") {
+    if(b.mode==="dyhub" && b.workspace!==undefined) check(b.workspace===owner,"工作区已改变，请刷新。");
+    const code = b.mode==="dyhub" ? parseLiveRoom(b.room) : room(b.room);
+    check(code,"请输入直播间号或 live.douyin.com 直播间链接");
+    check(b.action!=="switchRoom" || b.mode==="dyhub","只能切换已授权直播间");
     check(["manual", "demo", "dyhub"].includes(String(b.mode)), "请选择数据源");
     if (b.mode === "dyhub")
       check(
         authorized(owner, code),
-        "此房间尚未绑定授权数据源，请选择窗口识别或模拟验收。",
+        "该房间未获当前商家授权，已保留原房间。",
       );
+    if(b.action==="switchRoom"){
+      check(b.workspace===owner,"工作区已改变，请刷新。");
+      const previous=(await c.query("SELECT * FROM sessions WHERE owner=$1 AND ended IS NULL FOR UPDATE",[owner])).rows[0];
+      check(previous && previous.mode==="dyhub" && previous.id===uuid(b.session),"场次已变更，请刷新后重试。");
+      if(previous.room===code) return;
+      check(b.confirmSwitch===true,"请先确认结束原场次");
+      check(!(await c.query("SELECT 1 FROM post_recordings WHERE session_id=$1 AND state='recording'",[previous.id])).rowCount,
+        "请先停止并保存本场录音，再切换房间。");
+      check(!(await c.query("SELECT 1 FROM desktop_replies WHERE session_id=$1 AND status='inflight'",[previous.id])).rowCount,
+        "有正在发送的回复，请稍后再切换。");
+      await c.query("UPDATE desktop_replies SET status='cancelled',updated=now() WHERE session_id=$1 AND status='queued'",[previous.id]);
+      await c.query("UPDATE sessions SET ended=now(),auto_replies=false WHERE id=$1",[previous.id]);
+      await record(c,previous,request,"end",{method:"switchRoom"});
+    }
     check(
       !(
         await c.query(
@@ -911,6 +931,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       [owner],
     )
   ).rows;
+  const configured = await preferredRoom(c,owner);
   const current = b.view ? uuid(b.view) : sessions.find((x) => !x.ended)?.id;
   let events: pg.QueryResultRow[] = [];
   if (current) {
@@ -1055,12 +1076,12 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     villageVersion,
     workspace: owner,
     access:"merchant",singleStore:process.env.TIDE_SINGLE_STORE==="1",
-    connection: allowed ? publicConnection(owner) : null,
+    connection: allowed ? publicConnection(owner,configured,sessions.some(x=>!x.ended && x.mode==="dyhub")) : null,
     liveASR:options.ai && allowed,
     liveSpeech: current && options.ai ? (await c.query("SELECT t.text,t.start_ms,t.end_ms,r.state AS recording_state,r.asr_live_state AS state FROM post_recordings r LEFT JOIN LATERAL (SELECT text,start_ms,end_ms FROM post_segments WHERE recording_id=r.id AND asr_revision='volc-live-v1' ORDER BY end_ms DESC LIMIT 1) t ON true WHERE r.owner=$1 AND r.session_id=$2 AND r.clock->>'liveASR'='true' ORDER BY r.created_at DESC LIMIT 1",[owner,current])).rows[0] : undefined,
     senderReady:
       !!desktop?.sender &&
-      desktop.roomId === bindings().get(owner)?.room &&
+      desktop.roomId === configured &&
       Date.now() - deviceSeen < 8000,
     plan:
       (
@@ -1077,7 +1098,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     simulationItems: k.simulationItems,
     pendingItems: k.pendingItems,
     view: current ?? null,
-    configured: bindings().get(owner)?.room ?? null,
+    configured, authorizedRooms:roomChoices(owner),
   };
 }
 export async function workspace(
@@ -1160,8 +1181,10 @@ export async function workspace(
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
       if(b.action==="connectionStatus"){
-        const connection=publicConnection(owner);
-        return {data:{connection,senderReady:connection.sender}};
+        const configured=await preferredRoom(c,owner);
+        const active=(await c.query("SELECT id, mode FROM sessions WHERE owner=$1 AND ended IS NULL",[owner])).rows[0];
+        const connection=publicConnection(owner,configured,active?.mode==="dyhub");
+        return {data:{connection,configured,activeSession:active?.id??null,senderReady:connection.sender}};
       }
       if (["libraryDraft","libraryStatus","libraryCancel"].includes(String(b.action))) {
         check(b.workspace === owner, "请在当前工作区使用豆包整理。");
@@ -1199,7 +1222,7 @@ export async function workspace(
       if (b.action === "pair") {
         const code = room(b.room);
         check(authorized(owner, code), "请在已绑定房间的工作区生成配对码");
-        return { data: await pairDesktop(code) };
+        return { data: await pairDesktop(bindings().get(owner)!.room) };
       }
       if (b.action === "probe") {
         const code = room(b.room);
@@ -1268,7 +1291,7 @@ export async function startAuthorized() {
       if(desktop && process.env.TIDE_SINGLE_STORE==="1" && !desktop.version) {desktop.sender=false; if(desktop.connected) desktop.reason="legacy";}
       deviceSeen = Date.now();
       const bind = [...approved.values()].find(
-        (b) => b.room === desktop?.roomId,
+        (b) => b.room === (desktop?.anchor??desktop?.roomId),
       );
       if (
         !bind ||
@@ -1295,7 +1318,7 @@ export async function startAuthorized() {
           session = (
             await c.query(
               "INSERT INTO sessions(owner,room,title,mode,request_id) VALUES($1,$2,'采集助手直播','dyhub',$3) RETURNING *",
-              [bind.owner, bind.room, boot],
+              [bind.owner, (await preferredRoom(c,bind.owner)) ?? bind.room, boot],
             )
           ).rows[0];
           await record(c, session, boot, "start", { method: "desktop" });
@@ -1307,7 +1330,7 @@ export async function startAuthorized() {
         !run ||
         dispatchBusy ||
         s?.mode !== "dyhub" ||
-        s.room !== bind.room
+        s.room !== desktop.roomId || !authorized(bind.owner,s.room)
       )
         return;
       dispatchBusy = true;
@@ -1353,7 +1376,7 @@ export async function startAuthorized() {
         [Array.from(approved.keys())],
       );
       const current = sessions.rows.filter(
-        (s) => approved.get(s.owner)?.room === s.room,
+        (s) => roomChoices(s.owner,approved).includes(s.room),
       );
       const liveIds = new Set(current.map((s) => s.id));
       const closures: Promise<void>[] = [];
@@ -1364,9 +1387,20 @@ export async function startAuthorized() {
         }
       }
       await Promise.all(closures);
+      // The private relay contract keeps the original pairing valid even after a move.
+      // Reconcile on every refresh, including after either process restarts.
+      if(approved.size===1 && typeof target==="object" && typeof target.managed==="string"){
+        const home=[...approved.values()][0];
+        const desired=current[0]?.room ?? await preferredRoom(db,home.owner);
+        if(desired && desktop?.anchor===home.room && desktop.roomId!==desired){
+          const moved=await deviceRequest("/sync-room/"+home.room+"/"+desired,{});
+          if(!moved?.ok)return;
+        }
+      }
       for (const s of current) {
         if (active.has(s.id)) continue;
-        const { owner, roomId } = approved.get(s.owner)!;
+        const binding=approved.get(s.owner)!;
+        const owner=binding.owner, roomId=s.room===binding.room?binding.roomId:s.room;
         const write = (event: TideEvent) => {
           if (Date.parse(event.timestamp) < s.started.getTime() - 1000) return;
           void transaction(async (c) => {

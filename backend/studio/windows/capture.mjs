@@ -1,3 +1,4 @@
+import { acceptRoomSnapshot } from "./room-snapshot.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { submit, senderStatus } from "./sender.mjs";
@@ -37,17 +38,18 @@ async function showRoom() {
 async function capability(ws) {
   if (sending) return;
   const activeRun = run;
+  const activeSync = sync;
   const reason = activeRun
     ? await senderStatus(roomPage, roomId)
     : "waiting_room";
-  if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun)
+  if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun && activeSync===sync)
     ws.send(
       JSON.stringify({
         boot,
-        run: activeRun,
+        run: activeRun, roomId, sync,
         sender: reason === "ready",
         senderReason: reason,
-        clientVersion: "1.3.0",
+        clientVersion: "1.4.0",
       }),
     );
 }
@@ -63,7 +65,7 @@ async function command(ws, frame) {
   const ack = (result) => {
     if (ws.readyState === WebSocket.OPEN)
       ws.send(
-        JSON.stringify({ run: frame.run, ack: { id: job.id, ...result } }),
+        JSON.stringify({ run: frame.run, roomId, sync, ack: { id: job.id, ...result } }),
       );
   };
   if (handled.has(job.id)) return ack(handled.get(job.id));
@@ -90,7 +92,7 @@ async function command(ws, frame) {
 }
 const seen = new EventDeduplicator(10000);
 const output = (line) => process.stdout.write(line + "\n");
-let channel, token, roomId, run, session, timer, retryTimer;
+let channel, token, roomId, run, session, timer, retryTimer, sync, retryLive;
 let clockCalibration, clockTimer;
 let lastStatus, lastRun;
 let attempts = 0;
@@ -104,10 +106,18 @@ function send(frame) {
     channel.terminate();
     return;
   }
-  channel.send(JSON.stringify({ run, ...frame }));
+  channel.send(JSON.stringify({ run, roomId, sync, ...frame }));
 }
 function status(value) {
   if (lastStatus === value) return;
+  clearTimeout(retryLive);
+  if (value==="closed" || value==="error") {
+    const expected=run,revision=sync;
+    retryLive=setTimeout(()=>{
+      if(!quitting && expected && run===expected && sync===revision &&
+        channel?.readyState===WebSocket.OPEN && (lastStatus==="closed" || lastStatus==="error")) change(run,true);
+    },60000);
+  }
   lastStatus = value;
   output(value);
   send({ status: value });
@@ -123,6 +133,7 @@ async function closeWindow() {
 function change(next, force = false) {
   if (!force && run === next) return;
   clearInterval(timer);
+  clearTimeout(retryLive);
   run = next;
   const target = channel;
   jobs = jobs
@@ -153,6 +164,7 @@ function change(next, force = false) {
       roomPage = page;
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Network.enable");
+      if (quitting || target!==channel || run!==next) return;
       const url = "https://live.douyin.com/" + roomId;
       session = new LiveSession(roomId, page, cdp, {
         onMessage(message, meta) {
@@ -224,9 +236,7 @@ function attach(code) {
   };
   ws.on("open", () => {
     renew();
-    if (roomId) {
-      output("room " + roomId);
-    }
+    // Wait for the authoritative snapshot, even when resuming from disk.
     void capability(ws);
     capabilities = setInterval(() => void capability(ws), 2000);
     clockCalibration = undefined;
@@ -239,7 +249,10 @@ function attach(code) {
   });
   ws.on("ping", renew);
   ws.on("message", (raw) => {
-    const frame = JSON.parse(raw.toString());
+    if (ws!==channel || quitting) return;
+    let frame;
+    try { frame = JSON.parse(raw.toString()); } catch { return; }
+    if (!frame || typeof frame!=="object") return;
     if (
       frame.clock === "pong" &&
       Number.isFinite(frame.client) &&
@@ -279,7 +292,16 @@ function attach(code) {
     }
     if (token && (frame.run === null || /^[0-9a-f-]{36}$/.test(frame.run))) {
       attempts = 0;
-      change(frame.run);
+      const updated = acceptRoomSnapshot(frame,roomId,sync);
+      if (!updated) return;
+      const moved = roomId !== updated.roomId;
+      const changed = sync!==updated.sync;
+      sync=updated.sync;
+      roomId=updated.roomId;
+      if (moved) output("credential " + roomId + " " + token);
+      output("room " + roomId);
+      change(frame.run, moved || changed);
+      void capability(ws);
     }
   });
   ws.on("error", (err) => {
@@ -287,6 +309,7 @@ function attach(code) {
   });
   ws.once("close", (code) => {
     clearTimeout(heartbeat);
+    clearTimeout(retryLive);
     clearInterval(clockTimer);
     clearInterval(capabilities);
     clockCalibration = undefined;

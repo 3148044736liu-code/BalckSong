@@ -68,3 +68,5 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 - 直播工作台使用 styles/live-viewport.css 约束视口。左栏弹幕与中栏回复独立滚动，右栏依次为本场采样图、荣山寮三日天气。窄屏使用面板切换。live-weather.tsx 和播前页面共享区域预报读取与 weather-strip.tsx；采集后台 forecast.py 每次原子更新三日预报。
 
 直播结束话术由 lib/closing-lines.ts 提供十条内置口播，知识库与 components/tide/closing-cue.tsx 共用。沿用 BoardUI Button、Remix Icon、原生 dialog 及主题变量，按场次选取，收尾和归档前使用同一条。
+
+房间同步使用现有 BoardUI Button 和 @remixicon/react 的 RiRefreshLine、RiCheckboxCircleLine，无新增外部资源。

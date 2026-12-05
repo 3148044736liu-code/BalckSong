@@ -10,10 +10,11 @@ export function deviceRequest(path: string, payload?: object): Promise<any> {
     typeof target.managed !== "string"
   )
     return Promise.resolve(null);
+  const socketPath=target.managed;
   return new Promise((resolve) => {
     const req = request(
       {
-        socketPath: target.managed,
+        socketPath,
         path,
         method: payload ? "POST" : "GET",
         signal: AbortSignal.timeout(payload ? 9500 : 1800),

@@ -29,7 +29,10 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
   let source;
   let ticket;
   let login;
-  let desktop = remembered(deviceFile, roomId);
+  // Credentials stay tied to the original merchant binding; the live room can move.
+  const anchor=roomId;
+  let desktop = remembered(deviceFile, anchor);
+  let sync = randomUUID();
   let pending;
   const hash = (value) => createHash("sha256").update(value).digest();
   function issue() {
@@ -53,8 +56,9 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
     });
   }
   function notify() {
-    if (source?.readyState === WebSocket.OPEN)
-      source.send(JSON.stringify({ run: current?.id ?? null }));
+    if (source?.readyState !== WebSocket.OPEN) return;
+    const canFollow = source.version==="1.4.0" || roomId === anchor;
+    source.send(JSON.stringify({ roomId, sync, run: canFollow ? current?.id ?? null : null }));
   }
   server.on("upgrade", (req, socket, head) => {
     const auth = req.headers.authorization ?? "";
@@ -85,13 +89,13 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
         const token = randomBytes(32).toString("hex");
         const next = { digest: hash(token) };
         try {
-          remember(deviceFile, roomId, next.digest);
+          remember(deviceFile, anchor, next.digest);
         } catch {
           ws.close(1011);
           return;
         }
         desktop = next;
-        ws.send(JSON.stringify({ token, roomId }));
+        ws.send(JSON.stringify({ token, roomId: anchor }));
       }
       pending?.finish("unknown");
       source = ws;
@@ -141,16 +145,22 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
         }
         if (ws.desktop && uuid.test(frame?.boot)) {
           ws.lastCapability = received;
-          ws.version = frame.clientVersion === "1.3.0" ? "1.3.0" : null;
+          const firstSync = ws.version!=="1.4.0" && frame.clientVersion==="1.4.0";
+          ws.version = ["1.3.0","1.4.0"].includes(frame.clientVersion) ? frame.clientVersion : null;
+          ws.confirmed=ws.version==="1.4.0" && frame.sync===sync && frame.roomId===roomId &&
+            frame.run===(current?.id??null) ? sync : null;
+          if(firstSync && roomId!==anchor && current) notify();
           ws.reason = safeReason(frame.senderReason);
           ws.boot = frame.boot;
           ws.sender =
-            frame.sender === true && current && frame.run === current.id
+            frame.sender === true && current && frame.run === current.id && (ws.version==="1.4.0" ? ws.confirmed===sync : roomId===anchor)
               ? current.id
               : null;
           return;
         }
         if (!current || frame?.run !== current.id) return;
+        if (roomId !== anchor && ws.version !== "1.4.0") return;
+        if (ws.version==="1.4.0" && (frame.sync!==sync || frame.roomId!==roomId)) return;
         if (
           frame.ack &&
           pending &&
@@ -239,6 +249,16 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       login = undefined;
       return true;
     },
+    selectTarget(next) {
+      if (current || !/^[0-9]{1,24}$/.test(next) || !/[1-9]/.test(next)) return false;
+      if (next!==roomId) {
+        roomId=next;
+        sync=randomUUID();
+        if(source) source.sender=null;
+        notify();
+      }
+      return true;
+    },
     device() {
       const connected = Boolean(
         source?.desktop && source.readyState === WebSocket.OPEN,
@@ -246,7 +266,8 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       const seenAt = source?.lastCapability || null;
       const fresh = connected && seenAt && Date.now() - seenAt < 8500;
       return {
-        roomId,
+        roomId, anchor,
+        synced: Boolean(fresh && source.confirmed===sync),
         boot: source?.boot ?? null,
         run: current?.id ?? null,
         connected,
@@ -299,6 +320,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
     online: () => source?.readyState === WebSocket.OPEN,
     connect(id) {
       if (id !== roomId) throw Error("Unknown room");
+      sync=randomUUID();
       current = {
         id: randomUUID(),
         since: Date.now(),
@@ -316,6 +338,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       if (id !== roomId) return;
       pending?.finish("unknown");
       current = undefined;
+      sync=randomUUID();
       notify();
     },
     close() {

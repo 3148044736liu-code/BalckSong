@@ -29,11 +29,12 @@ with tempfile.TemporaryDirectory() as temp:
                     "/reference:System.Security.dll","/optimize+","/out:"+str(root/"潮汐采集助手.exe"),str(src/"Capture.cs")],check=True)
     shutil.copy(node,app)
     shutil.copy(src/"capture.mjs",app)
+    shutil.copy(src/"room-snapshot.mjs",app)
     shutil.copy(src/"clock-sync.mjs",app)
     shutil.copy(src/"sender.mjs",app)
     shutil.copy(src.parent/"display-user.mjs",app)
     (app/"package.json").write_text('{"type":"module"}')
-    notices = ["Tide Capture 1.3.0 - Third-party notices","DyHub 0.3.1 (modified browser receiver)",
+    notices = ["Tide Capture 1.4.0 - Third-party notices","DyHub 0.3.1 (modified browser receiver)",
                (license_root/"LICENSE").read_text(encoding="utf8"), "Node.js 22.15.0",args.node_license.read_text(encoding="utf8")]
     for module in ["playwright-core","ws","pako","protobufjs","long"]:
         folder = runtime/"node_modules"/module
