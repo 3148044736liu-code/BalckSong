@@ -21,6 +21,18 @@ import {
   type LocalRecording,
 } from "@/lib/postlive";
 
+const captureLock = (id: string) => "tide-recording:" + id;
+
+// Keep ownership across async chunk writes. Closing the tab releases the browser lock.
+function holdCapture(id: string): Promise<() => void> {
+  if (!navigator.locks) return Promise.resolve(() => {});
+  return new Promise((acquired, reject) => {
+    void navigator.locks.request(captureLock(id), () =>
+      new Promise<void>(release => acquired(release)),
+    ).catch(reject);
+  });
+}
+
 export function ContinuousRecorder({
   session,
   workspace, liveASR, speech, onMicStatus, beforeLogout, panelVisible, showActivity, openSettings, toolbar,
@@ -96,6 +108,7 @@ export function ContinuousRecorder({
         record: LocalRecording;
         calibration: number;
         uncertainty: number;
+        releaseCapture: () => void;
         done?: () => void;
       }
     | undefined
@@ -209,6 +222,7 @@ export function ContinuousRecorder({
           e instanceof Error ? e.message : "末段保存失败；请保留页面并重试",
         );
     } finally {
+      r.releaseCapture();
       r.stream.getTracks().forEach((t) => t.stop());
       r.node.disconnect();
       await r.clock.close().catch(() => {});
@@ -238,6 +252,7 @@ export function ContinuousRecorder({
     setState("starting");
     stopping.current = false;
     let stream: MediaStream | undefined, clock: AudioContext | undefined;
+    let releaseCapture: (() => void) | undefined;
     try {
       // No asynchronous work before opening the share picker.
       stream = playback
@@ -265,6 +280,8 @@ export function ContinuousRecorder({
       await clock.audioWorklet.addModule(appPath("/postlive/recorder.js"));
       checkSession();
       const id = crypto.randomUUID();
+      releaseCapture = await holdCapture(id);
+      checkSession();
       await postApi("/sessions/" + session.id + "/recordings", "POST", {
         id,
         // Audience playback can include co-hosts, music and player delay.
@@ -287,6 +304,7 @@ export function ContinuousRecorder({
         clock,
         node,
         record,
+        releaseCapture,
         calibration:
           performance.now() + probe.offset - clock.currentTime * 1000,
         uncertainty: probe.uncertainty,
@@ -303,7 +321,8 @@ export function ContinuousRecorder({
         if (value.type === "level") {
           if (mounted.current) {
             setLevel(value.value);
-            if (value.value > 0.0005) {
+            // RMS over 200 ms. Tiny background noise still produces nonzero samples.
+            if (value.value >= 0.01) {
               lastSound.current = performance.now();
               setSilent(false);
             }
@@ -391,6 +410,7 @@ export function ContinuousRecorder({
       setState("recording");
       setSeconds(0);
     } catch (e) {
+      releaseCapture?.();
       stream?.getTracks().forEach((t) => t.stop());
       await clock?.close().catch(() => {});
       runtime.current = undefined;
@@ -412,10 +432,14 @@ export function ContinuousRecorder({
         for (const r of rows.filter(
           (x) => x.workspace === workspace && !x.finalized && !x.stopped,
         )) {
-          if (runtime.current?.record.id !== r.id) {
-            await saveRecording({ ...r, stopped: true });
-            setError("上次录音已中断，正在恢复已保存的音频");
-          }
+          if (!navigator.locks || runtime.current?.record.id === r.id) continue;
+          await navigator.locks.request(captureLock(r.id), { ifAvailable: true }, async lock => {
+            if (!lock) return;
+            const latest = (await localRecordings()).find(x => x.id === r.id);
+            if (!latest || latest.stopped || latest.finalized) return;
+            await saveRecording({ ...latest, stopped: true });
+            if (mounted.current) setError("上次录音已中断，正在恢复已保存的音频");
+          });
         }
         await pump.current();
       })
@@ -479,9 +503,7 @@ export function ContinuousRecorder({
   useEffect(
     () => () => {
       mounted.current = false;
-      const r = runtime.current;
-      r?.stream.getTracks().forEach((t) => t.stop());
-      void r?.clock.close();
+      void saveLastChunk();
     },
     [],
   );
@@ -489,7 +511,7 @@ export function ContinuousRecorder({
     const mic=source==="microphone", active=state==="recording";
     const track=runtime.current?.stream.getAudioTracks()[0];
     if(mic && (error || micPermission==="denied" || (active && (silent || !track?.enabled || track.muted || track.readyState!=="live")))) {
-      onMicStatus({tone:"warn",state:"需检查",detail:error||(micPermission==="denied"?"本机麦克风权限已关闭。":"本机输入设备已静音或断开，请检查设备。")});
+      onMicStatus({tone:"warn",state:"需检查",detail:error||(micPermission==="denied"?"本机麦克风权限已关闭。":silent?"输入音量持续偏低，请在录音设置确认设备并试说一句。":"本机输入设备已静音或断开，请检查设备。")});
     }else if(mic && active && hasStream) {
       onMicStatus({tone:"good",state:"录音中",detail:"此浏览器已获得麦克风音轨并正在录音。"});
     }else onMicStatus({tone:"idle",state:"未启用",detail:"仅显示本机麦克风。未开始录音或采集标签页声音时，此项保持灰色。"});
@@ -543,7 +565,7 @@ export function ContinuousRecorder({
         {liveASR && speech?.text && <p>最近转写 · {speech.text}</p>}
         {liveASR && ["retrying", "auth_error"].includes(speech?.state ?? "") &&
           <p role="status">实时转写暂时中断，已上传的录音保留供复盘。</p>}
-        {silent && recording && <p role="status">连续 8 秒未检测到声音，请检查{playback ? "直播播放和共享来源" : "输入设备和音量"}。</p>}
+        {silent && recording && <p role="status">输入音量已连续偏低 8 秒，录音仍在保存。请检查{playback ? "直播播放和共享来源" : "输入设备和音量"}。</p>}
         {error && <p role="alert">{error}</p>}
         {pending > 0 && <button type="button" className={styles.link} onClick={() => void pump.current()}>重试上传（{pending}）</button>}
         <Button size="small" disabled={!session} aria-disabled={!session || (!recording && state !== "idle")}

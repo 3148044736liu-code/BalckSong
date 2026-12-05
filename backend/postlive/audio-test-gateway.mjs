@@ -12,7 +12,8 @@ export async function audioTestGateway(root, upstream) {
   const port = reservation.address().port;
   await new Promise((resolve) => reservation.close(resolve));
   const template = await readFile(new URL("../../services/postlive-worker/postlive.nginx.conf.example", import.meta.url), "utf8");
-  const headers = ["Cookie", "Origin", "Sec-Fetch-Site", "X-Tide", "Content-Type", "X-Start-Ms", "X-Samples", "X-Uncertainty-Ms", "X-Sha256", "Range"];
+  const headers = ["Cookie", "Origin", "Sec-Fetch-Site", "X-Tide", "Content-Type", "X-Start-Ms", "X-Samples", "X-Uncertainty-Ms", "X-Sha256"];
+  // Range and If-Range already come from the deployed Nginx template.
   const allowlist = headers.map((name) => "proxy_set_header " + name + " $http_" + name.toLowerCase().replaceAll("-", "_") + ";").join("\n");
   const location = template.replace("http://TIDE_BACKEND_UPSTREAM/postlive/;",
     upstream + "/postlive/;\nproxy_pass_request_headers off;\n" + allowlist);
