@@ -50,12 +50,14 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, libraryAsk, libraryAnswer, libraryAskCancel, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
                 workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
+                scope: {enum: [service, village, merchant, all], description: 知识库问答范围}
+                question: {type: string, minLength: 1, maxLength: 500}
                 target: {enum: [service, village, merchant]}
                 simulated: {type: boolean, description: 仅作模拟演示，独立返回 simulationItems}
                 autoImport: {type: boolean, description: 新增时为 true，须携带豆包任务 job 和相同的 parts。rows 仅用于编辑已有条目}
-                consent: {type: boolean, description: 提交豆包整理须显式为 true}
+                consent: {type: boolean, description: 提交豆包整理或知识库问答须显式为 true}
                 job: {type: string, format: uuid}
                 parts: {type: array, minItems: 1, maxItems: 180, items: {type: string, maxLength: 960}, description: 总计不超过 12000 字}
                 rows:
@@ -114,7 +116,7 @@ paths:
                 removeFile: {type: boolean, default: false}
       responses:
         '202':
-          description: libraryDraft 已受理，按 id 查询，详见 docs/library.md
+          description: libraryDraft 或 libraryAsk 已受理，按 id 查询，详见 docs/library.md 和 docs/library-qa.md
           content:
             application/json:
               schema: {type: object, required: [id, target, state]}
@@ -126,6 +128,7 @@ paths:
                 oneOf:
                   - {type: object, required: [id, target, state], description: 整理任务及可选 sections 和 usage}
                   - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失'}
+                  - {type: object, required: [id, scope, question, state, created, revision], description: 知识库问答任务及来源，详见 docs/library-qa.md}
                   - {type: object, required: [room, authorized]}
                   - type: object
                     required: [code, expires]

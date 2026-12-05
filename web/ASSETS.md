@@ -43,3 +43,5 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
 
 直播结束话术由 lib/closing-lines.ts 提供十条内置口播，知识库与 components/tide/closing-cue.tsx 共用。沿用 BoardUI Button、Remix Icon、原生 dialog 及主题变量，按场次选取，收尾和归档前使用同一条。
+
+知识库问答使用 components/tide/library-qa.tsx 和 styles/library-qa.css，复用 BoardUI Button、Remix Icon、原生 dialog 和现有主题。支持查询范围、示例问题、引用展开、键盘提交及取消，没有新增外部素材。
