@@ -1,3 +1,4 @@
+import { fitsPublicReply } from "./public-reply-budget.ts";
 import { sceneInput } from "./scene-reply.ts";
 import { db, knowledge, suggestion } from "./workspace.ts";
 import { complete, model, promptVersion } from "./doubao.ts";
@@ -57,9 +58,9 @@ export async function writeSceneReply(
     selected.scene !== "负面反馈"
       ? "很抱歉让您有这样的体验。可以在平台私信店铺，说说当时遇到了什么，我们帮您跟进。"
       : response.reply;
-  // The public composer accepts 80 code points. Keep every qualification intact.
+  // Prefer a complete, grounded short version when the model runs long.
   const brief =
-    scene === selected.scene && [...reply].length > 80 && [...evidenceDraft].length <= 80
+    scene === selected.scene && !fitsPublicReply(reply) && fitsPublicReply(evidenceDraft)
       ? evidenceDraft
       : reply;
   return {
@@ -77,10 +78,10 @@ export async function writeSceneReply(
     status: negative ? "需人工核实" : selected.status,
     intents: [...new Set([...selected.intents, ...response.choice.intents])],
     choice: response.choice,
-    reply,
+    reply: brief,
     brief,
     evidenceDraft,
-    voiceRoute: response.route,
+    voiceRoute: brief === reply ? response.route : "采用核实短答",
     skipReason: null,
     state: "ready",
     usage: response.usage,

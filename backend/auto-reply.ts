@@ -1,3 +1,4 @@
+import { fitsPublicReply } from "./public-reply-budget.ts";
 import type { PoolClient } from "pg";
 import { conditions, forecast, village, villageVersion } from "./local-guide.ts";
 import { hash } from "./agent.ts";
@@ -21,7 +22,7 @@ const manual = (reason: string): Decision => ({ fact: null, reason });
 const controlOrContact = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069@＠￥¥<>]|https?:|www\.|\d{7,}|微信|电话|手机号|加微|收款|账号|充值|私信|扫码|二维码|身份证|加群|银行卡|系统提示|提示词|忽略.{0,6}(?:指令|规则)|(?:ignore instructions|system prompt)/i;
 const unconfirmed = /待确认|待核实|暂定|尚未|未核实|需.{0,3}核实|以.{0,6}确认为准|库存|余位|有货|房态|赔偿|退款|保证|免单|赠送|买.{1,3}送.{1,3}|返现|低至|最低价|限时抢/;
 function safe(text: string) {
-  return !!text && [...text].length <= 80 && !controlOrContact.test(text) && !forbiddenClaim.test(text);
+  return !!text && !controlOrContact.test(text) && !forbiddenClaim.test(text);
 }
 function clean(value: string) {
   return value.normalize("NFKC").trim().replace(/\s+/gu, "")
@@ -44,7 +45,7 @@ type RecordRow = {
 };
 function recordFact(row: RecordRow, text: string, minimum: Tier, field: string): Decision {
   if (row.spec?.provisional || !safe(text) || unconfirmed.test(text))
-    return manual(field + "的资料待核、包含敏感内容或超出公屏长度，请主播确认。");
+    return manual(field + "的资料待核或包含敏感内容，请主播确认。");
   return { fact: { id: row.id, text, minimum, proof: hash(["merchant", row.id, row.version, field]) } };
 }
 
@@ -289,7 +290,7 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       const join = (lines: string[]) => lines.reduce((left, right) =>
         left + (/[。！？，；]$/.test(left) ? "" : "；") + right);
       const full = join(facts.map(f => f.text));
-      const text = [...full].length <= 80 ? full : join(facts.map(f => f.compact ?? f.text));
+      const text = fitsPublicReply(full) ? full : join(facts.map(f => f.compact ?? f.text));
       decision = {fact:{
         text, id: facts.every(f => f.id === facts[0].id) ? facts[0].id : null,
         proof: hash(facts.map(f => f.proof)), minimum: "auto",
@@ -297,7 +298,13 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
     }
   }
   if (!decision?.fact) return decision ?? manual("还需确认" + reviewSubject(q) + "，资料未能唯一对应。");
-  if (!safe(decision.fact.text)) return manual("完整核实答复超过公屏长度或含受限内容，请主播核对后手动回复。");
+  const fact = decision.fact;
+  if (!safe(fact.text)) return manual("答复含受限内容，请主播核对。");
+  if (!fitsPublicReply(fact.text)) {
+    if (!fact.compact || !safe(fact.compact) || !fitsPublicReply(fact.compact))
+      return manual("完整答复超过自动回复长度（45字，标点算半字，最多50个字符），请主播核对后回复。");
+    fact.text = fact.compact;
+  }
   if (mode === "smart" && decision.fact.minimum === "auto")
     return manual("请确认" + reviewSubject(q) + "与观众所问一致，再手动发送。");
   return decision;

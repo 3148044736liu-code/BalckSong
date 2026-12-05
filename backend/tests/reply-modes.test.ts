@@ -7,9 +7,21 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import pg, { type PoolClient } from "pg";
 import { automaticDecision, type AutoReplyMode } from "../auto-reply.ts";
+import { fitsPublicReply } from "../public-reply-budget.ts";
 import { claim, queueAutomatic } from "../desktop.ts";
 import { localDay } from "../local-guide.ts";
 import { db, workspace } from "../workspace.ts";
+
+test("public reply budget counts punctuation by halves and bounds raw editor length", () => {
+  const prefix = "海".repeat(44);
+  for (const suffix of ["边","，。",",!", "🌊", "e\u0301", " "])
+    assert.equal(fitsPublicReply(prefix + suffix), true, suffix);
+  for (const suffix of ["边。","，。！","Aa","10","🌊🌊","！#️⃣"])
+    assert.equal(fitsPublicReply(prefix + suffix), false, suffix);
+  assert.ok(fitsPublicReply("字".repeat(40) + "，".repeat(10)));
+  assert.equal(fitsPublicReply("字".repeat(39) + "，".repeat(12)), false);
+  assert.equal(fitsPublicReply("  "), false);
+});
 
 const socket = process.env.TIDE_VOICE_TEST_SOCKET;
 test("three reply modes on an isolated PostgreSQL", {
@@ -114,15 +126,16 @@ test("three reply modes on an isolated PostgreSQL", {
     for (const q of ["门店地址","3号多少钱","介绍一下荣山寮","今天几点日落"]) assert.equal((await check(q)).fact,null,q);
     await pool.query("UPDATE spaces SET merchant_enabled=true,common_enabled=true WHERE id=$1",[owner]);
   });
-  await t.test("compound replies keep schedule qualifications within 80 characters; one verified menu can be described",async () => {
+  await t.test("compound replies keep every qualification or require review; one verified menu can be described",async () => {
     const original = (await pool.query("SELECT id,name,detail FROM knowledge WHERE owner=$1 AND name IN ('营业时间','门店地址')",[owner])).rows;
     const street = "海南省示例市示例区南湾镇测试村海景路十二号";
     const times = "周一至周日午市10:00–14:00，晚市17:00–20:00。下午三点两市之间休息，晚餐五点开放。";
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='营业时间'",[owner,times]);
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='门店地址'",[owner,street+"，导航搜索“专属模拟餐厅海景路分店”。"]);
+    assert.match((await check("门店地址和营业时间")).reason!, /45字/);
+    await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name=\'营业时间\'",[owner,"每天10点至20点，周三除外。"]);
     const both=(await check("门店地址和营业时间")).fact!.text;
-    assert.ok([...both].length<=80);
-    assert.ok(both.includes(street) && both.includes(times));
+    assert.ok(both.includes(street) && both.includes("周三除外"));
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='门店地址'",[owner,"模拟街道".repeat(17)+"号"]);
     assert.match((await check("门店地址和营业时间")).reason!,/长度/);
     for (const row of original) await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,row.detail]);
@@ -185,6 +198,32 @@ test("three reply modes on an isolated PostgreSQL", {
   const next = () => tx(c=>claim(c,scope));
   const job = async(id:string) => (await pool.query("SELECT * FROM desktop_replies WHERE session_id=$1 AND event_id=$2",[session,id])).rows[0];
   const reset = () => pool.query("DELETE FROM desktop_replies WHERE session_id=$1",[session]);
+  await t.test("both automatic modes enforce the budget at enqueue and on legacy queued work", async () => {
+    const row = (await pool.query("SELECT id,detail FROM knowledge WHERE owner=$1 AND name='营业时间'",[owner])).rows[0];
+    try {
+      for (const mode of ["smart","auto"] as const) {
+        await set(mode);
+        const short = "早上十点开门，周三休息。";
+        await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,short]);
+        const id = await enqueue("几点开门");
+        const queued = await job(id);
+        assert.ok(queued && fitsPublicReply(queued.body));
+        const long = "每天十点开门，" + "假期安排另行通知，".repeat(6) + "周三休息。";
+        await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,long]);
+        // Model a pre-upgrade job whose evidence and text are still current.
+        await pool.query("UPDATE desktop_replies SET proof_key=NULL,body=$2 WHERE id=$1",[queued.id,"营业时间：" + long]);
+        assert.equal(await next(),null);
+        assert.equal((await job(id)).status,"cancelled");
+        const blocked = await enqueue("几点开门");
+        assert.equal(await job(blocked),undefined);
+        const hint = (await pool.query("SELECT payload->>'autoReplyHint' AS hint FROM events WHERE session_id=$1 AND event_id=$2",[session,blocked])).rows[0].hint;
+        assert.match(hint,/45字/);
+      }
+    } finally {
+      await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,row.detail]);
+      await reset();
+    }
+  });
   await t.test("lowering mode cancels only disallowed queued automatic work in the same transaction",async () => {
     await set("auto");
     const high=await enqueue("几点开门"), combo=await enqueue("门店地址和营业时间"), hand=await enqueue("还有库存吗");
