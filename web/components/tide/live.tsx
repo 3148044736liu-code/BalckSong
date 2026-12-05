@@ -1,3 +1,4 @@
+import { LargeReply, ReplyReader } from "./reply-reader";
 import { ClosingCue } from "./closing-cue";
 import { LivePrompter } from "./live-prompter";
 import { LiveChatFeed } from "./live-chat-feed";
@@ -31,8 +32,8 @@ import { AudienceChart } from "./audience-chart";
 
 
 import { DesktopReply, AutoReply } from "./desktop-controls";
-type Pane = "chat" | "reply" | "data";
-const paneLabels = { chat: "弹幕", reply: "回复", data: "数据与天气" } as const;
+type Pane = "chat" | "reply" | "traffic" | "weather";
+const paneLabels = { chat: "弹幕", reply: "回复", traffic: "流量", weather: "天气" } as const;
 
 function PanePicker({ value, onChange }: { value: Pane; onChange: (pane: Pane) => void }) {
   return <div className="live-pane-picker" role="group" aria-label="工作台面板">
@@ -72,10 +73,8 @@ function ChatFilter({ value, onChange, pending, priority }: {
   );
 }
 
-function ReplyPanel({ alert, replyKey, children, openAssistant }: { openAssistant: () => void; alert: boolean; replyKey?: string | number | null; children: ReactNode }) {
+function ReplyPanel({ alert, children, openAssistant }: { openAssistant: () => void; alert: boolean; children: ReactNode }) {
   const [large, zoom] = useState(false);
-  const body = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [replyKey]);
   const zoomLabel = large ? "恢复标准字号" : "放大回复字号";
   return (
     <section className="panel prompt" data-large={large}>
@@ -103,7 +102,9 @@ function ReplyPanel({ alert, replyKey, children, openAssistant }: { openAssistan
           onClick={() => zoom(previous => !previous)}
         />
       </div>
-      <div className="reply-scroll" ref={body} role="region" tabIndex={0} aria-label="回复内容">{children}</div>
+      <LargeReply.Provider value={large}>
+        <div className="reply-body" role="region" aria-label="回复内容">{children}</div>
+      </LargeReply.Provider>
     </section>
   );
 }
@@ -284,6 +285,10 @@ export function Live({
     choose(visible(group)[0] ?? null);
   }
   const question = selected === null ? null : questions[selected];
+  const replyDialog = useRef<HTMLDialogElement>(null);
+  const replyId = selected === null ? null : w?.messages[selected]?.event_id ?? selected;
+  const spoken = question ? (short && record?.brief ? record.brief : question[4]) : "";
+  useEffect(() => { replyDialog.current?.close(); }, [replyId, active, session?.id]);
   const done = selected !== null && answered.includes(selected);
   const candidates = filter === "优先" ? priority : pending;
   const next =
@@ -516,7 +521,7 @@ export function Live({
           </LiveChatFeed>
         </section>
         <div className="focus-stack">
-          <ReplyPanel openAssistant={openAssistant} alert={active && alertPerch} replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>
+          <ReplyPanel openAssistant={openAssistant} alert={active && alertPerch}>
           <LivePrompter w={w} active={active} select={choose} manualPick={manualPick} hasCurrentReply={!!question && !done}>
             {w && session?.mode === "dyhub" && !session.ended && (
               <AutoReply w={w} />
@@ -524,7 +529,7 @@ export function Live({
             {question ? (
               <>
                 <div
-                  className="quoted"
+                  className="quoted reply-preview"
                   data-negative={record?.scene === "负面反馈" || undefined}
                 >
                   <div className="row">
@@ -557,19 +562,24 @@ export function Live({
                     )
                   )}
                 </div>
-                <blockquote
-                  aria-live="polite"
-                  className="reply-copy"
-                >
-                  {short && record?.brief ? record.brief : question[4]}
-                </blockquote>
+                <ReplyReader key={replyId} text={spoken} />
+                <dialog className="kb-dialog reply-dialog" ref={replyDialog} aria-label="回复详情">
+                  <header className="kb-dialog-head row">
+                    <h2>回复详情</h2>
+                    <Button variant="ghost" size="small" onClick={() => replyDialog.current?.close()}>关闭</Button>
+                  </header>
+                  <div className="kb-dialog-body">
+                    <div className="quoted"><b>{question[0]}</b><p>{question[1]}</p>
+                      {done && record?.hostAnswer && <p>主播已回答 · {record.hostAnswer.quote}</p>}
+                    </div>
+                    <p className="dialog-spoken">{spoken}</p>
                 {w && record && <LibraryHints w={w} question={record.content} />}
                 {w &&
                   session?.mode === "dyhub" &&
                   !session.ended &&
                   selected !== null &&
                   w.messages[selected]?.source === "dyhub" && (
-                    <DesktopReply suggestion={short && record?.brief ? record.brief : question[4]}
+                    <DesktopReply suggestion={spoken}
                       key={w.messages[selected].event_id}
                       w={w}
                       event={w.messages[selected]}
@@ -702,6 +712,9 @@ export function Live({
                     </details>
                   </div>
                 )}
+                    {!record?.priority && record?.reference && <small>{record.reference}</small>}
+                  </div>
+                </dialog>
                 {mayHaveAnswered && (
                   <p className="notice">
                     近期讲解和这条咨询有相同关键词，请确认是否已回答。
@@ -748,6 +761,12 @@ export function Live({
                         稍后回答
                       </Button>
                     )}
+                    <Button variant="secondary" size="small" aria-haspopup="dialog"
+                      onClick={() => replyDialog.current?.showModal()}>
+                      {record && session?.mode === "dyhub" && !session.ended
+                        ? selected !== null && w?.messages[selected]?.delivery === "submitted" ? "已提交 · 详情" : "公屏回复与详情"
+                        : "回复详情"}
+                    </Button>
                   </div>
                 </div>
               </>
