@@ -170,7 +170,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
     )?.[1];
     ensure(key, "UNAUTHENTICATED", "请先打开工作区", 401);
     const owner = (
-      await db.query("SELECT id FROM spaces WHERE digest=$1", [
+      await db.query("SELECT id FROM spaces WHERE digest=$1 OR id=(SELECT owner FROM workspace_devices WHERE digest=$1)", [
         createHash("sha256").update(key).digest("hex"),
       ])
     ).rows[0]?.id;

@@ -26,6 +26,7 @@ import { questions as sample, stages } from "@/lib/demo";
 import { AudienceChart } from "./audience-chart";
 import { Preview } from "./preview";
 
+import { DesktopReply, AutoReply } from "./desktop-controls";
 function Card({
   label,
   icon,
@@ -481,6 +482,9 @@ export function Live({
                 {large ? "标准字号" : "放大字号"}
               </Button>
             </div>
+            {w && session?.mode === "dyhub" && !session.ended && (
+              <AutoReply w={w} />
+            )}
             {question ? (
               <>
                 <div className="quoted">
@@ -512,6 +516,17 @@ export function Live({
                 >
                   {short && record?.brief ? record.brief : question[4]}
                 </blockquote>
+                {w &&
+                  session?.mode === "dyhub" &&
+                  !session.ended &&
+                  selected !== null &&
+                  w.messages[selected]?.source === "dyhub" && (
+                    <DesktopReply
+                      key={w.messages[selected].event_id}
+                      w={w}
+                      event={w.messages[selected]}
+                    />
+                  )}
                 {w && record?.priority && selected !== null && (
                   <div className="agent-info">
                     <small>

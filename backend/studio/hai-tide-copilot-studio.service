@@ -11,6 +11,10 @@ WorkingDirectory=/run/tide-studio-app/backend/studio
 BindReadOnlyPaths=/opt/hai-apps/tide-copilot/studio/current:/run/tide-studio-app
 RuntimeDirectory=hai-tide-copilot-studio
 RuntimeDirectoryMode=0750
+StateDirectory=hai-apps/tide-copilot/studio-device
+StateDirectoryMode=0700
+BindPaths=/var/lib/hai-apps/tide-copilot/studio-device:/run/tide-device-state
+Environment=TIDE_DEVICE_STATE=/run/tide-device-state
 UMask=0007
 EnvironmentFile=/etc/hai-apps/tide-copilot/studio.env
 ExecStart=/usr/local/bin/node relay.mjs
