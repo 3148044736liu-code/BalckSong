@@ -1,3 +1,4 @@
+import { closingLines } from "@/lib/closing-lines";
 import { displayText } from "@/lib/library";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -125,7 +126,10 @@ export function Library({ w }: { w: Workspace }) {
   const [saved, notify] = useState("");
   const [deleting, ask] = useState("");
   const base = {
-    service: Object.entries(w.data.servicePolicy ?? {}),
+    service: [
+      ...Object.entries(w.data.servicePolicy ?? {}),
+      ...closingLines.map(({ title, text }) => ["直播结束话术 · " + title, text] as const),
+    ],
     village: Object.entries(w.data.village ?? {}),
     merchant: [],
   };
