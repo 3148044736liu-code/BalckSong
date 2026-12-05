@@ -499,17 +499,6 @@ export function PostliveReview({
               {x}
             </p>
           ))}
-          {report.participation && (
-            <div className="post-note">
-              公屏共 {report.participation.publicCount} 条 · 观众 {report.metrics.comments} 条 · 副播 {report.participation.assistantCount} 条
-              {report.participation.suspectedCount>0 && <> · 疑似副播 {report.participation.suspectedCount} 条</>}
-              {report.participation.publicCount>report.metrics.comments+report.participation.assistantCount+report.participation.suspectedCount &&
-                <> · 其他工作人员 {report.participation.publicCount-report.metrics.comments-report.participation.assistantCount-report.participation.suspectedCount} 条</>}
-              <br/>仅统计观众提问。公屏回复、复述和追问不计作主播已明确解答。
-              {!!report.usage?.length && report.usage.every(u=>typeof u.inputCharacters==="number") &&
-                <small> 模型输入共 {report.usage.reduce((sum,u)=>sum+(u.inputCharacters??0),0).toLocaleString("zh-CN")} 字符（含指令）。</small>}
-            </div>
-          )}
           <div className="post-metrics">
             {[
               [
@@ -545,14 +534,6 @@ export function PostliveReview({
             ))}
           </div>
         </>
-      )}
-      {report && (
-        <small>
-          回答延迟使用 {report.metrics.latencySamples}{" "}
-          个可比较样本；原始问题弹幕与拆分后的问题单位分别统计。观察窗完整{" "}
-          {report.metrics.completeWindows} 个，窗口内未见回应{" "}
-          {report.metrics.notObserved} 个。
-        </small>
       )}
       <div className="post-tabs" role="tablist" aria-label="复盘内容">
         {[
