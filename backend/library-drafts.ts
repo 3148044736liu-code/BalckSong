@@ -9,6 +9,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { assemble, isSampleText } from "../web/lib/library.ts";
 import { completeJSON } from "./postlive/model.ts";
 
 export const locations = {
@@ -55,7 +56,7 @@ export class DraftError extends Error {}
 export function folder() {
   const root = process.env.TIDE_POSTLIVE_DATA;
   if (!root || !root.startsWith("/"))
-    throw new DraftError("整理服务未配置，可切换本地整理。");
+    throw new DraftError("豆包整理服务未配置，原文已保留。");
   return join(root, "library-drafts-v1");
 }
 async function read(path: string): Promise<Job | undefined> {
@@ -105,7 +106,7 @@ async function exclusive<T>(path: string, fn: () => Promise<T>): Promise<T> {
   throw new DraftError("资料正在更新，请稍后重试。");
 }
 // The workspace route locks the owner before enqueue, query and cancellation.
-// One recent job per bound workspace. A timeout never causes an automatic retry.
+// One recent job per authenticated workspace. A timeout never causes an automatic retry.
 export async function draftRequest(
   owner: string,
   b: Record<string, unknown>,
@@ -290,4 +291,29 @@ export async function runDrafts() {
     }
     await new Promise((resolve) => setTimeout(resolve, 1200));
   }
+}
+
+// Reconstruct from a completed model job, never from client-supplied new rows.
+export async function materializeDraft(
+  owner: string,
+  b: Record<string, unknown>,
+  dir = folder(),
+) {
+  const job = await read(pathFor(dir, owner));
+  if (
+    !job ||
+    job.id !== b.job ||
+    job.state !== "ready" ||
+    !job.sections ||
+    job.target !== b.target ||
+    Date.now() - job.created >= ttl ||
+    !Array.isArray(b.parts) ||
+    digest(JSON.stringify([b.target, b.parts])) !== job.hash
+  )
+    throw new DraftError("未找到与原文一致的豆包整理结果，请重新整理。");
+  const parts = b.parts as string[];
+  return {
+    rows: assemble(parts, job.sections, job.target, true),
+    simulated: isSampleText(parts.join("\\n")),
+  };
 }

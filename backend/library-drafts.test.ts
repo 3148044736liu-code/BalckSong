@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { draftRequest, draftStep, validateSections } from "./library-drafts.ts";
+import {
+  draftRequest,
+  draftStep,
+  validateSections,
+  materializeDraft,
+} from "./library-drafts.ts";
 import {
   splitText,
   assemble,
-  localSections,
   libraryFor,
   isSampleText,
   uniqueDrafts,
@@ -22,12 +26,15 @@ const body = {
   parts,
   consent: true,
 };
-test("bound drafts are isolated, idempotent and claimed once even by concurrent workers", async (t) => {
+test("workspace drafts are isolated, idempotent and claimed once even by concurrent workers", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "kb-unit-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const job = await draftRequest("owner", body, root);
   assert.equal(job.id, (await draftRequest("owner", body, root)).id);
   const query = { action: "libraryStatus", job: job.id };
+  await assert.rejects(
+    materializeDraft("owner", { ...body, job: job.id }, root),
+  );
   await assert.rejects(draftRequest("other", query, root));
   await assert.rejects(
     draftRequest("owner", { ...body, consent: false }, root),
@@ -59,7 +66,15 @@ test("bound drafts are isolated, idempotent and claimed once even by concurrent 
   assert.equal(result.state, "ready");
   assert.equal(calls, 1);
   assert(!("parts" in result));
-  const rows = assemble(parts, result.sections!, "village");
+  const commit = { job: job.id, target: "village", parts };
+  const { rows } = await materializeDraft("owner", commit, root);
+  await assert.rejects(materializeDraft("other", commit, root));
+  await assert.rejects(
+    materializeDraft("owner", { ...commit, target: "merchant" }, root),
+  );
+  await assert.rejects(
+    materializeDraft("owner", { ...commit, parts: ["新原文"] }, root),
+  );
   assert.equal(
     rows
       .map((x) => x.detail)
@@ -112,7 +127,7 @@ test("merchant price, link, expiry and long pasted text keep source and target",
   const src =
     "第1号链接｜双人套餐 价格：168\n仅限堂食，有效期至2028年9月1日。\n第2号链接｜多人套餐 价格：268\n含调料。";
   const lines = splitText(src);
-  const rows = assemble(lines, localSections(lines), "merchant");
+  const rows = assemble(lines, [{ start: 1, title: "商品信息" }], "merchant");
   assert.deepEqual(
     rows.map((x) => [x.link, x.price, x.expiry]),
     [
@@ -120,7 +135,10 @@ test("merchant price, link, expiry and long pasted text keep source and target",
       ["2", "268", ""],
     ],
   );
-  assert.equal(assemble(lines, localSections(lines), "service")[0].price, "");
+  assert.equal(
+    assemble(lines, [{ start: 1, title: "商品信息" }], "service")[0].price,
+    "",
+  );
   const long = "甲".repeat(12000),
     chunks = splitText(long);
   assert.equal(
@@ -161,7 +179,7 @@ A：周末可用。
   assert.equal(isSampleText("门店每天营业。"), false);
   const parts = splitText(original);
   for (const sections of [
-    localSections(parts),
+    [{ start: 1, title: "门店简介" }],
     parts.map((_, i) => ({ start: i + 1, title: "拆散的标题" })),
   ]) {
     const drafts = assemble(parts, sections, "merchant", true);

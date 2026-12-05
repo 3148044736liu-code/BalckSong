@@ -9,13 +9,10 @@ import {
 import { Button } from "@/components/base/buttons/button";
 import { api, type Item, type Workspace } from "@/lib/workspace";
 import {
-  assemble,
   isSampleText,
-  uniqueDrafts,
   categories,
   fromItem,
   libraries,
-  localSections,
   splitText,
   type Draft,
   type DraftJob,
@@ -56,7 +53,6 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
   const editing = !!item;
 
   const simulated = !!item?.simulated || (!item && isSampleText(raw));
-  const cloud = !!w.data.allowed;
   function cancel() {
     serial.current++;
     const id = job.current;
@@ -93,7 +89,7 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
       previous.map((row, i) => (i === index ? { ...row, ...patch } : row)),
     );
   }
-  async function organize(useAI: boolean) {
+  async function organize() {
     if (gate.current || busy || saving || !raw.trim()) return;
     gate.current = true;
     warn("");
@@ -102,59 +98,41 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
     const active = () => !stopped.current && serial.current === seq;
     try {
       const parts = splitText(raw);
-      let sections: DraftJob["sections"];
-      if (useAI) {
-        const response = await api("libraryDraft", {
-          workspace,
-          target,
-          parts,
-          consent: true,
-        });
-        let task: DraftJob = await response.json();
-        if (!active()) {
-          if (task.id)
-            void api("libraryCancel", { workspace, job: task.id }).catch(
-              () => {},
-            );
-          return;
-        }
-        job.current = task.id;
-        const end = Date.now() + 100000;
-        while (task.state === "queued" || task.state === "running") {
-          if (Date.now() > end)
-            throw Error("等待超时，调用结果待核对。可使用本地整理。");
-          await new Promise((resolve) => setTimeout(resolve, 1200));
-          if (!active()) return;
-          task = await (
-            await api("libraryStatus", { workspace, job: task.id })
-          ).json();
-          if (!active()) return;
-        }
-        job.current = "";
-        if (task.state !== "ready" || !task.sections || task.target !== target)
-          throw Error(
-            task.state === "unknown"
-              ? "豆包调用结果不确定，未自动重试，未入库。可切换本地整理。"
-              : "豆包未能完成整理，原文已保留。可切换本地整理。",
+
+      const response = await api("libraryDraft", {
+        workspace,
+        target,
+        parts,
+        consent: true,
+      });
+      let task: DraftJob = await response.json();
+      if (!active()) {
+        if (task.id)
+          void api("libraryCancel", { workspace, job: task.id }).catch(
+            () => {},
           );
-        sections = task.sections;
+        return;
       }
-      if (active()) {
-        const organized = uniqueDrafts(
-          assemble(parts, sections ?? localSections(parts), target, useAI),
-        );
-        if (organized.items.length > 50)
-          throw Error(
-            "共整理出 " +
-              organized.items.length +
-              " 条，请分批导入，每批最多 50 条。",
-          );
-        await store(
-          organized.items,
-          useAI ? "豆包 AI" : "本地规则",
-          organized.merged,
-        );
+      job.current = task.id;
+      const end = Date.now() + 100000;
+      while (task.state === "queued" || task.state === "running") {
+        if (Date.now() > end)
+          throw Error("豆包整理超时，尚未入库。请稍后重试。");
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        if (!active()) return;
+        task = await (
+          await api("libraryStatus", { workspace, job: task.id })
+        ).json();
+        if (!active()) return;
       }
+      job.current = "";
+      if (task.state !== "ready" || !task.sections || task.target !== target)
+        throw Error(
+          task.state === "unknown"
+            ? "豆包调用结果不确定，未自动重试，未入库。请稍后重试。"
+            : "豆包未能完成整理，原文已保留。请稍后重试。",
+        );
+      if (active()) await store(task.id, parts);
     } catch (e) {
       if (active())
         warn(e instanceof Error ? e.message : "整理失败，原文已保留。");
@@ -165,56 +143,34 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
       }
     }
   }
-  async function store(rows: Draft[], method: string, merged = 0) {
-    if (!rows.length || saving) return;
-    if (editing && (!rows[0].name.trim() || !rows[0].detail.trim())) {
+  async function store(taskId?: string, parts?: string[]) {
+    if (saving) return;
+    if (editing && (!drafts[0].name.trim() || !drafts[0].detail.trim())) {
       warn("请填写资料标题与正文。");
       return;
     }
-    const previous = [
-      ...w.data.items,
-      ...(w.data.simulationItems ?? []),
-      ...(w.data.pendingItems ?? []),
-    ];
-    if (!editing) {
-      const fresh = rows.filter(
-        (r) =>
-          !previous.some(
-            (x) =>
-              !!x.simulated === simulated &&
-              x.detail.trim() === r.detail.trim() &&
-              (target === "merchant"
-                ? x.category === r.category
-                : x.category ===
-                  (target === "service" ? "服务话术" : "村庄资料")) &&
-              (x.expiry ?? "") === (simulated ? "" : r.expiry) &&
-              Number(x.price ?? 0) === Number(r.price || 0) &&
-              (simulated || (x.spec?.link ?? 0) === Number(r.link || 0)),
-          ),
-      );
-      merged += rows.length - fresh.length;
-      rows = fresh;
-      if (!rows.length) {
-        dialog.current?.close();
-        saved(0, method, merged);
-        return;
-      }
-    }
     setSaving(true);
     warn("");
-    const ok = await w.act("librarySave", {
-      workspace,
-      target,
-      simulated,
-      autoImport: !editing,
-      request: request.current,
-      rows,
-    });
+    let result = { added: 0, merged: 0 };
+    const ok = await w.act(
+      "librarySave",
+      {
+        workspace,
+        target,
+        request: request.current,
+        ...(editing
+          ? { rows: drafts, simulated }
+          : { autoImport: true, job: taskId, parts }),
+      },
+      (summary) => {
+        result = summary;
+      },
+    );
     if (stopped.current) return;
     setSaving(false);
     if (ok) {
       dialog.current?.close();
-      saved(rows.length, method, merged);
+      saved(result.added, editing ? "编辑" : "豆包 AI", result.merged);
     } else warn("保存未完成，请检查资料和工作区状态。");
   }
   return (
@@ -277,9 +233,7 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
               placeholder={samples[target]}
             />
             <div className="kb-hint">
-              {cloud
-                ? "使用豆包整理后直接入库，按量计费。请先移除敏感信息。"
-                : "当前工作区未绑定豆包，将按本地规则整理并直接入库。"}
+              豆包会按主题整理并直接入库，完成后可随时编辑。按量计费，请先移除敏感信息。
             </div>
             {busy && (
               <div role="status" className="kb-processing">
@@ -406,33 +360,18 @@ export function LibraryDialog({ target, w, item, close, saved }: Props) {
           <Button
             leadingIcon={RiCheckLine}
             disabled={saving || w.busy}
-            onClick={() => void store(drafts, "编辑")}
+            onClick={() => void store()}
           >
             {saving ? "保存中…" : "保存修改"}
           </Button>
         ) : (
           <>
-            {cloud && !busy && (
-              <Button
-                variant="secondary"
-                disabled={!raw.trim() || raw.length > 12000}
-                onClick={() => void organize(false)}
-              >
-                本地整理入库
-              </Button>
-            )}
             <Button
               leadingIcon={RiSparklingLine}
               disabled={busy || saving || !raw.trim() || raw.length > 12000}
-              onClick={() => void organize(cloud)}
+              onClick={() => void organize()}
             >
-              {saving
-                ? "正在入库…"
-                : busy
-                  ? "正在整理…"
-                  : cloud
-                    ? "豆包整理并入库"
-                    : "本地整理并入库"}
+              {saving ? "正在入库…" : busy ? "正在整理…" : "豆包整理并入库"}
             </Button>
           </>
         )}

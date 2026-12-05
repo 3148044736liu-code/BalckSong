@@ -1,5 +1,5 @@
 import { servicePolicy, policyVersion } from "./voice-policy.ts";
-import { DraftError, destination, draftRequest } from "./library-drafts.ts";
+import { DraftError, destination, draftRequest, materializeDraft } from "./library-drafts.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
   analyze,
@@ -472,13 +472,16 @@ async function mutate(
   }
   if (b.action === "librarySave") {
     check(b.workspace === owner && destination(b.target), "工作区或目标库已变更，请重新打开。");
-    const rows = b.rows;
-    check(Array.isArray(rows) && rows.length >= 1 && rows.length <= 50, "请选择 1 到 50 条资料");
+    const batch = b.autoImport === true ? await materializeDraft(owner, b) : undefined;
+    const rows = batch?.rows ?? b.rows;
+    check(Array.isArray(rows) && rows.length >= 1 && rows.length <= 50, "每次最多入库 50 条，请分批粘贴。");
+    check(batch || rows.every(row => row?.id), "新增资料请刷新页面后使用豆包整理并入库。");
     const category = b.target === "service" ? "服务话术" : b.target === "village" ? "村庄资料" : null;
     const sample = rows.some(r => typeof r?.detail === "string" &&
       /均为虚构|纯属虚构|虚构(?:商家|门店|资料|数据)|不代表真实商家|仅供.{0,18}测试|仅用于.{0,15}测试|模拟商家资料/.test(r.detail));
-    const simulated = b.simulated === true || sample;
+    const simulated = batch?.simulated || b.simulated === true || sample;
     const existing = await catalog(c, owner);
+    let added=0;
     const seen = new Set<string>();
     let total = 0;
     // Newest rows appear first in the catalog, so insert each paste in reverse.
@@ -505,7 +508,7 @@ async function mutate(
         !!(price || kind === "优惠" || /(?:直播间只要|直播价|优惠价|折后价|价格|售价|特价|原价)\s*[：:]?\s*[¥￥]?\s*\d/.test(detail));
       const storedKind = (simulated ? "模拟·" : pending ? "待核·" : "") + kind;
       if (!row.id && existing.some(x =>
-          x.category === storedKind && x.detail.trim() === detail && x.name === name &&
+          x.category === storedKind && x.detail.trim() === detail &&
           (x.expiry ?? "") === (expiry ?? "") && Number(x.price ?? 0) === Number(price || 0) &&
           (simulated || category || (x.spec?.link ?? 0) === Number(row.link || 0)))) continue;
       await saveItem(c, owner, {
@@ -514,8 +517,9 @@ async function mutate(
         link: simulated || category || (spec && String(spec.link)===row.link) ? undefined : row.link,
         aliases: spec?.aliases?.join("、"), people: spec?.people?.join("-"), flavor: spec?.flavor,
       }, !!category, simulated, pending);
+      added++;
     }
-    return;
+    return {added,merged:rows.length-added};
   }
   if (b.action === "save") return saveItem(c, owner, b);
   if (b.action === "remove") {
@@ -944,7 +948,7 @@ export async function workspace(
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
       if (["libraryDraft","libraryStatus","libraryCancel"].includes(String(b.action))) {
-        check(b.workspace === owner && bindings().has(owner), "请在已绑定的工作区使用豆包整理。");
+        check(b.workspace === owner, "请在当前工作区使用豆包整理。");
         const draft = await draftRequest(owner, b);
         return { data: draft };
       }
@@ -976,9 +980,9 @@ export async function workspace(
         const code = room(b.room);
         return { data: { authorized: authorized(owner, code), room: code } };
       }
-      if (!["open", "read"].includes(String(b.action)))
-        await mutate(c, owner, b, replay);
-      return { data: await snapshot(c, owner, b) };
+      const summary = ["open", "read"].includes(String(b.action)) ? undefined : await mutate(c, owner, b, replay);
+      const data = await snapshot(c, owner, b);
+      return { data: b.action === "librarySave" ? { ...data, libraryResult:summary } : data };
     });
     if (!key)
       res.setHeader(
