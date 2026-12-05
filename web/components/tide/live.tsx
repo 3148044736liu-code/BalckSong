@@ -165,7 +165,6 @@ type LiveProps = {
   selected: number | null;
   choose: (i: number | null) => void;
   stage: number;
-  select: (i: number) => void;
 };
 export function Live({
   openAssistant,
@@ -177,7 +176,6 @@ export function Live({
   selected: selectedIndex,
   choose: selectIndex,
   stage: sampleStage,
-  select: sampleSelect,
   w,
   finish,
 }: LiveProps) {
@@ -193,10 +191,6 @@ export function Live({
   }, [active, session?.id]);
   const advice = w ? diagnose(w.data.events, Date.now()) : null;
   const stage = session?.stage ?? sampleStage;
-  function select(stage: number) {
-    if (w) void w.act("stage", { stage });
-    else sampleSelect(stage);
-  }
   const questions = w
     ? w.messages.map((e) => [
         e.payload.nickname,
@@ -389,13 +383,6 @@ export function Live({
         {w && session ? (
           <>
             <h2>{session.title}</h2>
-            <a
-              href={"https://live.douyin.com/" + session.room}
-              rel="noreferrer"
-              target="_blank"
-            >
-              房间 {session.room} ↗
-            </a>
             {session.mode === "demo" && (
               <Button
                 variant="secondary"
@@ -429,24 +416,23 @@ export function Live({
             )}
           </>
         )}
-        <ClosingCue
-          key={session?.id ?? demoSeed}
-          seed={session?.id ?? demoSeed}
-          active={active}
-          closing={stage === stages.length - 1}
-          busy={w?.busy}
-          onEnd={w && session ? async () => {
-            const ok = await w.act("end");
-            if (ok) finish();
-            return ok;
-          } : undefined}
-        />
-        <label className="live-stage">环节
-          <select aria-label="当前直播环节" value={stage} onChange={e => select(Number(e.target.value))}>
-            {stages.map(([, name], i) => <option key={name} value={i}>{name}</option>)}
-          </select>
-        </label>
-        {review && <Button variant="secondary" trailingIcon={RiArrowRightLine} onClick={review}>查看复盘</Button>}
+        <div className="live-session-actions">
+          {w && session && <a href={"https://live.douyin.com/" + session.room}
+            target="_blank" rel="noreferrer">房间 {session.room} ↗</a>}
+          <ClosingCue
+            key={session?.id ?? demoSeed}
+            seed={session?.id ?? demoSeed}
+            active={active}
+            closing={stage === stages.length - 1}
+            busy={w?.busy}
+            onEnd={w && session ? async () => {
+              const ok = await w.act("end");
+              if (ok) finish();
+              return ok;
+            } : undefined}
+          />
+          {review && <Button variant="secondary" trailingIcon={RiArrowRightLine} onClick={review}>查看复盘</Button>}
+        </div>
       </div>
       {w && session && (
         <LiveStatusRow deviceStatus={deviceStatus} status={session.mode === "dyhub"

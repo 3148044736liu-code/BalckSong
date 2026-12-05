@@ -71,7 +71,7 @@ export function ClosingCue({ seed, active, closing, busy, onEnd }: Props) {
       {onEnd && (
         <Button
           size="small"
-          variant="secondary"
+          variant="danger"
           disabled={busy}
           onClick={() => open(true)}
         >
@@ -122,7 +122,7 @@ export function ClosingCue({ seed, active, closing, busy, onEnd }: Props) {
               {copy === "done" ? "已复制" : "复制话术"}
             </Button>
             {ending && onEnd && (
-              <Button disabled={saving || busy} onClick={() => void archive()}>
+              <Button variant="danger" disabled={saving || busy} onClick={() => void archive()}>
                 {saving ? "归档中…" : "结束并归档"}
               </Button>
             )}

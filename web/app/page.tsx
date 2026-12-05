@@ -195,7 +195,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     }
   }, []);
   const [selected, choose] = useState<number | null>(0);
-  const [stage, select] = useState(2);
+  const demoStage = Math.min(feed.last.stage, stages.length - 1);
   const [demoSelected, chooseDemo] = useState<number | null>(0);
   function enter() {
     feed.stop();
@@ -310,7 +310,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
         </header>
         {(page === "live" || page === "demo") && <Assistant key={page} dialog={assistantDialog}
           feed={feed} w={demo ? undefined : w}
-          selected={demo ? demoSelected : selected} stage={demo ? stage : current?.stage ?? 0} />}
+          selected={demo ? demoSelected : selected} stage={demo ? demoStage : current?.stage ?? 0} />}
         <main className="wrap" ref={pageMotion}>
           {logoutError && <div className="notice" role="alert">{logoutError}</div>}
           {(page === "rooms" || page === "settings") && deviceStatus}
@@ -372,7 +372,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             {current ? <Live
               key={current.id} feed={feed} w={w} deviceStatus={deviceStatus} openAssistant={openAssistant}
               finish={() => { choose(0); chooseArchive(current.id); navigate("live"); }}
-              title={current.title} selected={selected} choose={choose} stage={current.stage} select={select}
+              title={current.title} selected={selected} choose={choose} stage={current.stage}
               active={page === "live"}
             /> : page === "live" && (
               <LiveStandby openAssistant={openAssistant}
@@ -383,7 +383,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
           </div>
           {demo && <div data-workspace-page="">
             {page === "demo" && <Live openAssistant={openAssistant}
-              feed={feed} title={title} selected={demoSelected} choose={chooseDemo} stage={stage} select={select}
+              feed={feed} title={title} selected={demoSelected} choose={chooseDemo} stage={demoStage}
               active review={() => navigate("demoReview")} finish={() => navigate("demoReview")}
             />}
             {page === "demoReview" && <Review title={title} plan={() => { setExperiment(true); navigate("demoPlan"); }} />}

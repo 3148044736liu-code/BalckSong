@@ -35,8 +35,16 @@
   gap: 6px 12px;
   padding-block: 6px;
 }
-.live-stage { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; color: var(--muted); font-size: 13px; }
-.live-stage select { color: var(--ink); max-width: 9em; }
+.live-session-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 12px;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
+}
+.live-session-actions > a { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .live-pane-picker { display: none; }
 .workspace[data-live-screen="true"] .live-grid {
   flex: 1;
