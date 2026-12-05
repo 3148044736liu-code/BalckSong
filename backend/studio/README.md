@@ -62,3 +62,9 @@ python build.py "$env:TEMP/tide-node-22.15.0-LICENSE" "$env:TEMP/TideCapture-1.0
 依赖 playwright-core、protobufjs、long、pako 和 ws。仅提取接收所需模块，随包附带开源声明。禁止打包本地配置、身份凭据或调试日志。当前包未进行代码签名。
 
 隔离测试覆盖一次性码失效、重复使用、设备替换、重连、工作区鉴权、昵称透传、刷新回显和关闭释放。Windows 端用本地模拟服务和真实 Chrome 验证二进制消息、重复推送和重连。新包真实开播和长时间运行待商家验证。
+
+## 1.1 播后复盘接入
+
+现有 Windows 助手源码增加「主播录音与播后复盘」工作台入口，仍使用原配对与弹幕链路。新增 `clock-sync.mjs` 每 30 秒进行单调时钟校准；`clock: ping/pong` 控制帧在认证后可用，校准不依赖活动 run。弹幕增加可选 timing：source、precision_ms、captured_at、uncertainty_ms、calibrated。旧客户端保持兼容。
+
+音频由同一工作台经浏览器主动授权采集，结束场次时补传末段，详情见 [模块说明](../../docs/postlive.md)。未将高体积音频塞入原 8 KiB WebSocket 协议。原打包脚本会复制校准模块，需重新构建并验收 Windows 包；旧下载包不因源码提交自动更新。

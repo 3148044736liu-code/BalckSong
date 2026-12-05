@@ -1,3 +1,4 @@
+import { estimateClock, captureTiming } from "./clock-sync.mjs";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
 import { chromium } from "playwright-core";
@@ -11,6 +12,7 @@ let browser;
 const seen = new EventDeduplicator(10000);
 const output = (line) => process.stdout.write(line + "\n");
 let channel, token, roomId, run, session, timer, retryTimer;
+let clockCalibration, clockTimer;
 let lastStatus, lastRun;
 let attempts = 0;
 let count = 0;
@@ -93,6 +95,12 @@ function change(next, force = false) {
               roomId,
               id: e.id,
               ts: e.ts,
+              timing: captureTiming(
+                e,
+                clockCalibration,
+                performance.now(),
+                Date.now(),
+              ),
               user: displayUser(e, next),
               data,
             },
@@ -134,10 +142,34 @@ function attach(code) {
     clearTimeout(heartbeat);
     heartbeat = setTimeout(() => ws.terminate(), 45000);
   };
-  ws.on("open", renew);
+  ws.on("open", () => {
+    renew();
+    clockCalibration = undefined;
+    const probe = () => {
+      if (ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ clock: "ping", client: performance.now() }));
+    };
+    probe();
+    clockTimer = setInterval(probe, 30000);
+  });
   ws.on("ping", renew);
   ws.on("message", (raw) => {
     const frame = JSON.parse(raw.toString());
+    if (
+      frame.clock === "pong" &&
+      Number.isFinite(frame.client) &&
+      Number.isSafeInteger(frame.received) &&
+      Number.isSafeInteger(frame.sent)
+    ) {
+      const sample = estimateClock(
+        frame.client,
+        frame.received,
+        frame.sent,
+        performance.now(),
+      );
+      if (sample) clockCalibration = sample;
+      return;
+    }
     if (
       !token &&
       /^[0-9a-f]{64}$/.test(frame.token) &&
@@ -158,6 +190,8 @@ function attach(code) {
   });
   ws.once("close", (code) => {
     clearTimeout(heartbeat);
+    clearInterval(clockTimer);
+    clockCalibration = undefined;
     if (quitting) return;
     if (code === 4001) return void finish("replaced");
     if (!token || ++attempts > 8) return void finish("offline");

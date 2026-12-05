@@ -1,6 +1,6 @@
 import { createApp } from "./server.ts";
 import assert from "node:assert/strict";
-assert.equal(process.env.TIDE_DB, "tide_copilot_test");
+assert.match(process.env.TIDE_DB ?? "", /^tide_[a-z0-9_]+_test$/, "Use an isolated Tide test database");
 const server = createApp();
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const url = "http://127.0.0.1:" + server.address().port + "/workspace";

@@ -1,4 +1,6 @@
 "use client";
+import { PostliveReview } from "@/components/tide/postlive-review";
+import { ContinuousRecorder } from "@/components/tide/continuous-recorder";
 import { ForecastPanel } from "@/components/tide/forecast";
 import { Archive, FollowUp } from "@/components/tide/archive";
 import type { NextPlan } from "@/lib/workspace";
@@ -6,7 +8,7 @@ import { Rooms, Timeline } from "@/components/tide/rooms";
 import { Library } from "@/components/tide/library";
 import { useWorkspace, modes, date } from "@/lib/workspace";
 import { RiVideoAddLine, RiBookOpenLine } from "@remixicon/react";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   RiSideBarLine,
   RiWaterFlashFill,
@@ -39,6 +41,18 @@ const tabs = [
 export default function Home() {
   const feed = useDanmaku();
   const w = useWorkspace();
+  const [postliveVersion, setPostliveVersion] = useState("");
+  const [postliveEvidence, setPostliveEvidence] = useState<{
+    session: string;
+    id: string;
+  }>();
+  useEffect(() => {
+    if (location.hash === "#postlive") {
+      document
+        .getElementById("postlive-recorder")
+        ?.scrollIntoView({ block: "start" });
+    }
+  }, [w.data.workspace]);
   const current = w.session && !w.session.ended ? w.session : null;
   const [archiveId, chooseArchive] = useState("");
   const [liveLog, showLiveLog] = useState(false);
@@ -185,6 +199,12 @@ export default function Home() {
           </div>
         </header>
         <main className="wrap">
+          {!!w.data.workspace && (
+            <ContinuousRecorder
+              session={w.active}
+              workspace={w.data.workspace}
+            />
+          )}
           {w.error && (
             <div className="notice" role="alert">
               {w.error}
@@ -287,8 +307,22 @@ export default function Home() {
                     历史记录
                   </Button>
                 </div>
+                <PostliveReview
+                  key={archive.id}
+                  session={archive}
+                  onVersion={setPostliveVersion}
+                  seek={postliveEvidence}
+                  plan={(next) => {
+                    editDraft({ ...next, revision: w.data.plan?.revision });
+                    navigate(0);
+                  }}
+                />
                 <Archive
                   key={archive.id}
+                  revision={postliveVersion}
+                  onEvidence={(id) =>
+                    setPostliveEvidence({ session: archive.id, id })
+                  }
                   session={archive}
                   plan={(next) => {
                     editDraft({ ...next, revision: w.data.plan?.revision });

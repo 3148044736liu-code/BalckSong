@@ -9,7 +9,7 @@ using System.Threading;
 
 [assembly:AssemblyTitle("潮汐采集助手")]
 [assembly:AssemblyProduct("潮汐副播")]
-[assembly:AssemblyVersion("1.0.0.0")]
+[assembly:AssemblyVersion("1.1.0.0")]
 
 class Capture : Form {
     readonly Color sea = Color.FromArgb(19,103,218);
@@ -41,7 +41,7 @@ class Capture : Form {
         Text="潮汐采集助手";
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
-        ClientSize=new Size(520,430);
+        ClientSize=new Size(520,492);
         Font=new Font("Microsoft YaHei UI",10);
         StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.White;
@@ -66,7 +66,11 @@ class Capture : Form {
         hint=Caption("在工作台「直播间管理」获取配对码，粘贴到上方。配对后按工作台指令打开独立 Chrome 窗口。",28,310,464,60,10,gray);
         retry=ActionButton("重新打开采集窗口",28,376,182,false,delegate { WriteLine("retry"); });
         retry.Enabled=false;
-        Caption("潮汐副播  ·  Windows   1.0.0",275,379,220,33,9,gray);
+        ActionButton("主播录音与播后复盘  ↗",28,432,260,false,delegate {
+            try{Process.Start("https://himice.net/tide-copilot/#postlive");}catch{hint.Text="请打开工作台，点击全程录音；结束本场后查看复盘。";}
+        });
+        Caption("沿用本场弹幕，录音需主动开启",300,428,196,47,9,gray);
+        Caption("潮汐副播  ·  Windows   1.1.0",275,379,220,33,9,gray);
     }
     string FindChrome(){
         foreach(var root in new[]{ "ProgramW6432","ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA" }){
@@ -152,7 +156,7 @@ class Capture : Form {
         switch(line){
             case "ready":state.Text="配对成功 · 等待工作台";hint.Text="请在工作台点击「连接直播间」。保持本助手运行即可。";break;
             case "connecting":state.Text="正在打开直播间…";hint.Text="请保持采集窗口打开，系统将自动接收新评论。";break;
-            case "live":state.Text=count.Text=="0"?"直播中 · 等待新弹幕":"采集中 · 已收到弹幕";hint.Text="保持 Chrome 窗口打开。可在工作台查看评论、回复建议和在线人数。";break;
+            case "live":state.Text=count.Text=="0"?"直播中 · 等待新弹幕":"采集中 · 已收到弹幕";hint.Text="保持 Chrome 窗口打开。在工作台开启全程录音；弹幕与口播按同一场次归档。";break;
             case "closed":state.Text="暂未开播或采集窗口已关闭";hint.Text="确认开播后可重新打开采集窗口。下播后请在工作台结束记录。";break;
             case "error":state.Text="暂时无法读取直播间";hint.Text="请检查网络和 Chrome 窗口后重试。";break;
             case "reconnecting":state.Text="连接中断 · 正在重连";hint.Text="断线期间可能遗漏弹幕，请保持网络连接。";break;

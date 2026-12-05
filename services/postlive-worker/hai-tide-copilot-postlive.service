@@ -1,0 +1,30 @@
+[Unit]
+Description=Tide Copilot post-live analysis worker
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=tide_copilot
+Group=tide_copilot
+WorkingDirectory=/opt/hai-apps/tide-copilot/current
+EnvironmentFile=/etc/hai-apps/tide-copilot/postlive.env
+ExecStart=/usr/bin/node backend/postlive/worker.ts
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+KillMode=control-group
+CPUQuota=200%
+MemoryMax=2G
+TasksMax=64
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/hai-apps/tide-copilot/postlive
+# With TIDE_POSTLIVE_ALLOW_MODEL=0, egress is unnecessary.
+# Coordinate egress policy with the existing model adapter before enabling it.
+
+[Install]
+WantedBy=multi-user.target

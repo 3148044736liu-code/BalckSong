@@ -1,3 +1,4 @@
+import { eventTiming } from "./event-time.ts";
 import { createHmac, randomBytes } from "node:crypto";
 const viewerSalt = randomBytes(32);
 import { listenRoom, type Source } from "./collector.ts";
@@ -88,6 +89,7 @@ export function parse(input: unknown, scope: Scope) {
     event_id: e.id,
     timestamp: new Date(e.ts).toISOString(),
     received_at: new Date().toISOString(),
+    timing: eventTiming(e.timing),
   };
   if (e.type === "chat") {
     if (typeof e.data?.content !== "string") return;

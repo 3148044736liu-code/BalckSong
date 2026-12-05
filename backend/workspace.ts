@@ -333,7 +333,7 @@ async function persist(
       s,
       event_id,
       type,
-      await chat(c, s, event),
+      { ...(await chat(c, s, event)), timing: event.timing },
       timestamp,
       origin,
     );
@@ -391,7 +391,12 @@ async function mutate(
         title: field(b.basis, 100),
       };
     }
+    if (b.reportId) {
+      const report = await c.query("SELECT 1 FROM post_jobs WHERE id=$1 AND owner=$2 AND session_id=$3 AND state IN ('completed','partial')", [uuid(b.reportId), owner, source]);
+      check(report.rowCount, "参考复盘报告不可用");
+    }
     const draft = {
+      reportId: b.reportId ? uuid(b.reportId) : undefined,
       source: forecast,
       title: field(b.title, 80),
       opening: field(b.opening, 400),

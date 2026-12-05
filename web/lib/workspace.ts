@@ -66,6 +66,7 @@ export type Entry = {
   };
 };
 export type NextPlan = {
+  reportId?: string;
   source:
     | Pick<Session, "id" | "title" | "mode" | "room" | "started">
     | {

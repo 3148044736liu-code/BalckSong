@@ -28,6 +28,12 @@ const agent = new WebSocket("ws+unix://" + dir + "/studio:/studio", {
 const next = async (ws) =>
   JSON.parse((await once(ws, "message"))[0].toString());
 assert.equal((await next(agent)).run, null);
+const sync = next(agent);
+agent.send(JSON.stringify({ clock: "ping", client: 123.5 }));
+const pong = await sync;
+assert.equal(pong.clock, "pong");
+assert.equal(pong.client, 123.5);
+assert(pong.sent >= pong.received);
 const ready = next(agent);
 const app = new WebSocket("ws+unix://" + dir + "/collector:/ws?roomId=" + room);
 const frames = [];
@@ -39,6 +45,14 @@ const e = {
   id: "1",
   user: { nickname: "  小岛  ", id: "private", avatar: "private" },
   ts: Date.now(),
+  timing: {
+    source: "platform",
+    precision_ms: 1000,
+    captured_at: Date.now(),
+    uncertainty_ms: 25,
+    calibrated: true,
+    secret: "excluded",
+  },
   data: { content: "测试", private: "unused" },
 };
 agent.send(JSON.stringify({ run: "wrong", event: e }));
@@ -74,6 +88,9 @@ agent.send(
 for (let n = 0; n < 100 && !frames.some((f) => f.id === "7"); n++)
   await new Promise((r) => setTimeout(r, 20));
 const chats = frames.filter((f) => f.type === "chat");
+assert.equal(chats[0].timing.calibrated, true);
+assert.equal(chats[0].timing.uncertainty_ms, 25);
+assert.equal(chats[0].timing.secret, undefined);
 assert.deepEqual(
   chats.map((f) => f.user),
   [

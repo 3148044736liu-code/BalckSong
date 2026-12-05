@@ -95,14 +95,29 @@ export async function receiver(listener, roomId, digest, bus) {
         setStatus("error");
       });
       ws.on("message", (body, binary) => {
-        if (!current || ws !== source || binary) return;
+        if (ws !== source || binary) return;
+        const received = Date.now();
         let frame;
         try {
           frame = JSON.parse(body.toString());
         } catch {
           return;
         }
-        if (frame?.run !== current.id) return;
+        if (frame?.clock === "ping" && Number.isFinite(frame.client)) {
+          if (!ws.lastClock || received - ws.lastClock >= 100) {
+            ws.lastClock = received;
+            ws.send(
+              JSON.stringify({
+                clock: "pong",
+                client: frame.client,
+                received,
+                sent: Date.now(),
+              }),
+            );
+          }
+          return;
+        }
+        if (!current || frame?.run !== current.id) return;
         if (
           ["connecting", "live", "closed", "stopped", "error"].includes(
             frame.status,
@@ -143,6 +158,16 @@ export async function receiver(listener, roomId, digest, bus) {
           id: e.id,
           type: e.type,
           ts: e.ts,
+          timing:
+            e.timing && typeof e.timing === "object"
+              ? {
+                  source: e.timing.source,
+                  precision_ms: e.timing.precision_ms,
+                  captured_at: e.timing.captured_at,
+                  uncertainty_ms: e.timing.uncertainty_ms,
+                  calibrated: e.timing.calibrated === true,
+                }
+              : undefined,
           user: displayUser(e),
           data,
         });

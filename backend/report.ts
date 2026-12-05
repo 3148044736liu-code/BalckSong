@@ -1,7 +1,12 @@
 import type { PoolClient } from "pg";
 
 type Comment = { at: number; text: string; intent: string; answered: boolean };
-type Speech = { at: number; text: string; method: string };
+type Speech = {
+  at: number;
+  text: string;
+  method: string;
+  transcriptId?: string;
+};
 type Point = {
   speech?: Speech;
   at: number;
@@ -19,6 +24,7 @@ type Sample = {
     intent: string;
     content: string;
     method: string;
+    transcriptId?: string;
     online: number;
     reference?: string;
   };
@@ -58,12 +64,25 @@ export async function buildReport(c: PoolClient, session: string) {
     answered = 0,
     samples = 0;
   let waiting = new Set<Point>();
+  const transcriptSource = process.env.TIDE_POSTLIVE_DATA
+    ? `UNION ALL
+       SELECT session.started + t.start_ms * interval '1 millisecond', 'speech', false,
+              jsonb_build_object('content',t.text,'method','postlive','transcriptId',t.id), 0::bigint
+       FROM post_segments t
+       JOIN post_recordings recording ON recording.id=t.recording_id AND recording.asr_revision=t.asr_revision
+       JOIN sessions session ON session.id=t.session_id
+       WHERE t.session_id=$1`
+    : "";
   await c.query(
     `DECLARE history NO SCROLL CURSOR FOR
- SELECT occurred AS at,kind,answered,payload,
- (count(*) FILTER (WHERE kind='room') OVER ())::int AS total
- FROM events WHERE session_id=$1 AND kind IN ('stage','room','chat','speech')
- ORDER BY occurred,seq`,
+     WITH timeline AS (
+       SELECT occurred AS at,kind,answered,payload,seq AS ordering
+       FROM events WHERE session_id=$1 AND kind IN ('stage','room','chat','speech')
+       ${transcriptSource}
+     )
+     SELECT at,kind,answered,payload,
+       (count(*) FILTER (WHERE kind='room') OVER ())::int AS total
+     FROM timeline ORDER BY at,ordering`,
     [session],
   );
   for (;;) {
@@ -76,7 +95,12 @@ export async function buildReport(c: PoolClient, session: string) {
         segments++;
         if (/[?？]|大家觉得|想看|哪一个|想听|有没有/.test(p.content)) prompts++;
         if (lastSpeech?.text === p.content) repeats++;
-        lastSpeech = { at, text: p.content, method: p.method };
+        lastSpeech = {
+          at,
+          text: p.content,
+          method: p.method,
+          ...(p.transcriptId ? { transcriptId: p.transcriptId } : {}),
+        };
         latest.push(lastSpeech);
         if (latest.length > 5) latest.shift();
         continue;

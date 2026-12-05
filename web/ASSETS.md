@@ -33,3 +33,7 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 - components/tide/speech.tsx 与 scripts/host.js 使用 AudioWorklet 采集单声道 PCM，浏览器加载 vosk-browser 0.0.8，中文模型 [vosk-model-small-cn-0.22](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip) 来自 Alpha Cephei。引擎和模型 Apache-2.0，uuid 9.0.0 为 MIT，发布时复制许可。首次使用约 48 MB。scripts/speech.mjs 只复制构建资源，模型存放在独立工作区。下载 zip 的实测 SHA-256 为 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba。
 - 解压后执行 tar -czf model.tar.gz --transform='s,^vosk-model-small-cn-0.22,model,' vosk-model-small-cn-0.22。将 TIDE_SPEECH_MODEL 指向该压缩包并带 TIDE_PREVIEW=1 构建。部署 out/speech 及 out/ocr。没有语音资源时仍可手动记讲解。
 - lib/ocr.ts 为菜单和弹幕共用中文引擎。menu-reader.tsx 支持 JPG 和 PNG，从选中行提取名称和明确标注的金额，必须逐项校正后保存。forecast.tsx 共享播前计划表单，lib/weather.ts 和 lib/diagnose.ts 为可测试的估算和提示规则。
+
+### 播后复盘录音
+
+`public/postlive/recorder.js`：本项目原创 AudioWorklet 源码，沿用仓库 Apache-2.0。16 kHz 单声道 PCM16 采集与音量反馈；由全程录音控件加载，不含第三方音频素材。中文验收音频不提交仓库，模型说明见 `services/postlive-worker/vosk-model-lock.json`。

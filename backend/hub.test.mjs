@@ -7,7 +7,7 @@ import { request } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { mkdtemp, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-assert.equal(process.env.TIDE_DB, "tide_copilot_test");
+assert.match(process.env.TIDE_DB ?? "", /^tide_[a-z0-9_]+_test$/, "Use an isolated Tide test database");
 const dir = await mkdtemp(tmpdir() + "/dyhub-");
 const socketPath = dir + "/hub.sock";
 const room = "123456",
