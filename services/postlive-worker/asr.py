@@ -44,7 +44,7 @@ def vosk_main(request: dict, root: Path, model_path: Path) -> None:
     previous_end = None
     processed = 0
 
-    def publish(raw: str) -> None:
+    def publish(raw: str, audio_end: float) -> None:
         result = json.loads(raw)
         words = result.get("result", [])
         if not words:
@@ -52,13 +52,24 @@ def vosk_main(request: dict, root: Path, model_path: Path) -> None:
         content = re.sub(r"(?<=[\u3400-\u9fff])\s+(?=[\u3400-\u9fff])", "", result.get("text", "")).strip()
         if not content:
             return
+        times = [{"start": round(origin + w["start"] * 1000),
+                  "end": round(origin + w["end"] * 1000),
+                  "word": w["word"]} for w in words]
+        # Vosk estimates on 30 ms frames. At EOF its last frame can straddle
+        # the last PCM sample. Only trim that frame, never bridge a recording gap.
+        limit = round(audio_end)
+        if limit < times[-1]["end"] <= limit + 30:
+            times = [w for w in times if w["start"] < limit]
+            if not times:
+                return
+            for word in times:
+                word["end"] = min(word["end"], limit)
+            if len(times) != len(words):
+                content = re.sub(r"(?<=[㐀-鿿])\s+(?=[㐀-鿿])", "",
+                                 " ".join(w["word"] for w in times)).strip()
         emit({"type": "segment",
-              "start_ms": round(origin + words[0]["start"] * 1000),
-              "end_ms": round(origin + words[-1]["end"] * 1000),
-              "text": content,
-              "words": [{"start": round(origin + w["start"] * 1000),
-                         "end": round(origin + w["end"] * 1000),
-                         "word": w["word"]} for w in words],
+              "start_ms": times[0]["start"], "end_ms": times[-1]["end"],
+              "text": content, "words": times,
               "quality": {"unclear": sum(w.get("conf", 0) for w in words)/len(words) < 0.6,
                           "timestamp": "estimated", "engine": "vosk"}})
 
@@ -72,18 +83,18 @@ def vosk_main(request: dict, root: Path, model_path: Path) -> None:
         at = float(chunk["start_ms"])
         if recognizer is None or abs(at - previous_end) > 2:
             if recognizer is not None:
-                publish(recognizer.FinalResult())
+                publish(recognizer.FinalResult(), previous_end)
             origin = at
             recognizer = KaldiRecognizer(model, 16000)
             recognizer.SetWords(True)
         for offset in range(0, len(raw), 8000):
             if recognizer.AcceptWaveform(raw[offset:offset+8000]):
-                publish(recognizer.Result())
+                publish(recognizer.Result(), at + min(offset + 8000, len(raw)) / 32)
         previous_end = at + chunk["samples"]/16
         processed += len(raw)/32
         emit({"type": "progress", "processedMs": round(processed)})
     if recognizer is not None:
-        publish(recognizer.FinalResult())
+        publish(recognizer.FinalResult(), previous_end)
     emit({"type": "complete", "processedMs": round(processed)})
 
 
