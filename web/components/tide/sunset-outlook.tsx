@@ -57,12 +57,14 @@ function useTodayReport(report: WeatherQuery | undefined, date: string, zone: st
   return report?.date === date ? report : loaded?.query === query ? loaded?.forecast : undefined;
 }
 
-export function SunsetSchedule({ source, now }: { source: TodaySky; now: number }) {
+export function SunsetSchedule({ source, now, compactDay }: {
+  source: TodaySky; now: number; compactDay?: string;
+}) {
   const fallback = "fallback" in source ? source.fallback : undefined;
   const report = "report" in source ? source.report : undefined;
   const zone = report?.place.timezone ?? fallback?.timezone ?? "Asia/Shanghai";
-  const warmup = "fallback" in source || source.includeOpening;
-  const date = localSolarDate(now, zone);
+  const warmup = !compactDay && ("fallback" in source || source.includeOpening);
+  const date = compactDay ?? localSolarDate(now, zone);
   const today = useTodayReport(report, date, zone);
   const daily = fallback?.daily;
   const index = daily?.time.indexOf(date) ?? -1;
@@ -72,7 +74,8 @@ export function SunsetSchedule({ source, now }: { source: TodaySky; now: number 
   const track = bounds && solarTimeline(bounds, sunrise ?? null, set ?? null, now);
   const hours = useMemo(() => fallback ? openMeteoHours(fallback.hourly) : today?.weather.hourly ?? [], [fallback, today]);
   const current = today?.weather.current ?? report?.weather.current;
-  const live = bounds ? currentSkyHour(bounds, now, hours, current) : null;
+  const sampleTime = compactDay ? track?.dusk ?? now : now;
+  const live = bounds ? currentSkyHour(bounds, sampleTime, hours, compactDay ? null : current) : null;
   const theme = weatherTheme(live, fallback ? "open-meteo" : "weatherapi");
   const sunset = today?.sunset;
   const modelTime = Date.parse(sunset?.time ?? "");
@@ -81,9 +84,11 @@ export function SunsetSchedule({ source, now }: { source: TodaySky; now: number 
   const night = track?.phase === "night";
   let score = sunset?.score;
   let weakFallback = false;
+  let outlook: string | undefined;
   if (fallback && set) {
     try {
       const conditions = opportunity(fallback, now, date);
+      outlook = conditions.label;
       score = conditions.score;
       weakFallback = conditions.scene === "室内探店";
     } catch {
@@ -127,21 +132,26 @@ export function SunsetSchedule({ source, now }: { source: TodaySky; now: number 
         <img key={image} src={appPath("/weather/" + image)} alt=""
           decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
       </div>
-      <div className="sky-timeline-meta">
+      {!compactDay && <div className="sky-timeline-meta">
         <span><b>当地现在 <time dateTime={new Date(now).toISOString()} title={date}>{clock(now, zone)}</time></b> · {weatherThemeLabels[theme]}</span>
-      </div>
-      {view && evening ? <section className="sky-timeline-focus" aria-label="今日日落晚霞时间轴" data-strength={viewingStrength} data-phase={phase}>
+      </div>}
+      {view && evening ? <section className="sky-timeline-focus" aria-label={compactDay ? date + " 日落晚霞时间轴" : "今日日落晚霞时间轴"} data-strength={viewingStrength} data-phase={phase}>
         <div className="sky-window-heading">
-          <h3><RiSunFoggyLine aria-hidden="true" />{windowTitle}</h3>
+          <h3><RiSunFoggyLine aria-hidden="true" />{compactDay ? "晚霞观察时段" : windowTitle}</h3>
           <strong>{formatTime(evening.start)}–{formatTime(evening.end)}</strong>
         </div>
         <p className="sky-window-source">
-          {golden ? "Sunsethue 黄金时段" : blue ? "Sunsethue 蓝调时段" : "天文参考 · 日落前 15 分钟至后 25 分钟"}
-          {phase === "ended" ? " · 今日观察窗口已结束"
-            : phase === "active" ? " · 观察窗口进行中" : ""}
-          {viewingStrength === "weak" && " · 观赏条件偏弱"}
+          {compactDay ? <>
+            {reference ? "天文参考" : "模型预报"} · {outlook ?? "观赏条件暂无评估"}
+            {phase === "ended" ? " · 已结束" : phase === "active" ? " · 观察中" : ""}
+          </> : <>
+            {golden ? "Sunsethue 黄金时段" : blue ? "Sunsethue 蓝调时段" : "天文参考 · 日落前 15 分钟至后 25 分钟"}
+            {phase === "ended" ? " · 今日观察窗口已结束"
+              : phase === "active" ? " · 观察窗口进行中" : ""}
+            {viewingStrength === "weak" && " · 观赏条件偏弱"}
+          </>}
         </p>
-        {liveFocus && <div className="sky-focus-now">
+        {!compactDay && liveFocus && <div className="sky-focus-now">
           <span style={{ "--mark-at": position(now, view) } as CSSProperties}>
             现在 <b>{formatTime(now)}</b>
           </span>
@@ -164,9 +174,9 @@ export function SunsetSchedule({ source, now }: { source: TodaySky; now: number 
           <span>{formatTime(view.end)}</span>
         </div>
         {blue && golden && <p className="sky-blue-hour">蓝调时段 <b>{formatTime(blue.start)}–{formatTime(blue.end)}</b></p>}
-      </section> : <p className="sky-no-window">今日日落时段暂无</p>}
+      </section> : <p className="sky-no-window">{compactDay ? "所选日期暂无日落时段" : "今日日落时段暂无"}</p>}
     </div>
-    {track && <section className="solar-context" aria-label="当地昼夜">
+    {!compactDay && track && <section className="solar-context" aria-label="当地昼夜">
       <div className="solar-context-label">
         <h3>{showDark ? <RiMoonLine aria-hidden="true" /> : <RiSunLine aria-hidden="true" />}
           今日昼夜</h3>
