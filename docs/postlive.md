@@ -54,7 +54,7 @@
 
 1. 在独立测试库按 backend/README.md 建立既有 schema，再执行 backend/postlive/schema.sql。生产迁移只执行新增 SQL；不要重跑创建基础表脚本。
 2. 为运行用户创建私有音频目录、Python 虚拟环境及只读模型目录。不要用 root 常驻服务。
-3. Python 依赖见 services/postlive-worker/requirements.txt 和 requirements.lock。推荐先使用已验证的 Vosk 中文小模型；Whisper 适配保留，需单独安装本地权重并验收。
+3. Python 依赖见 services/postlive-worker/requirements.txt 和 requirements.lock；生产 Vosk 可单独使用 requirements-vosk.lock。推荐先使用已验证的 Vosk 中文小模型；Whisper 适配保留，需单独安装本地权重并验收。
 4. 后端和 worker 读取相同 TIDE_DB、TIDE_POSTLIVE_DATA。worker 另需 TIDE_ASR_ENGINE、TIDE_ASR_MODEL、TIDE_ASR_PYTHON、TIDE_ASR_REVISION。
 5. 网关在既有 /tide-copilot/api/ 路由转发 /postlive/，请求体限制至少 400 KiB；保留鉴权 Cookie、X-Tide、音频元数据头和 Range。只暴露业务接口，不映射原音频目录。示例精确路由见服务目录。
 6. 前端按既有 TIDE_PREVIEW=1 pnpm build 构建，包含 postlive/recorder.js。服务配置模板见 services/postlive-worker/，实际路径按登记填写。
