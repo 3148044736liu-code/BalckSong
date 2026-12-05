@@ -43,6 +43,17 @@
   margin: 12px 0;
   resize: vertical;
 }
+.post-recorder .post-room-link {
+  color: var(--ocean);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.post-recorder .post-silence {
+  color: var(--ink);
+  padding: 8px 12px;
+  border-left: 3px solid var(--ocean);
+  background: var(--wash);
+}
 .post-level {
   width: 110px;
   height: 9px;
