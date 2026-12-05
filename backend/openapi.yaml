@@ -50,10 +50,30 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
                 code: {type: string, pattern: '^[a-f0-9]{24}$', description: joinWorkspace 一次性加入码}
                 enabled: {type: boolean, description: setAutoReplies 在本场启用自动回答}
                 text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
+                workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
+                target: {enum: [service, village, merchant]}
+                consent: {type: boolean, description: 提交豆包整理须显式为 true}
+                job: {type: string, format: uuid}
+                parts: {type: array, minItems: 1, maxItems: 180, items: {type: string, maxLength: 960}, description: 总计不超过 12000 字}
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [name, detail]
+                    properties:
+                      id: {type: string, format: uuid}
+                      name: {type: string, maxLength: 60}
+                      detail: {type: string, maxLength: 1000}
+                      category: {type: string}
+                      price: {type: string}
+                      expiry: {type: string}
+                      link: {type: string}
                 request: {type: string, format: uuid, description: 写入必填}
                 id: {type: string, format: uuid}
                 session: {type: string, format: uuid}
@@ -94,12 +114,18 @@ paths:
                 file: {type: string, contentEncoding: base64, maxLength: 7000000}
                 removeFile: {type: boolean, default: false}
       responses:
+        '202':
+          description: libraryDraft 已受理，按 id 查询，详见 docs/library.md
+          content:
+            application/json:
+              schema: {type: object, required: [id, target, state]}
         '200':
           description: 工作区快照、场次报告、接入检查、一次性配对码或附件
           content:
             application/json:
               schema:
                 oneOf:
+                  - {type: object, required: [id, target, state], description: 整理任务及可选 sections 和 usage}
                   - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失'}
                   - {type: object, required: [room, authorized]}
                   - type: object

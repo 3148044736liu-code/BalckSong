@@ -4,6 +4,7 @@ import "@/styles/globals.css";
 import "@/styles/tide.css";
 import "@/styles/workspace.css";
 import "@/styles/postlive.css";
+import "@/styles/library.css";
 
 import "@/styles/brand.css";
 import "@/styles/room-connection.css";

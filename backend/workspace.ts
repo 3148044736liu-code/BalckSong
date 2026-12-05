@@ -9,6 +9,7 @@ let desktop:
   | undefined;
 let deviceSeen = 0;
 import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
+import { DraftError, destination, draftRequest } from "./library-drafts.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
   analyze,
@@ -109,7 +110,8 @@ export function suggestion(
   context: Context,
   choice?: Choice,
 ) {
-  return analyze(content, k.items, k.options, context, choice, k.weather);
+  // Workspace supplements are visible to the host only, never auto-sent as facts.
+  return analyze(content, k.items.filter((r) => !["服务话术","村庄资料"].includes(r.category)), k.options, context, choice, k.weather);
 }
 
 async function viewerContext(
@@ -267,7 +269,7 @@ async function catalog(c: PoolClient, owner: string) {
     )
   ).rows;
 }
-async function saveItem(c: PoolClient, owner: string, b: Body) {
+async function saveItem(c: PoolClient, owner: string, b: Body, supplement = false) {
   const name = field(b.name, 60),
     detail = field(b.detail, 1000),
     category = field(b.category, 15);
@@ -286,6 +288,7 @@ async function saveItem(c: PoolClient, owner: string, b: Body) {
       "门店地址",
       "使用规则",
       "常见问题",
+      ...(supplement ? ["服务话术", "村庄资料"] : []),
     ].includes(category),
     "类型有误",
   );
@@ -526,6 +529,36 @@ async function mutate(
       [owner, source, draft, request, b.revision ? uuid(b.revision) : null],
     );
     check(result.rowCount, "计划已在其他页面更新，请刷新后重试");
+    return;
+  }
+  if (b.action === "librarySave") {
+    check(b.workspace === owner && destination(b.target), "工作区或目标库已变更，请重新打开。");
+    const rows = b.rows;
+    check(Array.isArray(rows) && rows.length >= 1 && rows.length <= 50, "请选择 1 到 50 条资料");
+    const category = b.target === "service" ? "服务话术" : b.target === "village" ? "村庄资料" : null;
+    const seen = new Set<string>();
+    let total = 0;
+    for (const row of rows) {
+      check(row && typeof row === "object" && !Array.isArray(row), "资料格式有误");
+      const name = field(row.name, 60), detail = field(row.detail, 1000);
+      total += detail.length;
+      check(total <= 18000, "请分批保存，每次最多 18000 字");
+      const key = name + "\n" + detail;
+      check(!seen.has(key), "同一批次包含重复内容，请取消勾选重复资料。");
+      seen.add(key);
+      let previous;
+      if (row.id) {
+        previous = (await c.query("SELECT category,spec FROM knowledge WHERE owner=$1 AND id=$2 AND NOT deleted FOR UPDATE", [owner,uuid(row.id)])).rows[0];
+        check(previous && (category ? previous.category === category : !["服务话术","村庄资料"].includes(previous.category)), "资料不存在或已切换知识库");
+      }
+      const spec = previous?.spec;
+      await saveItem(c, owner, {
+        id: row.id, name, detail, category: category ?? row.category,
+        price: category ? "" : row.price, expiry: row.expiry,
+        link: category || (spec && String(spec.link)===row.link) ? undefined : row.link,
+        aliases: spec?.aliases?.join("、"), people: spec?.people?.join("-"), flavor: spec?.flavor,
+      }, !!category);
+    }
     return;
   }
   if (b.action === "save") return saveItem(c, owner, b);
@@ -1098,6 +1131,11 @@ export async function workspace(
         const connection=publicConnection(owner);
         return {data:{connection,senderReady:connection.sender}};
       }
+      if (["libraryDraft","libraryStatus","libraryCancel"].includes(String(b.action))) {
+        check(b.workspace === owner && bindings().has(owner), "请在已绑定的工作区使用豆包整理。");
+        const draft = await draftRequest(owner, b);
+        return { data: draft };
+      }
       if (b.action === "report") {
         const id = uuid(b.session);
         const archive = await c.query(
@@ -1156,17 +1194,17 @@ export async function workspace(
         .end(result.file.media);
     } else
       res
-        .writeHead(200, { "Content-Type": "application/json" })
+        .writeHead(b.action === "libraryDraft" ? 202 : 200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result.data));
   } catch (e) {
-    const userError = e instanceof Invalid || e instanceof SyntaxError;
+    const userError = e instanceof Invalid || e instanceof DraftError || e instanceof SyntaxError;
     if (!userError) console.error("workspace: database operation failed");
     res
       .writeHead(e instanceof Denied ? 403 : userError ? 400 : 503, { "Content-Type": "application/json" })
       .end(
         JSON.stringify({
           error:
-            e instanceof Invalid
+            e instanceof Invalid || e instanceof DraftError
               ? e.message
               : userError
                 ? "请求格式错误"

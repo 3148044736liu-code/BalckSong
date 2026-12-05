@@ -1,4 +1,5 @@
 import { Speech } from "./speech";
+import { LibraryHints } from "./library-hints";
 import { diagnose } from "@/lib/diagnose";
 import { ScreenReader } from "./screen-reader";
 import { time, modes, type Workspace } from "@/lib/workspace";
@@ -542,6 +543,7 @@ export function Live({
                 >
                   {short && record?.brief ? record.brief : question[4]}
                 </blockquote>
+                {w && record && <LibraryHints w={w} question={record.content} />}
                 {w &&
                   session?.mode === "dyhub" &&
                   !session.ended &&

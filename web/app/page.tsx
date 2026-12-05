@@ -221,7 +221,7 @@ export default function Home() {
             />
           </div>
           <div data-workspace-page="" hidden={page !== "library"}>
-            <Library w={w} />
+            <Library key={w.data.workspace} w={w} />
           </div>
           <div data-workspace-page="" hidden={page !== "plan"}>
             {page === "plan" && (
