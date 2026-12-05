@@ -1,6 +1,6 @@
 import { ClosingCue } from "./closing-cue";
 import { LivePrompter } from "./live-prompter";
-import { AnswerDot, ChatAvatar, LiveChatFeed, chatClock, isStaffChat } from "./live-chat-feed";
+import { AnswerDot, ChatAvatar, LiveChatFeed, chatClock } from "./live-chat-feed";
 import chatStyles from "./live-chat-feed.module.css";
 import { LiveWeather } from "./live-weather";
 import { LibraryHints } from "./library-hints";
@@ -109,26 +109,15 @@ function ReplyPanel({ alert, replyKey, children, controls, openAssistant }: { op
   );
 }
 
-function LiveStatusRow({ status, deviceStatus }: { status: string; deviceStatus?: ReactNode }) {
-  return (
-    <div className="live-status-wrap">
-      <div className="live-status-line">
-        <small className="session-state" role="status">{status}</small>
-        {deviceStatus}
-      </div>
-    </div>
-  );
-}
-
-export function LiveStandby({ status, deviceStatus, openAssistant }: {
+export function LiveStandby({ statusRow, openAssistant }: {
   openAssistant: () => void;
-  status: string; deviceStatus: ReactNode;
+  statusRow: ReactNode;
 }) {
   const [pane, setPane] = useState<Pane>("reply");
   const [filter, setFilter] = useState("全部");
   return (
     <>
-      <LiveStatusRow status={status} deviceStatus={deviceStatus} />
+      {statusRow}
       <PanePicker value={pane} onChange={setPane} />
       <div className="live-grid live-standby" data-pane={pane}>
         <section className="panel chat">
@@ -157,7 +146,7 @@ export function LiveStandby({ status, deviceStatus, openAssistant }: {
 
 type LiveProps = {
   openAssistant: () => void;
-  deviceStatus?: ReactNode;
+  statusRow?: ReactNode;
   w?: Workspace;
   finish: () => void;
   feed: Feed;
@@ -170,7 +159,7 @@ type LiveProps = {
 };
 export function Live({
   openAssistant,
-  deviceStatus,
+  statusRow,
   feed,
   title,
   review,
@@ -365,38 +354,6 @@ export function Live({
       else if (filter === "待回答" || filter === "优先") choose(null);
     }
   }
-  const streamState = w?.data.events
-    .slice()
-    .reverse()
-    .find(
-      (event) => event.kind === "connection" || event.kind === "roomStatus",
-    );
-  const hasStaffChat = w?.data.events.some(isStaffChat);
-  const labels: Record<string, string> = {
-    joining: "正在连接房间",
-    offline: "已断开，重连次数已用完",
-    error: "数据源异常",
-    closed:
-      w?.messages.length || w?.metrics.length || hasStaffChat
-        ? "直播已结束或连接已关闭"
-        : "暂未确认开播",
-    stopped: "数据源已停止",
-    reconnecting: "重连中",
-    connecting: "连接中",
-  };
-  const status =
-    labels[streamState?.payload.status ?? ""] ??
-    (w?.messages.some((m) => m.source === "dyhub")
-      ? "已收到弹幕"
-      : hasStaffChat
-        ? "已收到工作人员公屏发言"
-        : w?.metrics.length
-          ? "已收到在线人数，等待弹幕"
-          : streamState?.payload.status === "live"
-            ? "直播中，等待弹幕"
-            : streamState?.payload.status === "connected"
-              ? "通道已连接，等待房间数据"
-              : "等待连接");
   return (
     <>
       <div className="heading">
@@ -454,10 +411,7 @@ export function Live({
           {review && <Button variant="secondary" trailingIcon={RiArrowRightLine} onClick={review}>查看复盘</Button>}
         </div>
       </div>
-      {w && session && (
-        <LiveStatusRow deviceStatus={deviceStatus} status={session.mode === "dyhub"
-          ? "潮汐采集 · " + status : "记录中 · " + time(session.started)} />
-      )}
+      {active && statusRow}
       <PanePicker value={pane} onChange={setPane} />
       <div className="live-grid" data-pane={pane}>
         <section className="panel chat">
