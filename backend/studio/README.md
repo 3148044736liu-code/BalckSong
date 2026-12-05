@@ -35,3 +35,19 @@ status 可选 connecting、live、closed、error、stopped。event.id 最长 160
 在采集机的交互式桌面启动独立 DyHub 浏览器进程，启动前设置 PowerShell 环境变量 `$env:DYHUB_HEADED = 'true'`。保持独立 Chrome 窗口和代理在线。监听器在导航前注册。工作台电脑通过网站查看。当前采集依赖这台 Windows 机器。
 
 联调时无头窗口能播放视频，评论初始化响应连续为空。普通访客窗口收到二进制首包和 WebSocket 推送。以新发文字评论在对应场次产生 source=dyhub、kind=chat 记录作为验收依据。心跳、在线人数和进房消息单独核对。实时采集从连接后开始，未补抓历史评论。
+
+## 潮汐采集助手 1.0.0
+
+Windows x64 商家端使用 windows/Capture.cs 启动内置 Node 子进程 capture.mjs。解压整个 ZIP，双击潮汐采集助手.exe。在已授权的工作台「直播间管理」获取配对码，粘贴到助手后点击配对连接。在工作台连接直播间，保持助手与独立 Chrome 访客窗口运行。结束记录会释放窗口。手动关闭 Chrome 后可在助手重新打开。退出助手或接收服务重启后重新配对。工作台保存的场次独立于客户端进程。
+
+### 配对协议
+
+在已绑定房间的同源工作区调用 `await api("pair",{room: data.configured})`，即 POST /tide-copilot/api/workspace，使用 workspace 的凭据和请求头，返回 code 和 expires。24 位小写十六进制随机码，5 分钟内单次使用，重新生成后旧码失效。未绑定房间返回 400，私有接收器不可用时返回 503。工作台仅通过受限 Unix 套接字 POST /pair/{room} 申请配对码。
+
+桌面客户端首次握手发送 Authorization 方案 Pair 和一次性码。接收器校验后在首个加密帧下发 roomId 和 32 字节随机 token（64 位小写十六进制），随后以 run 指令控制开关。客户端仅在内存保留 token，24 小时内断线可用 Bearer 重连，最多重试 8 次。新设备配对成功即替换原连接，旧设备收到 4001 后退出。服务端仅保存摘要。失效凭据返回 403。单房间独占，断线期间可能漏收。弹幕数量为本机去重后收到的消息数，工作台会继续过滤噪声。
+
+### 打包和测试
+
+在 Windows x64、.NET Framework 4 和 Node 22.15.0 x64 上执行 `python windows/build.py <访客采集构建目录> <Node同版本LICENSE> TideCapture-1.0.0-win-x64.zip`。输入为独立审核的 0.3.1 访客构建，需含 checkPlayback 修订、dist、LICENSE 和 node_modules。依赖 playwright-core、protobufjs、long、pako 和 ws。仅提取接收所需模块，随包附带开源声明。禁止打包本地配置、身份凭据或调试日志。当前包未进行代码签名。
+
+隔离测试覆盖一次性码失效、重复使用、设备替换、重连、工作区鉴权、昵称透传、刷新回显和关闭释放。Windows 端用本地模拟服务和真实 Chrome 验证二进制消息、重复推送和重连。新包真实开播和长时间运行待商家验证。

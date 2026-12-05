@@ -1,4 +1,4 @@
-import { source } from "./collector.ts";
+import { pairDesktop, source } from "./collector.ts";
 import { bindings } from "./bindings.ts";
 import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
@@ -362,7 +362,7 @@ async function mutate(
       const fromWindow = b.ocr === true && s.mode !== "demo";
       check(
         s.mode !== "dyhub" || (fromWindow && !b.online),
-        "DyHub 场次仅支持补录窗口识别的弹幕",
+        "潮汐采集场次仅支持补录窗口识别的弹幕",
       );
       const content = field(b.content, 500, false);
       const online = field(b.online, 9, false);
@@ -549,6 +549,11 @@ export async function workspace(
         ).rows[0];
         check(file, "素材不存在");
         return { file };
+      }
+      if (b.action === "pair") {
+        const code = room(b.room);
+        check(authorized(owner, code), "请在已绑定房间的工作区生成配对码");
+        return { data: await pairDesktop(code) };
       }
       if (b.action === "probe") {
         const code = room(b.room);

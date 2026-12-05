@@ -1,5 +1,10 @@
 import { displayUser } from "./display-user.mjs";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { WebSocketServer, WebSocket } from "ws";
@@ -15,6 +20,15 @@ export async function receiver(listener, roomId, digest, bus) {
     perMessageDeflate: false,
   });
   let source;
+  let ticket;
+  let desktop;
+  const hash = (value) => createHash("sha256").update(value).digest();
+  function issue() {
+    const code = randomBytes(12).toString("hex");
+    const expires = Date.now() + 300000;
+    ticket = { digest: hash(code), expires };
+    return { code, expires };
+  }
   let current;
   let alive = false;
   function setStatus(status) {
@@ -35,21 +49,41 @@ export async function receiver(listener, roomId, digest, bus) {
   }
   server.on("upgrade", (req, socket, head) => {
     const auth = req.headers.authorization ?? "";
+    const pairing =
+      /^Pair [a-f0-9]{24}$/.test(auth) &&
+      ticket &&
+      ticket.expires > Date.now() &&
+      timingSafeEqual(ticket.digest, hash(auth.slice(5)));
+    const credential =
+      /^Bearer [a-f0-9]{64}$/.test(auth) && hash(auth.slice(7));
+    const resume =
+      credential &&
+      desktop &&
+      desktop.expires > Date.now() &&
+      timingSafeEqual(credential, desktop.digest);
+    const legacy = credential && timingSafeEqual(expected, credential);
     if (
       req.url !== "/studio" ||
       req.headers.origin ||
-      !/^Bearer [0-9a-f]{64}$/.test(auth) ||
-      !timingSafeEqual(
-        expected,
-        createHash("sha256").update(auth.slice(7)).digest(),
-      )
+      !(pairing || resume || (legacy && !source?.desktop))
     ) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
     }
     sockets.handleUpgrade(req, socket, head, (ws) => {
-      source?.terminate();
+      const previous = source;
+      ws.desktop = Boolean(pairing || resume);
+      if (pairing) {
+        ticket = undefined;
+        const token = randomBytes(32).toString("hex");
+        desktop = { digest: hash(token), expires: Date.now() + 86400000 };
+        ws.send(JSON.stringify({ token, roomId }));
+      }
       source = ws;
+      if (previous) {
+        previous.close(4001, "Replaced");
+        setTimeout(() => previous.terminate(), 2000).unref();
+      }
       alive = true;
       ws.on("error", () => ws.terminate());
       ws.on("pong", () => {
@@ -126,6 +160,7 @@ export async function receiver(listener, roomId, digest, bus) {
   server.listen(listener);
   await once(server, "listening");
   return {
+    issue,
     online: () => source?.readyState === WebSocket.OPEN,
     connect(id) {
       if (id !== roomId) throw Error("Unknown room");

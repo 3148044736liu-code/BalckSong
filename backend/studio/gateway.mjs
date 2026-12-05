@@ -41,6 +41,12 @@ export async function serve(listener, rooms, collector, bus) {
       );
       return;
     }
+    const pair = req.url?.match(/^\/pair\/(\d{1,24})$/)?.[1];
+    if (req.method === "POST" && rooms.has(pair) && collector.issue) {
+      return res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify(collector.issue()));
+    }
     const room = req.url?.match(/^\/api\/rooms\/(\d{1,24})\/disconnect$/)?.[1];
     if (req.method !== "POST" || !rooms.has(room))
       return res.writeHead(404).end();

@@ -79,7 +79,26 @@ assert.deepEqual(
   frames.filter((f) => f.type === "chat").map((f) => f.data),
   Array(6).fill({ content: "测试" }),
 );
-const done = next(agent);
+const stale = remote.issue();
+const ticket = remote.issue();
+const desktopWs = (code) =>
+  new WebSocket("ws+unix://" + dir + "/studio:/studio", {
+    headers: { authorization: code },
+  });
+async function forbidden(auth) {
+  const [denied] = await once(desktopWs(auth), "error");
+  assert.match(denied.message, /403/);
+}
+await forbidden("Pair " + stale.code);
+const pc = desktopWs("Pair " + ticket.code);
+const paired = await next(pc);
+assert.equal(paired.roomId, room);
+assert.match(paired.token, /^[a-f0-9]{64}$/);
+await forbidden("Pair " + ticket.code);
+await forbidden("Bearer " + key);
+const resumed = desktopWs("Bearer " + paired.token);
+assert.equal((await next(resumed)).run, run);
+const done = next(resumed);
 await stop();
 assert.equal((await done).run, null);
 remote.close();

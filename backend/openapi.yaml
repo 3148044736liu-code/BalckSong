@@ -50,7 +50,7 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, report, savePlan, probe, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
                 request: {type: string, format: uuid, description: 写入必填}
                 id: {type: string, format: uuid}
                 session: {type: string, format: uuid}
@@ -82,13 +82,18 @@ paths:
                 removeFile: {type: boolean, default: false}
       responses:
         '200':
-          description: 工作区快照、场次报告、接入检查或附件
+          description: 工作区快照、场次报告、接入检查、一次性配对码或附件
           content:
             application/json:
               schema:
                 oneOf:
                   - {type: object, required: [workspace, sessions, events, items, view, configured, plan]}
                   - {type: object, required: [room, authorized]}
+                  - type: object
+                    required: [code, expires]
+                    properties:
+                      code: {type: string, pattern: '^[a-f0-9]{24}$', description: 已绑定工作区调用 pair 并传 room 获取，五分钟内单次有效}
+                      expires: {type: integer, description: 到期 Unix 毫秒}
                   - {type: object, required: [session, comments, questions, answered, samples, series, peak, low, pending, intents, matches, stages, host]}
             'image/*': {schema: {type: string, format: binary}}
             application/pdf: {schema: {type: string, format: binary}}

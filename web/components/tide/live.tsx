@@ -243,7 +243,7 @@ export function Live({
             </a>
             <small>
               {session.mode === "dyhub"
-                ? "DyHub · " + status
+                ? "潮汐采集 · " + status
                 : "记录中 · " + time(session.started)}
             </small>
             {session.mode === "demo" && (
@@ -286,7 +286,7 @@ export function Live({
                   : "重新回放"}
             </Button>
             {feed.state !== "未开始" && (
-              <small role="status">DyHub · {feed.state}</small>
+              <small role="status">潮汐采集 · {feed.state}</small>
             )}
           </>
         )}
@@ -308,7 +308,7 @@ export function Live({
             </h2>
             {session?.mode === "dyhub" && w && (
               <small>
-                DyHub {w.messages.filter((m) => m.source === "dyhub").length} 条
+                采集 {w.messages.filter((m) => m.source === "dyhub").length} 条
               </small>
             )}
             {w && (session?.mode === "manual" || session?.mode === "dyhub") ? (
@@ -420,7 +420,7 @@ export function Live({
                     {w
                       ? (record?.reference ?? "规则建议 · 请主播核实")
                       : selected !== null && selected >= sample.length
-                        ? "DyHub 模拟流 · 规则建议，请核实"
+                        ? "潮汐模拟流 · 规则建议，请核实"
                         : selected === 0
                           ? "预约规则 · 具体余位待核实"
                           : "演示话术 · 请核对实际情况"}

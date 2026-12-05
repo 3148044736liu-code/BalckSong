@@ -1,0 +1,184 @@
+using System;
+using System.Drawing;
+using System.Diagnostics;
+using System.IO;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using System.Reflection;
+using System.Threading;
+
+[assembly:AssemblyTitle("潮汐采集助手")]
+[assembly:AssemblyProduct("潮汐副播")]
+[assembly:AssemblyVersion("1.0.0.0")]
+
+class Capture : Form {
+    readonly Color sea = Color.FromArgb(19,103,218);
+    readonly Color ink = Color.FromArgb(19,46,79);
+    readonly Color gray = Color.FromArgb(77,102,131);
+    readonly string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"runtime");
+    TextBox code;
+    Label state, room, count, hint;
+    Button connect, retry;
+    Process worker;
+    bool closing;
+
+    Label Caption(string text,int x,int y,int width,int height,float size,Color color,bool bold=false) {
+        var label=new Label { Text=text, Bounds=new Rectangle(x,y,width,height), ForeColor=color,
+            Font=new Font("Microsoft YaHei UI",size,bold?FontStyle.Bold:FontStyle.Regular),
+            TextAlign=ContentAlignment.MiddleLeft, AutoEllipsis=true };
+        Controls.Add(label);
+        return label;
+    }
+    Button ActionButton(string name,int x,int y,int w,bool primary,EventHandler handler) {
+        var button=new Button {Text=name, Bounds=new Rectangle(x,y,w,40), FlatStyle=FlatStyle.Flat,
+            ForeColor=primary?Color.White:sea, BackColor=primary?sea:Color.White, Cursor=Cursors.Hand};
+        button.FlatAppearance.BorderColor=primary?sea:Color.FromArgb(195,218,245);
+        button.Click+=handler;
+        Controls.Add(button);
+        return button;
+    }
+    Capture(){
+        Text="潮汐采集助手";
+        AutoScaleMode=AutoScaleMode.Dpi;
+        AutoScaleDimensions=new SizeF(96,96);
+        ClientSize=new Size(520,430);
+        Font=new Font("Microsoft YaHei UI",10);
+        StartPosition=FormStartPosition.CenterScreen;
+        BackColor=Color.White;
+        FormBorderStyle=FormBorderStyle.FixedSingle;
+        MaximizeBox=false;
+        ShowIcon=false;
+        Caption("潮汐副播",28,16,210,28,11,sea,true);
+        Caption("直播采集助手",26,45,265,42,20,ink,true);
+        ActionButton("打开工作台  ↗",356,34,136,false,delegate {
+            try{Process.Start("https://himice.net/tide-copilot/");}catch{hint.Text="请在浏览器打开 himice.net/tide-copilot/";}
+        });
+        Caption("工作台配对码",28,106,400,26,10,gray);
+        code=new TextBox {Font=new Font("Consolas",14),Bounds=new Rectangle(30,143,312,35), MaxLength=64};
+        Controls.Add(code);
+        connect=ActionButton("配对连接",356,137,136,true,Toggle);
+        AcceptButton=connect;
+        state=Caption("等待配对",28,197,460,34,13,sea,true);
+        Caption("直播间号",28,246,200,22,10,gray);
+        Caption("本场采集弹幕",286,246,195,22,10,gray);
+        room=Caption("—",28,268,255,38,14,ink,true);
+        count=Caption("—",286,268,200,38,14,ink,true);
+        hint=Caption("在工作台「直播间管理」获取配对码，粘贴到上方。配对后按工作台指令打开独立 Chrome 窗口。",28,310,464,60,10,gray);
+        retry=ActionButton("重新打开采集窗口",28,376,182,false,delegate { WriteLine("retry"); });
+        retry.Enabled=false;
+        Caption("潮汐副播  ·  Windows   1.0.0",275,379,220,33,9,gray);
+    }
+    string FindChrome(){
+        foreach(var root in new[]{ "ProgramW6432","ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA" }){
+            var folder=Environment.GetEnvironmentVariable(root);
+            if(String.IsNullOrEmpty(folder))continue;
+            var chrome=Path.Combine(folder,@"Google\Chrome\Application\chrome.exe");
+            if(File.Exists(chrome))return chrome;
+        }
+        return null;
+    }
+    void WriteLine(string line){
+        try {if(worker!=null) worker.StandardInput.WriteLine(line);}
+        catch(IOException){state.Text="连接已关闭";}
+        catch(InvalidOperationException){state.Text="请重新配对";}
+    }
+    void Toggle(object sender,EventArgs e){
+        if(worker!=null){
+            connect.Enabled=false;
+            WriteLine("stop");
+            return;
+        }
+        var key=code.Text.Trim().ToLowerInvariant();
+        if(!Regex.IsMatch(key,"^[0-9a-f]{24}$")){
+            state.Text="请输入完整的 24 位配对码";
+            return;
+        }
+        var chrome=FindChrome();
+        if(chrome==null){state.Text="请先安装 Google Chrome";return;}
+        var start=new ProcessStartInfo(Path.Combine(path,"node.exe"),"capture.mjs"){
+            UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=path,
+            RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        start.EnvironmentVariables.Remove("NODE_OPTIONS");
+        start.EnvironmentVariables.Remove("NODE_PATH");
+        start.EnvironmentVariables["TIDE_BROWSER"]=chrome;
+        var current=new Process {StartInfo=start,EnableRaisingEvents=true};
+        current.OutputDataReceived+=(s,args)=>{if(args.Data!=null) Dispatch(current,()=>UpdateState(args.Data));};
+        current.ErrorDataReceived+=(s,args)=>{};
+        current.Exited+=(s,args)=>Dispatch(current,()=>{
+            current.WaitForExit();
+            BeginInvoke((Action)(()=>{
+                if(worker!=current)return;
+                worker=null;
+                current.Dispose();
+                connect.Enabled=true;
+                code.Enabled=true;
+                retry.Enabled=false;
+                connect.Text="配对连接";
+                if(!finished){state.Text="采集程序意外退出";hint.Text="请完整解压压缩包并重新获取配对码。";}
+            }));
+        });
+        try{
+            worker=current;
+            current.Start();
+            current.BeginOutputReadLine();
+            current.BeginErrorReadLine();
+            finished=false;
+            code.Enabled=false;
+            connect.Text="断开连接";
+            room.Text=count.Text="—";
+            state.Text="正在连接工作台…";
+            WriteLine(key);
+            code.Clear();
+        } catch {
+            current.Dispose();worker=null;
+            state.Text="启动失败，请完整解压压缩包";
+        }
+    }
+    bool finished;
+    void Dispatch(Process source,Action action){
+        if(closing || !IsHandleCreated)return;
+        try {BeginInvoke((Action)(()=>{if(!closing && source==worker)action();}));}
+        catch(InvalidOperationException){}
+    }
+    void UpdateState(string line){
+        if(line.StartsWith("room ")){room.Text=line.Substring(5);return;}
+        if(line.StartsWith("count ")){
+            count.Text=line.Substring(6);
+            if(count.Text!="0")state.Text="采集中 · 已收到弹幕";
+            return;
+        }
+        retry.Enabled=line=="error" || line=="closed" || line=="live";
+        switch(line){
+            case "ready":state.Text="配对成功 · 等待工作台";hint.Text="请在工作台点击「连接直播间」。保持本助手运行即可。";break;
+            case "connecting":state.Text="正在打开直播间…";hint.Text="请保持采集窗口打开，系统将自动接收新评论。";break;
+            case "live":state.Text=count.Text=="0"?"直播中 · 等待新弹幕":"采集中 · 已收到弹幕";hint.Text="保持 Chrome 窗口打开。可在工作台查看评论、回复建议和在线人数。";break;
+            case "closed":state.Text="暂未开播或采集窗口已关闭";hint.Text="确认开播后可重新打开采集窗口。下播后请在工作台结束记录。";break;
+            case "error":state.Text="暂时无法读取直播间";hint.Text="请检查网络和 Chrome 窗口后重试。";break;
+            case "reconnecting":state.Text="连接中断 · 正在重连";hint.Text="断线期间可能遗漏弹幕，请保持网络连接。";break;
+            default:
+                finished=true;
+                state.Text=line=="denied"?"配对码失效或已使用":line=="replaced"?"已切换至另一台设备":line=="offline"?"无法连接工作台":"已断开";
+                hint.Text="再次连接时，请在工作台获取新的配对码。";
+                break;
+        }
+    }
+    protected override void OnFormClosing(FormClosingEventArgs e){
+        closing=true;
+        if(worker!=null){
+            WriteLine("stop");
+            if(!worker.WaitForExit(6500))worker.Kill();
+            worker.Dispose();
+        }
+        base.OnFormClosing(e);
+    }
+    [STAThread] static void Main(){
+        bool unique;
+        using(var mutex=new Mutex(true,@"Local\TideCaptureDesktop",out unique)){
+            if(!unique){MessageBox.Show("请切换到已打开的潮汐采集助手。");return;}
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new Capture());
+        }
+    }
+}

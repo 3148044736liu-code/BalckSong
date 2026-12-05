@@ -23,6 +23,48 @@ export function source(env = process.env): Source | undefined {
   return env.TIDE_DYHUB_MANAGED === "1" ? { managed: port } : port;
 }
 
+export async function pairDesktop(
+  room: string,
+): Promise<{ code: string; expires: number }> {
+  const endpoint = source();
+  if (
+    !endpoint ||
+    typeof endpoint !== "object" ||
+    typeof endpoint.managed !== "string"
+  )
+    throw Error("Unavailable");
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        socketPath: endpoint.managed,
+        path: "/pair/" + room,
+        method: "POST",
+        signal: AbortSignal.timeout(3000),
+      },
+      (res) => {
+        let body = "";
+        res.on("error", reject);
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => {
+          try {
+            const { code, expires } = JSON.parse(body);
+            if (
+              res.statusCode !== 200 ||
+              !/^[0-9a-f]{24}$/.test(code) ||
+              !Number.isSafeInteger(expires)
+            )
+              throw Error("Invalid code");
+            resolve({ code, expires });
+          } catch (err) {
+            reject(err);
+          }
+        });
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
 function release(endpoint: Endpoint, roomId: string) {
   return new Promise<boolean>((resolve) => {
     const req = request(

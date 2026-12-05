@@ -1,0 +1,58 @@
+"""Build the portable Windows client from a reviewed guest collector and Node runtime."""
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+
+src = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser()
+parser.add_argument("collector", type=Path)
+parser.add_argument("node_license", type=Path)
+parser.add_argument("output", type=Path)
+args = parser.parse_args()
+node = Path(shutil.which("node.exe"))
+if subprocess.check_output([node, "-p", "process.version+' '+process.arch"],text=True).strip() != 'v22.15.0 x64':
+    raise ValueError("Expected the licensed Node v22.15.0 x64 distribution")
+csc = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    app = root/"runtime"
+    app.mkdir()
+    subprocess.run([csc,"/nologo","/target:winexe","/platform:x64","/codepage:65001",
+                    "/optimize+","/out:"+str(root/"潮汐采集助手.exe"),str(src/"Capture.cs")],check=True)
+    shutil.copy(node,app)
+    shutil.copy(src/"capture.mjs",app)
+    shutil.copy(src.parent/"display-user.mjs",app)
+    (app/"package.json").write_text('{"type":"module"}')
+    notices = ["Tide Capture 1.0.0 - Third-party notices","DyHub 0.3.1 (modified browser receiver)",
+               (args.collector/"LICENSE").read_text(encoding="utf8"), "Node.js 22.15.0",args.node_license.read_text(encoding="utf8")]
+    for module in ["playwright-core","ws","pako","protobufjs","long"]:
+        folder = args.collector/"node_modules"/module
+        meta = json.loads((folder/"package.json").read_text(encoding="utf8"))
+        if meta["license"] not in ("Apache-2.0","MIT","BSD-3-Clause","(MIT AND Zlib)"):
+            raise ValueError("Review license of "+module)
+        notices.extend([module+" "+meta["version"],(folder/"LICENSE").read_text(encoding="utf8")])
+        shutil.copytree(folder,app/"node_modules"/module)
+    (root/"开源声明.txt").write_text("\n\n".join(notices),encoding="utf-8-sig")
+    for name in ["collector/liveSession","collector/roomMeta","proto/douyin.proto","pipeline/normalizer","pipeline/dedupe"]:
+        path=Path("dist")/(name+".js")
+        code=(args.collector/path).read_text(encoding="utf8")
+        if name=="collector/liveSession":
+            code=code[:code.index("const CHAT_INPUT")]+code[code.index("export class LiveSession"):]
+            code=code[:code.index("    sendChat(text)")] +code[code.index("    async stop()"):]
+            if "checkPlayback()" not in code:
+                raise ValueError("Guest playback patch missing")
+        if name=="collector/roomMeta":
+            code=code[code.index("export function parseRoomStatus"):code.index("let jar =")]
+        (app/path).parent.mkdir(exist_ok=True,parents=True)
+        (app/path).write_text(code,encoding="utf8")
+    subprocess.run([node,"--check",app/"capture.mjs"],check=True)
+    with ZipFile(args.output,"w",ZIP_DEFLATED,compresslevel=6) as archive:
+        for path in root.rglob("*"):
+            if path.is_file():
+                archive.write(path,path.relative_to(root))
+print(args.output.stat().st_size,hashlib.sha256(args.output.read_bytes()).hexdigest())
