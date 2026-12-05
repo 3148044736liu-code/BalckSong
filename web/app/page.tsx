@@ -38,6 +38,12 @@ import { useDanmaku } from "@/lib/use-danmaku";
 import { WorkspaceSettings } from "@/components/tide/workspace-settings";
 import { Live, LiveStandby } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
+import { RestaurantReview } from "@/components/tide/review-demo";
+import { demoPlan, demoTitle } from "@/lib/review-demo";
+import "@/styles/review.css";
+
+const sampleId = "review-demo";
+const currentId = "current-live";
 
 const tabs = [
   ["live", "直播工作台", RiLiveLine],
@@ -47,7 +53,7 @@ const tabs = [
   ["library", "知识库", RiBookOpenLine],
 ] as const;
 
-type Page = typeof tabs[number][0] | "settings" | "demo" | "demoReview" | "demoPlan";
+type Page = typeof tabs[number][0] | "settings" | "demo" | "demoReview" | "demoPlan" | "reviewPlan";
 
 const logoutEvent = appPath("/account-signed-out");
 
@@ -113,6 +119,10 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
   const [archiveId, chooseArchive] = useState("");
   const archives = w.data.sessions.filter((s) => s.ended);
   const archive = archives.find((s) => s.id === archiveId) ?? archives[0];
+  const archiveIndex = archives.findIndex((item) => item.id === archive?.id);
+  const liveReview = !!current && (archiveId === currentId || (!archive && archiveId !== sampleId));
+  const sampleReview = archiveId === sampleId || (!archive && !current);
+  const [sampleDraft, editSampleDraft] = useState<NextPlan>(demoPlan);
   const [draft, editDraft] = useState<NextPlan>();
   const plan = draft ?? w.data.plan;
   const [prepared, prepare] = useState<{
@@ -175,9 +185,13 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     });
   }
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("view") === "forecast") {
+    const view = new URLSearchParams(window.location.search).get("view");
+    if (view === "forecast") {
       setPage("plan");
       collapse(false);
+    } else if (view === "archive" || view === sampleId) {
+      if (view === sampleId) chooseArchive(sampleId);
+      setPage("review");
     }
   }, []);
   const [selected, choose] = useState<number | null>(0);
@@ -195,6 +209,10 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
   function showArchive(id: string) {
     chooseArchive(id);
     navigate("review");
+  }
+  function planFromArchive(next: NextPlan) {
+    editDraft({ ...next, revision: w.data.plan?.revision });
+    navigate("plan");
   }
   async function savePlan(start: boolean) {
     if (!plan) return;
@@ -226,9 +244,10 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed}
       mic={mic} asr={asrLight(w.data.liveSpeech, w.refreshFailed)} />
   ) : null;
-  const heading = tabs.find(([key]) => key === page)?.[1] ??
+  const activeTab = page === "reviewPlan" ? "plan" : page;
+  const heading = tabs.find(([key]) => key === activeTab)?.[1] ??
     (page === "settings" ? "直播间设置" : "演示模式");
-  const source = page === "review" ? (archive ?? current) :
+  const source = page === "review" ? (sampleReview ? null : liveReview ? current : archive) :
     page === "live" ? current : page === "plan" ? plan?.source : null;
   if (page !== "plan" && !w.data.workspace) {
     if (w.data.access === "locked") return <MerchantLogin openDesk={() => w.act("open")} entryError={w.error} />;
@@ -248,7 +267,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             style={{ "--nav-order": index } as CSSProperties}
             title={label}
             aria-label={label}
-            aria-current={page === key ? "page" : undefined}
+            aria-current={activeTab === key ? "page" : undefined}
             onClick={() => navigate(key)}
           >
             <Icon size={21} aria-hidden />
@@ -343,6 +362,12 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
               />
             )}
           </div>
+          {page === "reviewPlan" && (
+            <div data-workspace-page="">
+              <FollowUp preview draft={sampleDraft} change={editSampleDraft}
+                back={() => showArchive(sampleId)} />
+            </div>
+          )}
           <div data-workspace-page="" hidden={page !== "live"}>
             {current ? <Live
               key={current.id} feed={feed} w={w} deviceStatus={deviceStatus} openAssistant={openAssistant}
@@ -364,64 +389,45 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             {page === "demoReview" && <Review title={title} plan={() => { setExperiment(true); navigate("demoPlan"); }} />}
             {page === "demoPlan" && <Plan {...{ title, setTitle, experiment }} start={() => navigate("demo")} />}
           </div>}
-          <div data-workspace-page="" hidden={page !== "review"}>
-            {page === "review" && archive ? (
-              <>
-                <div className="archive-select">
-                  <label>
-                    复盘场次
-                    <select
-                      value={archive.id}
-                      onChange={(e) => chooseArchive(e.target.value)}
-                    >
-                      {archives.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.title} · {modes[s.mode]} · {date(s.started)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <Button
-                    variant="secondary"
-                    size="small"
-                    onClick={() => navigate("rooms")}
-                  >
-                    历史记录
-                  </Button>
-                </div>
-                <PostliveReview
-                  key={archive.id}
-                  session={archive}
-                  onVersion={setPostliveVersion}
-                  seek={postliveEvidence}
-                  plan={(next) => {
-                    editDraft({ ...next, revision: w.data.plan?.revision });
-                    navigate("plan");
-                  }}
-                />
-                <Archive
-                  key={archive.id}
-                  revision={postliveVersion}
-                  onEvidence={(id) =>
-                    setPostliveEvidence({ session: archive.id, id })
-                  }
-                  session={archive}
-                  plan={(next) => {
-                    editDraft({ ...next, revision: w.data.plan?.revision });
-                    navigate("plan");
-                  }}
-                />
-              </>
-            ) : current ? (
-              <Timeline w={w} />
-            ) : (
-              <section className="panel">
-                <h2>暂无可复盘的场次</h2>
-                <p>结束一场直播记录后，就可以在这里查看弹幕和复盘。</p>
-                <Button variant="secondary" onClick={() => navigate("live")}>前往直播工作台</Button>
-              </section>
+          {page === "review" && <div data-workspace-page="">
+            {(archive || current) && (
+              <div className="archive-select review-session-picker">
+                <label>
+                  复盘场次
+                  <select value={sampleReview ? sampleId : liveReview ? currentId : archive?.id}
+                    onChange={(event) => chooseArchive(event.target.value)}>
+                    {current && <option value={currentId}>当前直播记录</option>}
+                    {archives.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title} · {modes[item.mode]} · {date(item.started)}
+                      </option>
+                    ))}
+                    <option value={sampleId}>模拟场次 · {demoTitle}</option>
+                  </select>
+                </label>
+                {archive && !sampleReview && !liveReview && (
+                  <div className="row" role="group" aria-label="切换历史场次">
+                    <Button variant="secondary" size="small" disabled={!archives[archiveIndex + 1]}
+                      onClick={() => chooseArchive(archives[archiveIndex + 1].id)}>上一场</Button>
+                    <Button variant="secondary" size="small" disabled={!archives[archiveIndex - 1]}
+                      onClick={() => chooseArchive(archives[archiveIndex - 1].id)}>下一场</Button>
+                  </div>
+                )}
+                <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>全部历史</Button>
+              </div>
             )}
-          </div>
+            {sampleReview ? (
+              <RestaurantReview plan={() => { editSampleDraft(demoPlan); navigate("reviewPlan"); }} />
+            ) : liveReview ? (
+              <Timeline w={w} />
+            ) : archive && (
+              <Archive key={archive.id} revision={postliveVersion} session={archive} plan={planFromArchive}
+                onEvidence={(id) => setPostliveEvidence({ session: archive.id, id })}
+                analysis={<PostliveReview session={archive} onVersion={setPostliveVersion}
+                  seek={postliveEvidence} plan={planFromArchive} />}
+              />
+            )}
+          </div>}
         </main>
       </div>
     </div>

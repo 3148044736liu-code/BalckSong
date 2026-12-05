@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   RiFileTextLine,
   RiPlayCircleLine,
+  RiMicLine,
+  RiArrowDownSLine,
   RiRefreshLine,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
@@ -198,6 +200,7 @@ export function PostliveReview({
       setJob(undefined);
       chooseJob(r.id);
       setMatchOffset(0);
+      setMatches([]);
       setTab("summary");
     });
   }
@@ -245,6 +248,13 @@ export function PostliveReview({
       );
     });
   }
+  const hasRecording = Boolean(info?.recordings.length);
+  const tabs = [
+    { id: "transcript", label: "全程文字稿", available: true },
+    { id: "summary", label: "整场总结", available: Boolean(summary) },
+    { id: "matches", label: "弹幕与回答", available: Boolean(jobId && (matches.length || report?.metrics.questionUnits || matchOffset)) },
+  ].filter((item) => item.available);
+  const activeTab = tabs.some((item) => item.id === tab) ? tab : "transcript";
   const advice =
     summary?.recommendations.map((x) => (typeof x === "string" ? x : x.text)) ??
     [];
@@ -276,70 +286,70 @@ export function PostliveReview({
           {error}
         </p>
       )}
-      <div className="post-tabs" role="tablist" aria-label="复盘内容">
-        {[
-          ["transcript", "全程文字稿"],
-          ["summary", "整场总结"],
-          ["matches", "弹幕与回答"],
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-          >
+      <div className="post-tabs" role="group" aria-label="复盘内容">
+        {tabs.map(({ id, label }) => (
+          <button key={id} type="button" aria-pressed={activeTab === id} onClick={() => setTab(id)}>
             {label}
           </button>
         ))}
       </div>
-      {!!info?.recordings.length && <FullSessionAudio sessionId={session.id} refreshKey={audioVersion} seek={target} />}
-      <details className="post-analysis-settings" open={tab === "summary" || undefined}>
-        <summary>转写任务与复盘设置</summary>
-      <div className="post-controls">
-        <label>
-          弹幕后开始寻找（秒）
-          <input
-            type="number"
-            min={0}
-            max={299}
-            value={min}
-            onChange={(e) => setMin(Number(e.target.value))}
-          />
-        </label>
-        <label>
-          弹幕后结束寻找（秒）
-          <input
-            type="number"
-            min={1}
-            max={300}
-            value={max}
-            onChange={(e) => setMax(Number(e.target.value))}
-          />
-        </label>
-        <Button
-          variant="secondary"
-          disabled={blocked}
-          onClick={() => void startAnalysis(false)}
-        >
-          转写与规则复盘
-        </Button>
-        <Button
-          disabled={blocked || !info?.capabilities.model}
-          onClick={() => void startAnalysis(true)}
-        >
-          用豆包生成 AI 复盘
-        </Button>
-      </div>
-      <small className="post-note">
-        {info?.capabilities.model
-          ? "AI 复盘会将本场转写、提问和流量统计交给豆包分析，按项目账号计费。已有文字稿会自动复用。"
-          : (info?.capabilities.modelReason ??
-            "正在检查本工作区的 AI 复盘权限…")}
-      </small>
-      {!info?.recordings.length && (
-        <p className="notice">
-          本场没有保存录音。下次开播后点击「开始全程录音」，已有弹幕统计仍可在下方查看。
-        </p>
+      {hasRecording && (
+        <FullSessionAudio sessionId={session.id} refreshKey={audioVersion} seek={target} />
+      )}
+      {activeTab === "transcript" && (
+        <SessionTranscript session={session} chunks={info?.chunks} version={textVersion}
+          onPlayback={playAt} onEdited={load} />
+      )}
+      {!info && !error && <p role="status">正在读取录音与复盘报告…</p>}
+      {info && !hasRecording && (
+        <div className="review-recording-empty">
+          <RiMicLine aria-hidden="true" />
+          <div>
+            <h3>本场没有保存录音</h3>
+            <p>下次开播后点击「开始全程录音」，即可生成文字稿和问答复盘。</p>
+            <details className="review-fold review-recording-guide">
+              <summary>查看录音设置指南 <RiArrowDownSLine aria-hidden="true" /></summary>
+              <ol>
+                <li>进入直播工作台，先开始场次记录。</li>
+                <li>在「全程录音」选择输入来源，点击「开始全程录音」。录制直播标签页时勾选「共享标签页音频」。</li>
+                <li>结束前停止录音并等待上传，再回到复盘生成文字稿。弹幕和在线人数可在归档中单独查看。</li>
+              </ol>
+            </details>
+          </div>
+        </div>
+      )}
+      {hasRecording && (
+        <>
+          <div className="review-analysis-actions">
+            <Button variant="secondary" disabled={blocked} onClick={() => void startAnalysis(false)}>
+              转写与规则复盘
+            </Button>
+            <Button disabled={blocked || !info?.capabilities.model} onClick={() => void startAnalysis(true)}>
+              用豆包生成 AI 复盘
+            </Button>
+          </div>
+          <small className="post-note">
+            {info?.capabilities.model
+              ? "豆包会分析本场转写、提问和流量统计，按项目账号计费。已有文字稿会自动复用。"
+              : info?.capabilities.modelReason}
+          </small>
+          <details className="review-fold review-analysis-settings">
+            <summary>高级设置 · 弹幕后寻找窗口 <RiArrowDownSLine aria-hidden="true" /></summary>
+            <div className="review-analysis-actions">
+              <label>
+                开始寻找（秒）
+                <input type="number" min={0} max={299} value={min} onChange={(e) => setMin(Number(e.target.value))} />
+              </label>
+              <label>
+                结束寻找（秒）
+                <input type="number" min={1} max={300} value={max} onChange={(e) => setMax(Number(e.target.value))} />
+              </label>
+            </div>
+            {(!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max > 300 || min >= max) && (
+              <p role="status">请输入 0 到 300 之间的整数，结束时间需晚于开始时间。</p>
+            )}
+          </details>
+        </>
       )}
       {info?.recordings
         .filter((r) => r.state === "recording")
@@ -382,6 +392,7 @@ export function PostliveReview({
             onChange={(e) => {
               chooseJob(e.target.value);
               setMatchOffset(0);
+              setMatches([]);
               setJob(undefined);
             }}
           >
@@ -501,9 +512,8 @@ export function PostliveReview({
           {report.metrics.notObserved} 个。
         </small>
       )}
-      </details>
-      {tab === "summary" && (
-        <div role="tabpanel" className="post-content">
+      {activeTab === "summary" && (
+        <section aria-label="整场总结" className="post-content">
           {!summary ? (
             <p className="empty">
               完成全程转写后，在这里查看内容整理、问答情况与下一场建议。
@@ -619,14 +629,10 @@ export function PostliveReview({
               ))}
             </>
           )}
-        </div>
+        </section>
       )}
-      {tab === "transcript" && (
-        <SessionTranscript session={session} chunks={info?.chunks} version={textVersion}
-          onPlayback={playAt} onEdited={load} />
-      )}
-      {tab === "matches" && (
-        <div role="tabpanel" className="post-content">
+      {activeTab === "matches" && (
+        <section aria-label="弹幕与回答" className="post-content">
           <small>
             人工已答、AI
             建议和实际口播关联分别记录。录音不完整时不会据此断言主播没答。
@@ -637,13 +643,14 @@ export function PostliveReview({
             </p>
           )}
           {matches.map((row) => (
-            <article className="post-match" key={row.id}>
-              <div className="row">
-                <time>{duration(row.question.atMs)}</time>
-                <strong>{row.question.text}</strong>
-                <span className="post-badge">
-                  {matchLabels[row.answer.status]}
-                </span>
+            <article className="post-match post-match-pair" key={row.id}>
+              <div className="post-match-question">
+                <div className="row">
+                  <span className="post-badge">观众弹幕</span>
+                  <time>{duration(row.question.atMs)}</time>
+                  <span className="post-badge">{matchLabels[row.answer.status]}</span>
+                </div>
+                <p><strong>{row.question.text}</strong></p>
               </div>
               <small>
                 {completenessLabels[row.answer.completeness]} ·{" "}
@@ -656,14 +663,18 @@ export function PostliveReview({
                 {row.question.manualAnswered ? "主播曾标记已答" : "未标记已答"}
               </small>
               {row.answer.evidence.map((e) => (
-                <blockquote key={e.id}>
+                <blockquote key={e.id} className="post-match-reply">
+                  <div className="row">
+                    <span className="post-badge">主播口播</span>
+                    <time>{duration(e.startMs)}–{duration(e.endMs)}</time>
+                    <button
+                      className="post-link"
+                      onClick={() => playAt(e.startMs, e.endMs)}
+                    >
+                      <RiPlayCircleLine size={16} aria-hidden="true" /> 回听
+                    </button>
+                  </div>
                   <p>{e.quote}</p>
-                  <button
-                    className="post-link"
-                    onClick={() => playAt(e.startMs, e.endMs)}
-                  >
-                    回听 {duration(e.startMs)}
-                  </button>
                 </blockquote>
               ))}
               <p>
@@ -778,7 +789,7 @@ export function PostliveReview({
               下一页
             </Button>
           </div>
-        </div>
+        </section>
       )}
     </section>
   );
