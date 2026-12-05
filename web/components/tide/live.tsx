@@ -212,19 +212,19 @@ export function Live({
     closed:
       w?.messages.length || w?.metrics.length
         ? "直播已结束或连接已关闭"
-        : "未开播或已下播",
+        : "暂未确认开播",
     stopped: "数据源已停止",
     reconnecting: "重连中",
     connecting: "连接中",
   };
   const status =
     labels[streamState?.payload.status ?? ""] ??
-    (w?.messages.length
+    (w?.messages.some((m) => m.source === "dyhub")
       ? "已收到弹幕"
       : w?.metrics.length
         ? "已收到在线人数，等待弹幕"
         : streamState?.payload.status === "live"
-          ? "房间已连接，等待弹幕"
+          ? "直播中，等待弹幕"
           : streamState?.payload.status === "connected"
             ? "通道已连接，等待房间数据"
             : "等待连接");
@@ -306,7 +306,12 @@ export function Live({
               <RiMessage3Line />
               实时弹幕
             </h2>
-            {w && session?.mode === "manual" ? (
+            {session?.mode === "dyhub" && w && (
+              <small>
+                DyHub {w.messages.filter((m) => m.source === "dyhub").length} 条
+              </small>
+            )}
+            {w && (session?.mode === "manual" || session?.mode === "dyhub") ? (
               <ScreenReader
                 w={w}
                 added={() => {
@@ -363,7 +368,15 @@ export function Live({
                 </button>
               );
             })}
-            {!ids.length && <p>暂无{filter}的消息</p>}
+            {!ids.length && (
+              <p>
+                {session?.mode === "dyhub" && filter === "全部" ? (
+                  "等待新弹幕。可用「识别弹幕」补录本机窗口中已显示的评论。"
+                ) : (
+                  <>暂无{filter}的消息</>
+                )}
+              </p>
+            )}
           </div>
         </section>
         <div className="focus-stack">
@@ -526,8 +539,8 @@ export function Live({
                     : session?.mode === "manual"
                       ? "点击「实时弹幕」旁的「识别弹幕」，共享本机窗口并框选弹幕区。每次识别一帧，核对后提交。"
                       : streamState?.payload.status === "closed"
-                        ? "请结束本场记录。确认抖音已开播后，在直播间管理中重新连接。"
-                        : "仅显示授权流事件。请在本场记录中核对连接状态。"}{" "}
+                        ? "采集端暂未确认直播画面。若已开播，请核对房间号和观看权限。"
+                        : "直播状态与弹幕分别检测。收到首条评论后会显示「已收到弹幕」。"}{" "}
                 </p>
               </Card>
             </>

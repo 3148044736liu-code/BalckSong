@@ -166,6 +166,7 @@ async function record(
   kind: string,
   payload: Body,
   time = new Date().toISOString(),
+  origin = s.mode,
 ) {
   await c.query(
     `INSERT INTO events(session_id,event_id,source,kind,payload,occurred) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
@@ -174,14 +175,19 @@ async function record(
       id,
       ["stage", "start", "end", "answer", "speech"].includes(kind)
         ? "host"
-        : s.mode,
+        : origin,
       kind,
       payload,
       time,
     ],
   );
 }
-async function persist(c: PoolClient, s: pg.QueryResultRow, event: TideEvent) {
+async function persist(
+  c: PoolClient,
+  s: pg.QueryResultRow,
+  event: TideEvent,
+  origin = s.mode,
+) {
   const { type, event_id, timestamp } = event;
   if (type === "chat") {
     const { nickname, content, intent, reply } = event;
@@ -193,6 +199,7 @@ async function persist(c: PoolClient, s: pg.QueryResultRow, event: TideEvent) {
       type,
       { nickname, content, intent, reply, ...facts },
       timestamp,
+      origin,
     );
   } else if (type === "room")
     await record(c, s, event_id, type, { online: event.online }, timestamp);
@@ -352,7 +359,11 @@ async function mutate(
       break;
     }
     case "note": {
-      check(s.mode !== "dyhub", "授权流不支持混入人工样例");
+      const fromWindow = b.ocr === true && s.mode !== "demo";
+      check(
+        s.mode !== "dyhub" || (fromWindow && !b.online),
+        "DyHub 场次仅支持补录窗口识别的弹幕",
+      );
       const content = field(b.content, 500, false);
       const online = field(b.online, 9, false);
       check(content || online, "请填写弹幕或在线人数");
@@ -373,8 +384,7 @@ async function mutate(
           id: request,
           type: "chat",
           user: {
-            nickname:
-              b.ocr === true && s.mode === "manual" ? "窗口识别" : "观众",
+            nickname: fromWindow ? "窗口识别" : "观众",
           },
           data: { content },
         });
@@ -389,7 +399,13 @@ async function mutate(
           data: { total: Number(online) },
         });
       }
-      for (const e of events) await persist(c, s, e);
+      for (const e of events)
+        await persist(
+          c,
+          s,
+          e,
+          fromWindow && e.type === "chat" ? "ocr" : s.mode,
+        );
       break;
     }
     default:

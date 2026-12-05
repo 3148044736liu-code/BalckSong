@@ -43,7 +43,7 @@ if (snapshot.items[0]?.mime) {
 
 - open 返回快照，凭证保存在当前浏览器 30 天。read 可传 view 场次 UUID。快照含 workspace、sessions（最近 100 场）、events（所选场最近 500 条，时间正序）、items、view、configured。probe 返回 room 和 authorized，仅查当前工作区映射。
 - 写操作均带唯一 request UUID，重试复用相同值，成功返回快照。start 传 room、title、mode。manual 沿用原有协议兼容历史记录，工作台仅提供用户核对后的窗口 OCR，demo 支持 step 推送 6 组样例。dyhub 仅供管理员预先授权的私有实例，当前公网服务处于网络隔离状态。
-- note、step、answer、stage、end 均需 session。note 至少提供 content 或 online 字符串之一，ocr 可标明窗口识别。answer 传 event 和 answered，stage 传 0 至 5，end 归档。
+- note、step、answer、stage、end 均需 session。note 至少提供 content 或 online 字符串之一，DyHub 场次仅允许经核对的窗口补录，传 ocr=true 和 content，省略 online。补录的来源为 ocr，客户端声明的来源仅供标记。answer 传 event 和 answered，stage 传 0 至 5，end 归档。
 - save 传 category、name、detail，更新时传 id。可选 price（整数部分最多 8 位，小数最多两位），价格和优惠需 expiry。可附 file（纯 Base64，原文件 JPEG/PNG/PDF/MP4 至多 5 MiB），removeFile 可清除附件。remove、file 按 id 操作。下载同步返回附件。每工作区 100 项、25 MiB。
 - 参数、归属、凭证错误 400，数据库失败 503，均返回 error。来源或头错误 403，方法错误 405，网关可能返回 413。接口同步执行，无模型任务。详见 openapi.yaml。
 

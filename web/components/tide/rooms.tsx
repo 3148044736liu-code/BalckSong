@@ -271,7 +271,11 @@ export function Timeline({ w }: { w: Workspace }) {
                 )}
               </span>
               <small>
-                {e.source === "host" ? "主播操作" : modes[session.mode]}
+                {e.source === "host"
+                  ? "主播操作"
+                  : e.source === "ocr"
+                    ? "窗口识别"
+                    : modes[session.mode]}
               </small>
             </div>
           );

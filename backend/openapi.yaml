@@ -68,7 +68,7 @@ paths:
                 title: {type: string, maxLength: 80}
                 mode: {enum: [manual, demo, dyhub]}
                 content: {type: string, maxLength: 1000, description: note 最多 500 字，speech 最多 1000 字}
-                ocr: {type: boolean, default: false}
+                ocr: {type: boolean, default: false, description: DyHub 场次 note 仅允许 ocr 为 true 且提供 content 并省略 online。记录来源为 ocr。}
                 online: {type: string, pattern: '^[0-9]{1,9}$'}
                 stage: {type: integer, minimum: 0, maximum: 5}
                 event: {type: string, maxLength: 160}

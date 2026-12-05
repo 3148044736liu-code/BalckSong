@@ -143,6 +143,15 @@ try {
   assert.match(JSON.stringify(otherEvents), /停车在哪里/);
   assert.doesNotMatch(JSON.stringify(events), /停车在哪里/);
   await b("read", { view: session }, 400);
+  await a("note", { session, content: "测试" }, 400);
+  await a("note", { session, content: "测试", ocr: true, online: "10" }, 400);
+  const review = await a("note", { session, content: "窗口测试", ocr: true });
+  const chats = review.events.filter((e) => e.kind === "chat");
+  assert.deepEqual(
+    chats.map((e) => e.source),
+    ["dyhub", "ocr"],
+  );
+  assert.equal(chats[1].payload.nickname, "窗口识别");
   await a("end", { session });
   await wait(3300);
   assert.equal(await send(chat), 409);
