@@ -1,5 +1,7 @@
 import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState, useImperativeHandle, type Ref } from "react";
+import { createPortal } from "react-dom";
+import { Button as Trigger, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { RiMicLine, RiStopCircleLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import styles from "./recorder-button.module.css";
@@ -21,15 +23,21 @@ import {
 
 export function ContinuousRecorder({
   session,
-  workspace, liveASR, speech, onMicStatus, beforeLogout, panelVisible, showActivity, openSettings,
+  workspace, liveASR, speech, onMicStatus, beforeLogout, panelVisible, showActivity, openSettings, toolbar,
 }: {
   beforeLogout?: Ref<() => Promise<void>>;
   panelVisible: boolean;
+  toolbar: HTMLDivElement | null;
   showActivity: boolean;
   openSettings: () => void;
   session?: Session; onMicStatus:(value:Light)=>void;
   workspace: string;liveASR:boolean;speech?:{text?:string;state?:string};
 }) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const controlsVisible = panelVisible || (!!toolbar && popoverOpen);
+  useEffect(() => {
+    if (!toolbar) setPopoverOpen(false);
+  }, [toolbar]);
   const [state, setState] = useState("idle"),
     [error, setError] = useState(""),
     [level, setLevel] = useState(0);
@@ -62,7 +70,7 @@ export function ContinuousRecorder({
   }, []);
 
   useEffect(() => {
-    if (!panelVisible || playback || !navigator.mediaDevices?.enumerateDevices) return;
+    if (!controlsVisible || playback || !navigator.mediaDevices?.enumerateDevices) return;
     let cancelled = false;
     const refresh = async () => {
       const list = (await navigator.mediaDevices.enumerateDevices())
@@ -78,7 +86,7 @@ export function ContinuousRecorder({
       cancelled = true;
       navigator.mediaDevices.removeEventListener("devicechange", refreshSafely);
     };
-  }, [panelVisible, playback, micPermission]);
+  }, [controlsVisible, playback, micPermission]);
 
   const runtime = useRef<
     | {
@@ -491,7 +499,7 @@ export function ContinuousRecorder({
   const status = recording ? "正在录音" : state === "starting" ? "正在连接音源"
     : state === "finishing" || state === "uploading" ? "正在保存"
     : granted ? "已授权" : !playback && micPermission === "denied" ? "麦克风权限已关闭" : "待授权";
-  if (!panelVisible) {
+  if (!panelVisible && !toolbar) {
     if (!showActivity || (state === "idle" && !error && !pending)) return null;
     return <div className={styles.activity} role="status">
       <RiMicLine size={16} aria-hidden />
@@ -499,7 +507,7 @@ export function ContinuousRecorder({
       <button type="button" className={styles.link} onClick={openSettings}>查看录音</button>
     </div>;
   }
-  return (
+  const controls = (
       <section id="postlive-recorder" className={"panel " + styles.panel} aria-label="录音设置">
         <div className={styles.heading}>
           <h2><RiMicLine size={19} aria-hidden />录音设置</h2>
@@ -538,10 +546,27 @@ export function ContinuousRecorder({
         {silent && recording && <p role="status">连续 8 秒未检测到声音，请检查{playback ? "直播播放和共享来源" : "输入设备和音量"}。</p>}
         {error && <p role="alert">{error}</p>}
         {pending > 0 && <button type="button" className={styles.link} onClick={() => void pump.current()}>重试上传（{pending}）</button>}
-        <Button size="small" disabled={!session || (!recording && state !== "idle")}
-          onClick={() => void (recording ? stop() : start())} leadingIcon={recording ? RiStopCircleLine : RiMicLine}>
+        <Button size="small" disabled={!session} aria-disabled={!session || (!recording && state !== "idle")}
+          onClick={() => {
+            if (recording) void stop();
+            else if (state === "idle") void start();
+          }} leadingIcon={recording ? RiStopCircleLine : RiMicLine}>
           {recording ? "停止并保存" : "开始全程录音"}
         </Button>
       </section>
+  );
+  if (panelVisible) return controls;
+  if (!toolbar) return null;
+  const label = "麦克风 · 录音设置 · " + (error || status);
+  return createPortal(
+    <DialogTrigger isOpen={popoverOpen} onOpenChange={setPopoverOpen}>
+      <Trigger className={styles.trigger} aria-label={label}
+        data-recording={recording || undefined} data-warning={!!error || undefined}>
+        <span title={label}><RiMicLine size={21} aria-hidden /></span>
+      </Trigger>
+      <Popover className={styles.popover} placement="bottom end" offset={6} containerPadding={8}>
+        <Dialog className={styles.dialog} aria-label="录音设置">{controls}</Dialog>
+      </Popover>
+    </DialogTrigger>, toolbar
   );
 }

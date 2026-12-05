@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { RiSunFoggyLine } from "@remixicon/react";
 import { fetchRegionalForecast } from "@/lib/regional-forecast";
 import { localSolarDate, openMeteoHours, type Forecast } from "@/lib/weather";
@@ -13,11 +13,18 @@ const updateClock = new Intl.DateTimeFormat("zh-CN", {
 const dayLabels = ["今天", "明天", "后天"];
 
 export function LiveWeather() {
-  const [offset, setOffset] = useState(0);
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [forecast, setForecast] = useState<Forecast>();
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [revision, refresh] = useState(0);
+  const today = localSolarDate(now, zone);
+  const week = useMemo(() => {
+    const first = Date.parse(today + "T00:00:00Z");
+    return Array.from({ length: 7 }, (_, index) =>
+      new Date(first + index * 86400000).toISOString().slice(0, 10));
+  }, [today]);
+  const day = selectedDate && week.includes(selectedDate) ? selectedDate : today;
 
   useEffect(() => {
     const abort = new AbortController();
@@ -35,17 +42,16 @@ export function LiveWeather() {
     return () => {
       abort.abort(); clearTimeout(timer); document.removeEventListener("visibilitychange", resume);
     };
-  }, [revision]);
+  }, [revision, today]);
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 60000);
     return () => window.clearInterval(clock);
   }, []);
 
-  const day = localSolarDate(now + offset * 86400000, zone);
   const index = forecast?.daily.time.indexOf(day) ?? -1;
   const sunset = forecast?.daily.sunset[index];
-  const target = offset === 0 ? now : Date.parse((sunset ?? day + "T17:00") + ":00+08:00");
+  const target = day === today ? now : Date.parse((sunset ?? day + "T17:00") + ":00+08:00");
   const hours = forecast ? openMeteoHours(forecast.hourly).filter(h => h.time?.startsWith(day)) : [];
   const hour = hours.reduce<(typeof hours)[number] | undefined>((best, h) =>
     !best || Math.abs(Date.parse(h.time!) - target) < Math.abs(Date.parse(best.time!) - target) ? h : best, undefined);
@@ -57,12 +63,21 @@ export function LiveWeather() {
       <h2><RiSunFoggyLine aria-hidden />荣山寮天气</h2>
       {forecast && updated !== undefined && <a className="weather-updated" href="https://open-meteo.com/" target="_blank" rel="noreferrer"
         title={"天气来源：Open-Meteo · 北京时间 " + updateDay + " " + updateClock.format(updated)}>
-        <time dateTime={forecast.updated}>{updateDay !== localSolarDate(now, zone) && updateDay.slice(5) + " "}{updateClock.format(updated)}</time> 更新
+        <time dateTime={forecast.updated}>{updateDay !== today && updateDay.slice(5) + " "}{updateClock.format(updated)}</time> 更新
       </a>}
     </div>
     <div className="weather-days" role="group" aria-label="预报日期">
-      {dayLabels.map((label, i) => <button type="button" key={label} aria-pressed={i === offset}
-        onClick={() => setOffset(i)}>{label}</button>)}
+      {week.map((date, index) => {
+        const month = Number(date.slice(5, 7)) + "月";
+        const number = date.slice(8);
+        const relative = dayLabels[index];
+        return <button type="button" key={date} aria-pressed={date === day}
+          aria-label={date.slice(0, 4) + "年" + month + Number(number) + "日" + (relative ? "（" + relative + "）" : "")}
+          onClick={() => setSelectedDate(date === today ? null : date)}>
+          <time dateTime={date}><span>{month}</span><strong>{number}</strong></time>
+          {relative && <small>{relative}</small>}
+        </button>;
+      })}
     </div>
     <div className="weather-reading" aria-live="polite">
       {hour ? <>

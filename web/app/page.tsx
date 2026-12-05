@@ -76,6 +76,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
   const w = useWorkspace();
   const assistantDialog = useRef<HTMLDialogElement>(null);
   const openAssistant = () => assistantDialog.current?.showModal();
+  const [recorderSlot, setRecorderSlot] = useState<HTMLDivElement | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
@@ -294,17 +295,20 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             {source && <span className="demo">{modes[source.mode]}</span>}
             {demo && <Button variant="secondary" size="small" onClick={() => navigate("live")}>退出演示</Button>}
             {w.data.workspace && (
-              <Dropdown isOpen={accountOpen} onOpenChange={setAccountOpen}>
-                <DropdownTrigger className="account-menu-trigger inline-flex size-11 shrink-0 items-center justify-center rounded-full"
-                  aria-label="账号菜单，admin" isDisabled={signingOut}>
-                  <Avatar size="md" color="blue" initials="A" aria-hidden />
-                </DropdownTrigger>
-                <DropdownPopover aria-label="账号操作" placement="bottom end" variant="compact" className="w-40">
-                  <DropdownItem onSelect={signOut} className="min-h-11">
-                    <RiLogoutBoxRLine size={18} aria-hidden />退出登录
-                  </DropdownItem>
-                </DropdownPopover>
-              </Dropdown>
+              <div className="account-tools">
+                {page === "live" && <div className="recorder-slot" ref={setRecorderSlot} />}
+                <Dropdown isOpen={accountOpen} onOpenChange={setAccountOpen}>
+                  <DropdownTrigger className="account-menu-trigger inline-flex size-11 shrink-0 items-center justify-center rounded-full"
+                    aria-label="账号菜单，admin" isDisabled={signingOut}>
+                    <Avatar size="md" color="blue" initials="A" aria-hidden />
+                  </DropdownTrigger>
+                  <DropdownPopover aria-label="账号操作" placement="bottom end" variant="compact" className="w-40">
+                    <DropdownItem onSelect={signOut} className="min-h-11">
+                      <RiLogoutBoxRLine size={18} aria-hidden />退出登录
+                    </DropdownItem>
+                  </DropdownPopover>
+                </Dropdown>
+              </div>
             )}
           </div>
         </header>
@@ -315,6 +319,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
           {logoutError && <div className="notice" role="alert">{logoutError}</div>}
           {(page === "rooms" || page === "settings") && deviceStatus}
           {w.data.workspace && <ContinuousRecorder
+            toolbar={page === "live" ? recorderSlot : null}
             panelVisible={page === "settings"} showActivity={!demo}
             openSettings={() => navigate("settings")}
             beforeLogout={beforeLogout} onMicStatus={setMic} session={w.active}

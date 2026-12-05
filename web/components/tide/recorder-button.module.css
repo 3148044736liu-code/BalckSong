@@ -11,3 +11,45 @@
 .host input { accent-color:var(--action); }
 .panel p { overflow-wrap:anywhere; }
 .link { color:var(--ocean); justify-self:start; text-decoration:underline; }
+
+.trigger {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: light-dark(#974910, #ffc488);
+  background: light-dark(#f7eee6, #362e28);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.trigger:hover, .trigger[aria-expanded="true"] { background: color-mix(in srgb, currentColor 17%, var(--surface)); }
+.trigger[data-recording] { color: light-dark(#176443, #92dfb9); background: light-dark(#e4f2ea, #203c30); }
+.trigger[data-recording]::after, .trigger[data-warning]::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  width: 9px;
+  height: 9px;
+  background: currentColor;
+  border: 1px solid var(--surface);
+  border-radius: 50%;
+}
+.trigger[data-warning] { color: light-dark(#a33a21, #ffab94); }
+.trigger:focus-visible { outline: 2px solid var(--ocean); outline-offset: 2px; }
+.popover {
+  z-index: 60;
+  width: min(320px, calc(100vw - 16px));
+  max-height: min(72dvh, 530px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+}
+.dialog:focus { outline: none; }
+.dialog .panel { margin: 0; padding: 16px; border: 0; box-shadow: none; }
+@media (pointer: coarse) { .trigger { width: 44px; height: 44px; } }

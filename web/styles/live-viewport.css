@@ -106,10 +106,9 @@
 .traffic-empty { margin-block: 14px; padding-block: 16px; border-block: 1px dashed var(--line); text-align: center; font-size: 13px; }
 .traffic-details { color: var(--muted); font-size: 13px; margin-block-start: 8px; }
 .traffic-details summary { cursor: pointer; }
-.weather-days, .live-pane-picker { gap: 2px; border-radius: 8px; padding: 3px; background: var(--canvas); }
-.weather-days { display: inline-flex; margin-block: 10px; }
-.weather-days button, .live-pane-picker button { border-radius: 6px; padding: 4px 10px; font-size: 13px; color: var(--muted); }
-.weather-days button[aria-pressed="true"], .live-pane-picker button[aria-pressed="true"] { color: var(--ocean); background: var(--surface); box-shadow: 0 1px 3px #14273d1c; }
+.live-pane-picker { gap: 2px; border-radius: 8px; padding: 3px; background: var(--canvas); }
+.live-pane-picker button { border-radius: 6px; padding: 4px 10px; font-size: 13px; color: var(--muted); }
+.live-pane-picker button[aria-pressed="true"] { color: var(--ocean); background: var(--surface); box-shadow: 0 1px 3px #14273d1c; }
 .weather-summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .weather-summary strong { color: var(--ink); }
 .live-weather .forecast-metrics { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; padding: 0; margin: 0; background: transparent; border: 0; }
@@ -119,12 +118,55 @@
 .live-weather .forecast-metrics dd { margin: 2px 0 0; font-size: clamp(17px, 1.2vw, 20px); font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .live-weather { display: flex; flex-direction: column; }
 .live-weather > * { flex: none; }
-.live-weather .weather-days, .live-weather > .link { align-self: flex-start; }
+.live-weather > .link { align-self: flex-start; }
 .live-weather-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
 .live-weather-head h2 { margin: 0; font-size: clamp(17px, 1.25vw, 21px); }
 .weather-updated { margin-inline-start: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .weather-updated:hover { color: var(--ocean); text-decoration: underline; }
-.live-weather .weather-days button { font-size: 14px; }
+.weather-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin: 10px 0;
+}
+.weather-days button {
+  display: grid;
+  align-content: start;
+  grid-template-rows: auto 16px;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--muted);
+  text-align: center;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.weather-days time {
+  display: grid;
+  width: 100%;
+  max-width: 54px;
+  justify-self: center;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.weather-days time span {
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  line-height: 15px;
+}
+.weather-days time strong { font-size: 16px; font-weight: 650; line-height: 22px; }
+.weather-days small { font-size: 11px; line-height: 16px; }
+.weather-days button:hover time, .weather-days button[aria-pressed="true"] time { border-color: var(--ocean); }
+.weather-days button[aria-pressed="true"] time { color: var(--ocean); background: var(--wash); }
+.weather-days button[aria-pressed="true"] time span { color: var(--on-action); background: var(--action); border-color: var(--action); }
+.weather-days button[aria-pressed="true"] small { color: var(--ocean); font-weight: 650; }
+.weather-days button:focus-visible { outline: 2px solid var(--ocean); outline-offset: 1px; }
+@media (max-width: 420px) { .weather-days { gap: 2px; } }
 .live-weather .weather-summary strong { font-size: 16px; }
 .live-weather .sky-timeline { flex: 1 0 auto; justify-content: flex-end; margin-top: 12px; min-height: 0; max-height: 185px; padding-top: clamp(12px, 1.8vh, 24px); border-radius: 9px; }
 .live-weather .sky-timeline-focus { padding: 8px 12px; }

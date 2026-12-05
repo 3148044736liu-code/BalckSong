@@ -65,9 +65,9 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 工作台的页面名称由顶栏的一级标题统一展示，正文标题用于场次或业务模块。知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
 
 - AI 回复建议卡的鱼多多使用 public/brand/yuduoduo-perch-rest.png 和 yuduoduo-perch-alert.png，均为 340 × 285 透明 PNG。ImageGen 依据产品方提供的鱼多多角色图生成同一姿态的两帧。两帧共用手鳍落点；任一未回答且未忽略的负面反馈会触发提醒。动效及减少动态效果适配见 styles/brand.css，图标按钮复用 BoardUI Button 与 Remix ZoomInLine / ZoomOutLine。
-- 默认直播工作台在未开播时显示 LiveStandby；与正在直播和演示页面共用回复卡、鱼多多、字号按钮及弹幕筛选。未接入时流量指标以空值显示，左栏「场次管理」进入 Rooms 连接或继续直播。回复卡鱼多多可打开助手，录音控制在「直播间设置」，切页继续采集。
+- 默认直播工作台在未开播时显示 LiveStandby；与正在直播和演示页面共用回复卡、鱼多多、字号按钮及弹幕筛选。未接入时流量指标以空值显示，左栏「场次管理」进入 Rooms 连接或继续直播。回复卡鱼多多可打开助手，直播工作台头像左侧的麦克风可就地展开录音设置，与「直播间设置」共用 ContinuousRecorder，关闭面板或切页时继续采集。
 
-- 直播工作台使用 styles/live-viewport.css 约束视口。左栏弹幕与中栏回复独立滚动，右栏依次为本场采样图、荣山寮三日天气。窄屏使用面板切换。live-weather.tsx 和播前页面共享区域预报读取、weather-strip.tsx 及 SunsetSchedule；工作台使用 compactDay 展示所选日期的日落时刻、晚霞观察参考和观赏条件，天气更新时间在卡片右上角；采集后台 forecast.py 每次原子更新三日预报。
+- 直播工作台使用 styles/live-viewport.css 约束视口。左栏弹幕与中栏回复独立滚动，右栏依次为本场采样图、荣山寮七日天气日历。窄屏使用面板切换。live-weather.tsx 和播前页面共享区域预报读取、weather-strip.tsx 及 SunsetSchedule；工作台使用 compactDay 展示所选日期的日落时刻、晚霞观察参考和观赏条件，天气更新时间在卡片右上角；采集后台 forecast.py 每次原子更新七日预报和 168 个逐小时样本。所选日期按北京时间联动各项指标，只有前三天显示相对日标签。
 
 直播公屏使用 `components/tide/live-chat-feed.tsx` 及其样式，按发言角色和公屏事件处理方向与入场动画。`components/tide/session-transcript.tsx` 提供带北京时间的复盘记录；`components/tide/full-session-audio.tsx` 将场次时刻映射到整场播放器。客户端版本及下载路径统一从 `lib/capture-client.ts` 获取。
 
