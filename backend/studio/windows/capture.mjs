@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { submit, ready } from "./sender.mjs";
+import { submit, senderStatus } from "./sender.mjs";
 import { estimateClock, captureTiming } from "./clock-sync.mjs";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
@@ -13,9 +12,7 @@ import { displayUser } from "./display-user.mjs";
 
 const input = createInterface({ input: process.stdin });
 let browser,
-  senderContext,
-  senderPage,
-  opening,
+  roomPage,
   sending = false;
 const boot = randomUUID();
 const profile = join(
@@ -24,41 +21,35 @@ const profile = join(
   "reply-profile",
 );
 const handled = new Map();
-async function openSender() {
-  if (!roomId || quitting || opening) return;
-  if (senderPage && !senderPage.isClosed()) return senderPage.bringToFront();
-  opening = true;
-  try {
-    senderContext = await chromium.launchPersistentContext(profile, {
-      executablePath: process.env.TIDE_BROWSER,
-      headless: false,
-      chromiumSandbox: true,
-      locale: "zh-CN",
-      args: ["--mute-audio"],
-    });
-    senderPage = senderContext.pages()[0] || (await senderContext.newPage());
-    senderContext.on("close", () => {
-      senderPage = undefined;
-      senderContext = undefined;
-    });
-    await senderPage.goto("https://live.douyin.com/" + roomId, {
-      waitUntil: "domcontentloaded",
-      timeout: 30000,
-    });
-  } catch {
-    output("sender-error");
-  } finally {
-    opening = false;
+async function showRoom() {
+  if (roomPage && !roomPage.isClosed()) {
+    if (
+      roomPage.url().split(/[?#]/)[0].replace(/\/$/, "") ===
+      "https://live.douyin.com/" + roomId
+    ) {
+      await roomPage.bringToFront().catch(() => output("sender-error"));
+      return;
+    }
   }
+  if (run) change(run, true);
+  else output("waiting-room");
 }
 async function capability(ws) {
+  if (sending) return;
   const activeRun = run;
-  let available = false;
-  try {
-    available = !!activeRun && (await ready(senderPage, roomId));
-  } catch {}
+  const reason = activeRun
+    ? await senderStatus(roomPage, roomId)
+    : "waiting_room";
   if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun)
-    ws.send(JSON.stringify({ boot, run: activeRun, sender: available }));
+    ws.send(
+      JSON.stringify({
+        boot,
+        run: activeRun,
+        sender: reason === "ready",
+        senderReason: reason,
+        clientVersion: "1.3.0",
+      }),
+    );
 }
 async function command(ws, frame) {
   const job = frame.command;
@@ -69,17 +60,19 @@ async function command(ws, frame) {
     !/^[a-f0-9-]{36}$/.test(job?.id)
   )
     return;
-  const ack = (state) => {
+  const ack = (result) => {
     if (ws.readyState === WebSocket.OPEN)
-      ws.send(JSON.stringify({ run: frame.run, ack: { id: job.id, state } }));
+      ws.send(
+        JSON.stringify({ run: frame.run, ack: { id: job.id, ...result } }),
+      );
   };
   if (handled.has(job.id)) return ack(handled.get(job.id));
-  if (sending) return ack("failed");
+  if (sending) return ack({ state: "failed", reason: "sender_busy" });
   sending = true;
-  handled.set(job.id, "unknown");
+  handled.set(job.id, { state: "unknown", reason: "receipt_missing" });
   try {
-    const state = await submit(
-      senderPage,
+    const result = await submit(
+      roomPage,
       roomId,
       job.text,
       () =>
@@ -88,9 +81,9 @@ async function command(ws, frame) {
         run === frame.run &&
         !quitting,
     );
-    handled.set(job.id, state);
+    handled.set(job.id, result);
     if (handled.size > 256) handled.delete(handled.keys().next().value);
-    ack(state);
+    ack(result);
   } finally {
     sending = false;
   }
@@ -125,6 +118,7 @@ async function closeWindow() {
   session = undefined;
   await browser?.close().catch(() => {});
   browser = undefined;
+  roomPage = undefined;
 }
 function change(next, force = false) {
   if (!force && run === next) return;
@@ -147,16 +141,16 @@ function change(next, force = false) {
       }
       output("count " + count);
       status("connecting");
-      browser = await chromium.launch({
+      browser = await chromium.launchPersistentContext(profile, {
         executablePath: process.env.TIDE_BROWSER,
         headless: false,
         chromiumSandbox: true,
         args: ["--mute-audio"],
-      });
-      const page = await browser.newPage({
         locale: "zh-CN",
         viewport: { width: 1440, height: 900 },
       });
+      const page = browser.pages()[0] || (await browser.newPage());
+      roomPage = page;
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Network.enable");
       const url = "https://live.douyin.com/" + roomId;
@@ -212,7 +206,6 @@ async function finish(reason) {
   channel?.terminate();
   setTimeout(() => process.exit(1), 5500).unref();
   await jobs;
-  await senderContext?.close().catch(() => {});
   await closeWindow();
   process.exit(0);
 }
@@ -233,7 +226,6 @@ function attach(code) {
     renew();
     if (roomId) {
       output("room " + roomId);
-      if (existsSync(profile)) void openSender();
     }
     void capability(ws);
     capabilities = setInterval(() => void capability(ws), 2000);
@@ -272,7 +264,13 @@ function attach(code) {
       roomId = frame.roomId;
       output("credential " + roomId + " " + token);
       output("room " + roomId);
-      if (existsSync(profile)) void openSender();
+      return;
+    }
+    if (
+      ["open", "copy"].includes(frame.access) &&
+      /^[a-f0-9]{48}$/.test(frame.ticket)
+    ) {
+      output("access " + frame.access + " " + frame.ticket);
       return;
     }
     if (frame.command) {
@@ -310,8 +308,12 @@ function attach(code) {
 input.on("line", (line) => {
   if (line === "stop") void finish("stopped");
   else if (line === "retry" && run) change(run, true);
-  else if (line === "sender") void openSender();
-  else if (!channel && /^resume \d{1,24} [a-f0-9]{64}$/.test(line)) {
+  else if (line === "sender") void showRoom();
+  else if (line === "access open" || line === "access copy") {
+    if (token && channel?.readyState === WebSocket.OPEN)
+      channel.send(JSON.stringify({ access: line.slice(7) }));
+    else output("access-offline");
+  } else if (!channel && /^resume \d{1,24} [a-f0-9]{64}$/.test(line)) {
     [, roomId, token] = line.split(" ");
     attach();
   } else if (!channel && !token && /^[a-f0-9]{24}$/.test(line)) attach(line);

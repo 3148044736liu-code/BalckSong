@@ -131,6 +131,14 @@ export default function Home() {
       : page === 1
         ? current
         : plan?.source;
+  if((w.data.access==="locked" && page!==0) || (!w.data.workspace && w.error && page!==0)) return <section className="panel room-login">
+    <ProductLogo/><h1>荣山寮商家工作台</h1>
+    <p>在采集电脑点击助手的「打开工作台」。其他电脑首次使用时，打开助手复制的登录链接即可。</p>
+    {w.error && <p role="alert">{w.error}</p>}
+    <a href="/tide-copilot/TideCapture-1.3.0-win-x64.zip" download>下载 Windows 采集助手</a>
+    <Button variant="secondary" size="small" onClick={()=>w.act("open")}>检查登录状态</Button>
+  </section>;
+  const waitingForRoom=w.data.singleStore && !current && page===1;
   return (
     <div className="workspace" data-compact={collapsed}>
       <nav aria-label="主导航">
@@ -167,7 +175,7 @@ export default function Home() {
                   ? "天气策划"
                   : source
                     ? modes[source.mode]
-                    : "模拟演示"}
+                    : w.data.singleStore && page===1 ? "等待直播间" : "模拟演示"}
               </span>
             )}
             {page === 1 && (
@@ -201,7 +209,7 @@ export default function Home() {
           </div>
         </header>
         <main className="wrap" ref={pageMotion}>
-          {!w.data.workspace && !w.error && (
+          {!w.data.workspace && !w.error && !w.data.access && (
             <section className="panel post-recorder" data-idle="true" aria-busy="true">
               <div className="row"><strong>全程录音</strong><span>正在连接工作区…</span></div>
             </section>
@@ -210,6 +218,7 @@ export default function Home() {
             <ContinuousRecorder
               session={w.active}
               workspace={w.data.workspace}
+              deviceStatus={w.data.connection} refreshFailed={w.refreshFailed}
               liveASR={!!w.data.liveASR} speech={w.data.liveSpeech}
             />
           )}
@@ -219,7 +228,7 @@ export default function Home() {
               <button onClick={() => w.fail("")}>关闭</button>
             </div>
           )}
-          <div data-workspace-page="" hidden={page !== 3}>
+          <div data-workspace-page="" hidden={page !== 3 && !waitingForRoom}>
             <Rooms
               key={prepared?.key ?? "default"}
               prepared={prepared}
@@ -272,7 +281,7 @@ export default function Home() {
               )
             )}
           </div>
-          <div data-workspace-page="" hidden={page !== 1}>
+          <div data-workspace-page="" hidden={page !== 1 || waitingForRoom || !w.data.workspace}>
             <Live
               key={current?.id ?? "demo"}
               feed={feed}

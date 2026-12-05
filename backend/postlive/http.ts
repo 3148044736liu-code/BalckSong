@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
+import { singleStore } from "../bindings.ts";
 import { mkdir, open, rename, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { db } from "../workspace.ts";
@@ -193,6 +194,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
       )
     ).rows[0]?.id;
     ensure(owner, "UNAUTHENTICATED", "工作区凭证无效", 401);
+    if(process.env.TIDE_SINGLE_STORE==="1") ensure(singleStore()?.owner===owner,"UNAUTHENTICATED","请先登录本商家后台",403);
     if (path === "/clock" && method === "GET")
       return json(res, 200, { received, sent: Date.now() });
     let m: RegExpExecArray | null;

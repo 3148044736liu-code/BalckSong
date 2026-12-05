@@ -42,6 +42,21 @@ export async function serve(listener, rooms, collector, bus) {
       );
       return;
     }
+    const loginRoom = req.url?.match(/^\/desktop-login\/(\d{1,24})$/)?.[1];
+    if (req.method === "POST" && rooms.has(loginRoom) && collector.redeem) {
+      try {
+        let body = "";
+        for await (const chunk of req) {
+          if (body.length + chunk.length > 128) return res.writeHead(413).end();
+          body += chunk;
+        }
+        return res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ ok: collector.redeem(JSON.parse(body).code) }));
+      } catch {
+        return res.writeHead(400).end();
+      }
+    }
     const dest = req.url?.match(/^\/reply\/(\d{1,24})$/)?.[1];
     if (req.method === "POST" && rooms.has(dest) && collector.reply) {
       try {
@@ -52,10 +67,10 @@ export async function serve(listener, rooms, collector, bus) {
           body += chunk;
         }
         const { id, run, text } = JSON.parse(body);
-        const state = await collector.reply(id, run, text);
+        const receipt = await collector.reply(id, run, text);
         return res
           .writeHead(200, { "Content-Type": "application/json" })
-          .end(JSON.stringify({ state }));
+          .end(JSON.stringify(receipt));
       } catch {
         return res.writeHead(400).end();
       }

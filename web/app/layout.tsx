@@ -6,6 +6,7 @@ import "@/styles/workspace.css";
 import "@/styles/postlive.css";
 
 import "@/styles/brand.css";
+import "@/styles/room-connection.css";
 import fish from "../public/brand/yuduoduo.webp";
 import { BrandEntry } from "@/components/tide/brand";
 

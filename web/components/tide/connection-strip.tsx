@@ -1,0 +1,154 @@
+import { useId } from "react";
+import { appPath } from "@/lib/app-path";
+import type { Connection } from "@/lib/workspace";
+import { RiPulseLine } from "@remixicon/react";
+
+const reasons: Record<string, string> = {
+  device_offline: "请在采集电脑启动助手，确认它已连接商家后台。",
+  device_stale: "采集助手心跳中断，请检查采集电脑的网络。",
+  window_closed: "在采集助手点击「登录副播账号」打开直播间窗口。",
+  wrong_room: "采集窗口离开了绑定的直播间。请回到本场后再发送。",
+  login_required: "在采集助手打开的直播间窗口登录非开播的抖音账号。",
+  editor_missing:
+    "当前直播页没有可用的发言框。请检查是否开播、账号能否在本场发言。",
+  draft_present: "直播页输入框内已有草稿。请先在采集电脑处理草稿，再重试。",
+  waiting_room: "采集助手已连接，进入场次后会打开直播间。",
+  room_changed: "发送前场次或窗口已切换，请重新选择本场弹幕。",
+  sender_busy: "采集电脑正在提交上一条回复，请稍后重试。",
+  invalid_text: "请输入 1 至 80 个字符的单行回复。",
+  focus_lost: "输入焦点已离开直播间发言框。请查看采集窗口中的草稿。",
+  text_limited:
+    "直播页只接收了部分文字。请处理输入框里的草稿，并缩短回复后重试。",
+  input_mismatch: "直播页输入框与待发文字不一致。请在采集电脑查看草稿。",
+  editor_unavailable: "直播间发言框暂时无法操作，请查看采集电脑上的窗口。",
+  receipt_missing:
+    "已尝试提交，但未取得明确回执。请核对公屏，系统不会自动重发。",
+  sender_unready: "直播间尚未就绪，请查看采集窗口。",
+  legacy: "旧版采集端不能报告具体原因。请升级到采集助手 1.3。",
+};
+export const reasonText = (reason?: string | null) =>
+  reasons[reason ?? ""] ?? "请查看采集电脑上的直播间。";
+type Light = { tone: "good" | "warn" | "idle"; state: string; detail: string };
+function Indicator({ name, light }: { name: string; light: Light }) {
+  const id = useId();
+  return (
+    <span
+      className="room-indicator"
+      data-tone={light.tone}
+      tabIndex={0}
+      role="group"
+      aria-describedby={id}
+      aria-label={name + "，" + light.state}
+    >
+      <i aria-hidden="true" />
+      <b>{name}</b>
+      <span>{light.state}</span>
+      <span role="tooltip" id={id}>
+        {light.detail}
+      </span>
+    </span>
+  );
+}
+export function ConnectionStrip({
+  device,
+  refreshFailed,
+  mic,
+  asr,
+}: {
+  device?: Connection | null;
+  refreshFailed: boolean;
+  mic: Light;
+  asr: Light;
+}) {
+  let capture: Light = {
+    tone: "warn",
+    state: "未连接",
+    detail: reasonText("device_offline"),
+  };
+  if (device?.connected) {
+    const status = device.roomStatus;
+    capture = (
+      {
+        live: {
+          tone: "good",
+          state: "监听中",
+          detail: "已连接采集电脑，正在监听本场新增弹幕。",
+        },
+        idle: {
+          tone: "good",
+          state: "已连接",
+          detail: "采集电脑已就绪，开始场次后自动监听。",
+        },
+        connecting: {
+          tone: "warn",
+          state: "连接中",
+          detail: "助手正在打开直播间，等待页面确认直播状态。",
+        },
+        closed: {
+          tone: "warn",
+          state: "未检测到直播",
+          detail: "采集窗口报告未开播或已关闭。请在采集电脑核对直播状态。",
+        },
+      } as Record<string, Light>
+    )[status] ?? {
+      tone: "warn",
+      state: "需检查",
+      detail: "采集窗口异常，请在助手中重新打开直播间。",
+    };
+    if (device.reason === "device_stale")
+      capture = {
+        tone: "warn",
+        state: "心跳中断",
+        detail: reasonText("device_stale"),
+      };
+  }
+  let sender: Light = device?.sender
+    ? {
+        tone: "good",
+        state: "可发送",
+        detail: "已登录本场副播账号，公屏输入框可用。",
+      }
+    : {
+        tone: "warn",
+        state:
+          device?.reason === "login_required"
+            ? "待登录"
+            : device?.reason === "draft_present"
+              ? "有草稿"
+              : "未就绪",
+        detail: reasonText(
+          device?.reason === "ready" ? "sender_unready" : device?.reason,
+        ),
+      };
+  if (device?.connected && !device.version)
+    sender = { tone: "warn", state: "旧版助手", detail: reasonText("legacy") };
+  if (refreshFailed)
+    capture = sender = {
+      tone: "warn",
+      state: "状态过期",
+      detail: "工作台未能刷新设备状态，请检查与服务器的连接。",
+    };
+  return (
+    <section className="room-services" aria-label="直播设备状态">
+      <div className="room-services-title">
+        <RiPulseLine size={19} />
+        设备状态
+      </div>
+      <div className="room-services-items">
+        <Indicator name="采集端" light={capture} />
+        <Indicator name="公屏发送" light={sender} />
+        <Indicator name="本机麦克风" light={mic} />
+        <Indicator name="语音识别" light={asr} />
+      </div>
+      {device?.connected && !device.version && (
+        <a
+          className="room-upgrade"
+          href={appPath("/TideCapture-1.3.0-win-x64.zip")}
+          download
+        >
+          升级采集助手
+        </a>
+      )}
+    </section>
+  );
+}

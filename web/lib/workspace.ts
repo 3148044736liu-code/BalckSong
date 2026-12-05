@@ -34,6 +34,7 @@ export type Entry = {
   event_id: string;
   delivery?: string;
   delivery_mode?: string;
+  delivery_reason?:string|null;
   occurred: string;
   received: string;
   source: string;
@@ -92,10 +93,12 @@ export type NextPlan = {
   check: string;
   revision?: string;
 };
+export type Connection={connected:boolean;sender:boolean;roomStatus:string;reason:string;seenAt:number|null;version:string|null};
 type Snapshot = {
+  access?:"merchant"|"locked"; singleStore?:boolean; connection?:Connection|null;
   allowed?: boolean;
   liveASR?: boolean;
-  liveSpeech?: { text?:string; state?:string; start_ms?:string; end_ms?:string };
+  liveSpeech?: { recording_state?:string; text?:string; state?:string; start_ms?:string; end_ms?:string };
   senderReady?: boolean;
   options?: {
     common: boolean;
@@ -176,6 +179,15 @@ export function useWorkspace() {
     loading(true);
     fail("");
     try {
+      let loginError="";
+      if(action==="open" && window.location.hash.startsWith("#device=")){
+        const code=window.location.hash.slice(8);
+        history.replaceState(null,"",location.pathname+location.search);
+        try {
+          if(!/^[a-f0-9]{48}$/.test(code)) throw Error("登录链接格式无效，请从采集助手重新打开");
+          await api("desktopLogin",{code});
+        } catch(e){loginError=e instanceof Error?e.message:"登录链接已失效";}
+      }
       const r = await api(action, { session: session?.id, ...params });
       if (action === "probe") setProbe(await r.json());
       else if (action === "file") {
@@ -187,7 +199,9 @@ export function useWorkspace() {
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       } else {
-        set(await r.json());
+        const snapshot:Snapshot=await r.json();
+        set(snapshot);
+        if(loginError && snapshot.access==="locked") fail(loginError);
         setProbe(undefined);
       }
       return true;
@@ -203,7 +217,7 @@ export function useWorkspace() {
     void act("open");
   }, []);
   useEffect(() => {
-    if (session?.ended || (!session && !data.configured)) return;
+    if ((!session || session.ended) && !data.configured) return;
     const id = session?.id;
     let disposed = false;
     let reading = false;
@@ -215,10 +229,11 @@ export function useWorkspace() {
       reading = true;
       const revision = actionRevision.current;
       try {
-        const response = await api("read", { session: id });
+        const response = await api(session?.ended?"connectionStatus":"read", { session: id });
         const snapshot: Snapshot = await response.json();
         if (!disposed && actionRevision.current === revision) {
-          set(snapshot);
+          if(session?.ended) set(previous=>({...previous,connection:snapshot.connection,senderReady:snapshot.senderReady}));
+          else set(snapshot);
           setRefreshError("");
         }
       } catch (err) {
@@ -229,9 +244,12 @@ export function useWorkspace() {
       }
     }
 
-    const interval = !session ? 3000 : data.options?.ai ? 900 : session.mode === "dyhub" ? 1500 : 3500;
+    const interval = !session || session.ended ? 3000 : data.options?.ai ? 900 : session.mode === "dyhub" ? 1500 : 3500;
+    const onVisible=()=>{if(!document.hidden)void refresh();};
+    document.addEventListener("visibilitychange",onVisible);
     const timer = setInterval(refresh, interval);
     return () => {
+      document.removeEventListener("visibilitychange",onVisible);
       disposed = true;
       clearInterval(timer);
     };
@@ -247,6 +265,7 @@ export function useWorkspace() {
     metrics,
     probe,
     busy,
+    refreshFailed:!!refreshError,
     error: actionError || refreshError,
     fail,
   };

@@ -54,18 +54,46 @@ async function until(f, label) {
   throw Error("Timed out: " + label);
 }
 const commands = [];
+let accessCode,
+  holdNext = false,
+  ambiguous = false;
+const beat = () => ({
+  boot,
+  run,
+  sender: !!run,
+  senderReason: run ? "ready" : "waiting_room",
+  clientVersion: "1.3.0",
+});
 function attach(auth) {
   ws = new WebSocket("ws+unix://" + dir + "/studio:/studio", {
     headers: { authorization: auth },
   });
-  ws.on("open", () => ws.send(JSON.stringify({ boot })));
+  const client = ws;
+  const timer = setInterval(() => {
+    if (client.readyState === WebSocket.OPEN)
+      client.send(JSON.stringify(beat()));
+  }, 1000);
+  client.once("close", () => clearInterval(timer));
+  client.on("open", () => client.send(JSON.stringify(beat())));
   ws.on("message", (raw) => {
     const f = JSON.parse(raw);
     if (f.token) key = f.token;
+    if (f.ticket) accessCode = f.ticket;
     if (f.command) {
       commands.push(f.command);
       ws.send(
-        JSON.stringify({ run, ack: { id: f.command.id, state: "submitted" } }),
+        JSON.stringify({
+          run,
+          ack: {
+            id: f.command.id,
+            state: holdNext ? "failed" : ambiguous ? "unknown" : "submitted",
+            reason: holdNext
+              ? "draft_present"
+              : ambiguous
+                ? "receipt_missing"
+                : undefined,
+          },
+        }),
       );
     } else if (Object.hasOwn(f, "run")) {
       run = f.run;
@@ -107,6 +135,14 @@ try {
   await guest("joinWorkspace", { code }, 400);
   assert.equal((await b("open")).workspace, home.workspace);
   assert.notEqual((await guest("read")).workspace, home.workspace);
+  process.env.TIDE_SINGLE_STORE = "1";
+  const counts = () =>
+    db.query("SELECT count(*)::int as n FROM spaces").then((r) => r.rows[0].n);
+  const before = await counts();
+  const fresh = browser();
+  assert.equal((await fresh("open")).access, "locked");
+  assert.equal(await counts(), before);
+  assert.equal((await guest("open")).access, "locked");
   const pair = await a("pair", { room });
   attach("Pair " + pair.code);
   await until(() => key, "pair");
@@ -120,6 +156,11 @@ try {
   stop = await serve(dir + "/collector", new Set([room]), relay, bus);
   attach("Bearer " + key);
   await once(ws, "open");
+  ws.send(JSON.stringify({ access: "open" }));
+  await until(() => accessCode, "desktop login");
+  await fresh("desktopLogin", { code: accessCode });
+  assert.equal((await fresh("open")).workspace, home.workspace);
+  await guest("desktopLogin", { code: accessCode }, 400);
   await startAuthorized();
   const id = await until(async () => {
     const d = await b("read");
@@ -144,7 +185,7 @@ try {
   }
   chat("m1", "停车场怎么走");
   await until(() => item("m1"), "captured");
-  await guest("sendReply", { session: id, event: "m1", text: "测试回复" }, 400);
+  await guest("sendReply", { session: id, event: "m1", text: "测试回复" }, 403);
   await Promise.all(
     [a, b].map((call) =>
       call("sendReply", { session: id, event: "m1", text: "测试回复" }),
@@ -178,6 +219,31 @@ try {
     ["测试回复", "营业时间：09:00-18:00"],
   );
   await a("setAutoReplies", { session: id, enabled: false });
+  const view = await b("read");
+  assert.equal(view.connection.connected, true);
+  assert.equal(view.connection.version, "1.3.0");
+  chat("retry-case", "手动重试样例");
+  await until(() => item("retry-case"), "retry case");
+  holdNext = true;
+  const retrySend = () =>
+    a("sendReply", { session: id, event: "retry-case", text: "手动回复" });
+  await retrySend();
+  await until(
+    async () => (await item("retry-case"))?.delivery_reason === "draft_present",
+    "specific failure",
+  );
+  const failedAttempt = commands.at(-1).id;
+  holdNext = false;
+  ambiguous = true;
+  await retrySend();
+  await until(
+    async () => (await item("retry-case"))?.delivery === "unknown",
+    "fresh retry",
+  );
+  assert.notEqual(commands.at(-1).id, failedAttempt);
+  await retrySend();
+  assert.equal((await item("retry-case")).delivery, "unknown");
+
   await a("end", { session: id });
   await wait(4000);
   assert.equal((await b("read")).sessions.filter((s) => !s.ended).length, 0);

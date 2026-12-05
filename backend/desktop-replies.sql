@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS desktop_replies (
  created timestamptz NOT NULL DEFAULT clock_timestamp(), updated timestamptz NOT NULL DEFAULT clock_timestamp(),
  UNIQUE(session_id,event_id), FOREIGN KEY(session_id,event_id) REFERENCES events(session_id,event_id)
 );
+ALTER TABLE desktop_replies ADD COLUMN IF NOT EXISTS attempt_id uuid,
+ ADD COLUMN IF NOT EXISTS failure_reason text;
 CREATE INDEX IF NOT EXISTS desktop_replies_pending ON desktop_replies(session_id,status,created);
 GRANT SELECT,INSERT ON workspace_devices TO tide_copilot;
 GRANT SELECT,INSERT,DELETE,UPDATE ON workspace_invites TO tide_copilot;

@@ -1,0 +1,118 @@
+// Non-production acceptance test. All "Douyin" navigation is intercepted locally.
+import assert from "node:assert/strict";
+import {createRequire} from "node:module";
+import {randomBytes,randomUUID} from "node:crypto";
+import {once} from "node:events";
+import {resolve,extname,sep} from "node:path";
+import {fileURLToPath} from "node:url";
+import {readFile,mkdtemp} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {createServer} from "node:http";
+import {spawn} from "node:child_process";
+import {createInterface} from "node:readline";
+import WebSocket from "ws";
+import {submit,senderStatus} from "./windows/sender.mjs";
+const room="123456";
+assert.match(process.env.TIDE_DB??"",/^tide_[a-z0-9_]+_test$/);
+if(process.argv[2]==="fixture") {
+  const {db,startAuthorized}=await import("../workspace.ts");
+  const {createApp}=await import("../server.ts");
+  const {serve}=await import("./gateway.mjs");
+  const {receiver}=await import("./receiver.mjs");
+  const {EventBus}=await import("../vendor/dyhub/pipeline/eventBus.ts");
+  const dir=await mkdtemp(tmpdir()+"/tide-desk-ui-"), studio=dir+"/studio";
+  const owner=(await db.query("INSERT INTO spaces(digest) VALUES($1) RETURNING id",[randomBytes(32).toString("hex")])).rows[0].id;
+  Object.assign(process.env,{TIDE_SINGLE_STORE:"1",TIDE_COLLECTOR_SOCKET:dir+"/collector",TIDE_HUB_BINDINGS:JSON.stringify([{owner,room,roomId:room}])});
+  const bus=new EventBus(), receiverServer=await receiver(studio,room,randomBytes(32).toString("hex"),bus);
+  await serve(process.env.TIDE_COLLECTOR_SOCKET,new Set([room]),receiverServer,bus);
+  const api=createApp(), root=fileURLToPath(new URL("../../web/out/",import.meta.url));
+  const http=createServer(async(req,res)=>{
+    if(req.url.startsWith("/tide-copilot/api/")){req.url=req.url.slice("/tide-copilot/api".length);api.emit("request",req,res);return;}
+    const url=new URL(req.url,"http://localhost"), file=resolve(root,"."+url.pathname.slice("/tide-copilot".length)+(url.pathname.endsWith("/")?"index.html":""));
+    if(!file.startsWith(resolve(root)+sep)) return res.writeHead(404).end();
+    try{
+      const bytes=await readFile(file);
+      const mime={".html":"text/html; charset=utf-8",".css":"text/css",".js":"text/javascript",".svg":"image/svg+xml",".webp":"image/webp",".woff2":"font/woff2"};
+      res.writeHead(200,{"Content-Type":mime[extname(file)]||"application/octet-stream"}).end(bytes);
+    }catch{res.writeHead(404).end();}
+  });
+  http.listen(0,"127.0.0.1");await once(http,"listening");
+  process.env.TIDE_ORIGIN="http://127.0.0.1:"+http.address().port;
+  await startAuthorized();
+  process.stdout.write(JSON.stringify({base:process.env.TIDE_ORIGIN+"/tide-copilot/",studio,code:receiverServer.issue().code})+"\n");
+  process.stdin.resume();process.stdin.once("end",()=>process.exit(0));
+}else{
+  const req=createRequire(process.env.TIDE_TEST_PLAYWRIGHT);
+  const {chromium}=req("playwright"), binary=(await import(req.resolve("@sparticuz/chromium"))).default;
+  const server=spawn("runuser",["-u","tide_copilot","--","env","TIDE_DB="+process.env.TIDE_DB,"node",process.env.TIDE_TEST_FIXTURE,"fixture"],{stdio:["pipe","pipe","inherit"]});
+  let browser,ws,interval;
+  try{
+    const lines=createInterface({input:server.stdout});
+    const {base,studio,code}=JSON.parse((await once(lines,"line"))[0]);lines.close();
+    browser=await chromium.launch({executablePath:await binary.executablePath(),args:binary.args});
+    const context=await browser.newContext({viewport:{width:1440,height:900},locale:"zh-CN"});
+    await context.route("https://live.douyin.com/**",r=>r.fulfill({contentType:"text/html",body:'<meta charset="utf-8"><div data-e2e="live-chatting"><div contenteditable="true" data-slate-editor="true"><span data-slate-zero-width="n">&#8203;</span></div></div>'}));
+    const chrome=await context.newPage();await chrome.goto("https://live.douyin.com/"+room);
+    await context.addCookies([{name:"sessionid",value:"fixture",url:chrome.url()}]);
+    await chrome.evaluate(()=>{
+      const e=document.querySelector("[contenteditable]"),empty=e.innerHTML;
+      window.sent=[];
+      e.onbeforeinput=ev=>{if(ev.inputType==="insertText"){ev.preventDefault();e.textContent=ev.data;}};
+      e.onkeydown=ev=>{if(ev.key==="Enter"){ev.preventDefault();window.sent.push(e.textContent);e.innerHTML=empty;}};
+    });
+    ws=new WebSocket("ws+unix://"+studio+":/studio",{headers:{authorization:"Pair "+code}});
+    const boot=randomUUID();let run, ticket, dispatchCount=0;
+    const signal=async()=>{
+      const reason=await senderStatus(chrome,room);
+      if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({boot,run,sender:reason==="ready",senderReason:reason,clientVersion:"1.3.0"}));
+    };
+    ws.on("message",async bytes=>{
+      const f=JSON.parse(bytes.toString());
+      if(f.token)ws.send(JSON.stringify({access:"open"}));
+      if(f.ticket)ticket=f.ticket;
+      if(f.command){
+        dispatchCount++;const receipt=await submit(chrome,room,f.command.text,()=>f.run===run);
+        ws.send(JSON.stringify({run,ack:{id:f.command.id,...receipt}}));
+      }else if(Object.hasOwn(f,"run")){
+        run=f.run;if(run)ws.send(JSON.stringify({run,status:"live"}));await signal();
+      }
+    });
+    interval=setInterval(()=>void signal().catch(()=>{}),1000);
+    for(let i=0;i<100 && !(run && ticket);i++)await new Promise(r=>setTimeout(r,100));
+    assert.ok(run && ticket);
+    const desk=await context.newPage(),errors=[];desk.on("pageerror",e=>errors.push(e.message));
+    desk.setDefaultTimeout(11000);
+    await desk.goto(base+"#device="+ticket);
+    await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
+    assert.equal(new URL(desk.url()).hash,"");
+    await desk.getByRole("group",{name:"公屏发送，可发送"}).waitFor();
+    await desk.getByRole("group",{name:"本机麦克风，未启用"}).waitFor();
+    await desk.getByRole("group",{name:"语音识别，未启用"}).waitFor();
+    ws.send(JSON.stringify({run,event:{type:"chat",id:"ui-case",roomId:room,ts:Date.now(),user:{nickname:"验收观众"},data:{content:"门店地址在哪里"}}}));
+    const chat=desk.locator(".message").filter({hasText:"门店地址在哪里"}).first();await chat.click();
+    const box=desk.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
+    assert.equal(await box.inputValue(),(await desk.locator(".prompt blockquote").first().innerText()).trim());
+    await box.fill("长".repeat(81));assert.ok(await send.isDisabled());
+    await box.fill("欢迎来荣山寮。");await send.click();
+    await desk.getByText(/手动回复.*已在抖音页面提交/).waitFor();
+    assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);assert.equal(dispatchCount,1);
+    await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
+    const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
+    await draft.getByRole("tooltip").waitFor();
+    await desk.getByRole("button",{name:"直播间管理",exact:true}).last().click();
+    await desk.getByRole("heading",{name:"商家直播间",exact:true}).waitFor();
+    assert.equal(await desk.getByText("共享商家工作台",{exact:true}).count(),0);
+    assert.equal(await desk.getByText("数据来源",{exact:true}).count(),0);
+    for(const width of [1280,1920]){
+      await desk.setViewportSize({width,height:900});
+      assert.ok(await desk.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    }
+    if(process.env.TIDE_TEST_SCREENSHOT){
+      await desk.setViewportSize({width:1440,height:900});await draft.hover();await draft.getByRole("tooltip").waitFor();
+      await desk.screenshot({path:process.env.TIDE_TEST_SCREENSHOT});
+    }
+    await desk.reload();await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log("PASS authenticated single-store PC UI → real API → PG → private WS → Chromium Slate Enter → UI receipt; draft tooltip, length, idle audio, reload, widths 1280/1920");
+  }finally{clearInterval(interval);ws?.terminate();await browser?.close();server.stdin.end();}
+}

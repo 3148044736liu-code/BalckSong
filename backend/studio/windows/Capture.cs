@@ -11,7 +11,7 @@ using System.Threading;
 
 [assembly:AssemblyTitle("潮汐采集助手")]
 [assembly:AssemblyProduct("潮汐副播")]
-[assembly:AssemblyVersion("1.2.0.0")]
+[assembly:AssemblyVersion("1.3.0.0")]
 
 class Capture : Form {
     readonly Color sea = Color.FromArgb(19,103,218);
@@ -65,6 +65,7 @@ class Capture : Form {
         Caption("潮汐副播",28,16,210,28,11,sea,true);
         Caption("直播采集助手",26,45,265,42,20,ink,true);
         ActionButton("打开工作台  ↗",356,34,136,false,delegate {
+            if(worker!=null){WriteLine("access open");return;}
             try{Process.Start("https://himice.net/tide-copilot/");}catch{hint.Text="请在浏览器打开 himice.net/tide-copilot/";}
         });
         Caption("工作台配对码",28,106,400,26,10,gray);
@@ -83,8 +84,8 @@ class Capture : Form {
         ActionButton("主播录音与播后复盘  ↗",28,432,260,false,delegate {
             try{Process.Start("https://himice.net/tide-copilot/#postlive");}catch{hint.Text="请打开工作台，点击全程录音；结束本场后查看复盘。";}
         });
-        Caption("沿用本场弹幕，录音需主动开启",300,428,196,47,9,gray);
-        ActionButton("登录副播账号",278,376,214,false,delegate { if(worker==null){state.Text="请先连接工作台";return;} WriteLine("sender");hint.Text="在单独打开的 Chrome 窗口登录非开播账号，保持该窗口在本直播间。"; });
+        ActionButton("复制工作台登录链接",294,432,198,false,delegate {if(worker!=null)WriteLine("access copy");else hint.Text="请先连接采集助手。";});
+        ActionButton("登录副播账号",278,376,214,false,delegate { if(worker==null){state.Text="请先连接工作台";return;} WriteLine("sender");hint.Text="在采集直播间的 Chrome 窗口登录非开播账号，收弹幕和回复都使用此窗口。"; });
         Shown+=(s,e)=>{if(Stored().Length>0)Toggle(this,EventArgs.Empty);};
     }
     string FindChrome(){
@@ -162,6 +163,16 @@ class Capture : Form {
         catch(InvalidOperationException){}
     }
     void UpdateState(string line){
+        if(Regex.IsMatch(line,@"^access (?:open|copy) [a-f0-9]{48}$")){
+            var fields=line.Split(' ');
+            var url="https://himice.net/tide-copilot/#device="+fields[2];
+            try {
+                if(fields[1]=="open")Process.Start(url);
+                else {Clipboard.SetText(url);hint.Text="登录链接已复制。在商家的另一台电脑打开，5 分钟内有效，限用一次。";}
+            } catch {hint.Text="无法打开或复制登录链接，请重试。";} return;
+        }
+        if(line=="access-offline"){hint.Text="助手尚未连接商家后台，请等待重连。";return;}
+        if(line=="waiting-room"){hint.Text="工作台开启本场后会打开直播间。";return;}
         if(Regex.IsMatch(line,@"^credential \d{1,24} [a-f0-9]{64}$")){
             try {SaveCredential("resume "+line.Substring(11));}catch{hint.Text="无法记住此设备，下次需要重新配对。";} return;
         }

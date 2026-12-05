@@ -547,7 +547,7 @@ export function Live({
                   !session.ended &&
                   selected !== null &&
                   w.messages[selected]?.source === "dyhub" && (
-                    <DesktopReply
+                    <DesktopReply suggestion={short && record?.brief ? record.brief : question[4]}
                       key={w.messages[selected].event_id}
                       w={w}
                       event={w.messages[selected]}

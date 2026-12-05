@@ -18,6 +18,30 @@ export function remember(file, room, digest) {
   );
   renameSync(file + ".new", file);
 }
+const reasons = new Set([
+  "ready",
+  "window_closed",
+  "wrong_room",
+  "login_required",
+  "editor_missing",
+  "draft_present",
+  "waiting_room",
+  "room_changed",
+  "sender_busy",
+  "invalid_text",
+  "focus_lost",
+  "text_limited",
+  "input_mismatch",
+  "editor_unavailable",
+  "receipt_missing",
+  "device_offline",
+  "device_stale",
+  "sender_unready",
+  "legacy",
+]);
+export function safeReason(value) {
+  return reasons.has(value) ? value : null;
+}
 export const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export function validText(text) {
   return (

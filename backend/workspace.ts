@@ -5,7 +5,7 @@ import {
   queueAutomatic,
 } from "./desktop.ts";
 let desktop:
-  | { roomId: string; boot: string; run: string | null; sender: boolean }
+  | { roomId: string; boot: string; run: string | null; sender: boolean; connected?:boolean; seenAt?:number; roomStatus?:string; reason?:string; version?:string }
   | undefined;
 let deviceSeen = 0;
 import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
@@ -19,7 +19,7 @@ import {
 } from "./agent.ts";
 import { forecast, village, villageVersion } from "./local-guide.ts";
 import { pairDesktop, source } from "./collector.ts";
-import { bindings } from "./bindings.ts";
+import { bindings, singleStore } from "./bindings.ts";
 import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
@@ -40,6 +40,10 @@ db.on("error", () =>
 );
 type Body = Record<string, unknown>;
 class Invalid extends Error {}
+class Denied extends Invalid {}
+function lockedDesk(){
+  return { access:"locked", singleStore:true, workspace:"",configured:null,plan:null,view:null,items:[],sessions:[],events:[] };
+}
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Invalid(message);
 }
@@ -63,6 +67,12 @@ function room(input: unknown) {
     "请输入纯数字直播间号",
   );
   return digits;
+}
+function publicConnection(owner:string){
+  const matched=desktop && desktop.roomId===bindings().get(owner)?.room && Date.now()-deviceSeen<8000 ? desktop : null;
+  return { connected:!!matched?.connected, roomStatus:matched?.roomStatus??"idle",
+    sender:!!matched?.sender, reason:matched?.reason??"device_offline", version:matched?.version??null,
+    seenAt:matched?.seenAt??null };
 }
 function authorized(owner: string, code: string) {
   return bindings().get(owner)?.room === code;
@@ -602,7 +612,7 @@ async function mutate(
         "请选择本场真实弹幕",
       );
       await c.query(
-        "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,created=clock_timestamp(),updated=clock_timestamp() WHERE desktop_replies.status IN ('failed','expired','cancelled')",
+        "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,created=clock_timestamp(),updated=clock_timestamp(),failure_reason=NULL,attempt_id=NULL WHERE desktop_replies.status IN ('failed','expired','cancelled')",
         [s.id, id, text],
       );
       return;
@@ -847,7 +857,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     );
     events = (
       await c.query(
-        `SELECT recent.*,r.status AS delivery,r.mode AS delivery_mode FROM (SELECT event_id,kind,source,occurred,received,answered,payload,seq
+        `SELECT recent.*,r.status AS delivery,r.mode AS delivery_mode,r.failure_reason AS delivery_reason FROM (SELECT event_id,kind,source,occurred,received,answered,payload,seq
   FROM events WHERE session_id=$1 ORDER BY seq DESC LIMIT 500) AS recent LEFT JOIN desktop_replies r ON r.session_id=$1 AND r.event_id=recent.event_id ORDER BY seq`,
         [current],
       )
@@ -981,8 +991,10 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     policyVersion,
     villageVersion,
     workspace: owner,
+    access:"merchant",singleStore:process.env.TIDE_SINGLE_STORE==="1",
+    connection: allowed ? publicConnection(owner) : null,
     liveASR:options.ai && allowed,
-    liveSpeech: current && options.ai ? (await c.query("SELECT t.text,t.start_ms,t.end_ms,r.asr_live_state AS state FROM post_recordings r LEFT JOIN LATERAL (SELECT text,start_ms,end_ms FROM post_segments WHERE recording_id=r.id AND asr_revision='volc-live-v1' ORDER BY end_ms DESC LIMIT 1) t ON true WHERE r.owner=$1 AND r.session_id=$2 AND r.clock->>'liveASR'='true' ORDER BY r.created_at DESC LIMIT 1",[owner,current])).rows[0] : undefined,
+    liveSpeech: current && options.ai ? (await c.query("SELECT t.text,t.start_ms,t.end_ms,r.state AS recording_state,r.asr_live_state AS state FROM post_recordings r LEFT JOIN LATERAL (SELECT text,start_ms,end_ms FROM post_segments WHERE recording_id=r.id AND asr_revision='volc-live-v1' ORDER BY end_ms DESC LIMIT 1) t ON true WHERE r.owner=$1 AND r.session_id=$2 AND r.clock->>'liveASR'='true' ORDER BY r.created_at DESC LIMIT 1",[owner,current])).rows[0] : undefined,
     senderReady:
       !!desktop?.sender &&
       desktop.roomId === bindings().get(owner)?.room &&
@@ -1037,14 +1049,24 @@ export async function workspace(
       /(?:^|; *)tide_space=([a-f0-9]{64})(?:;|$)/,
     )?.[1];
     check(
-      key || b.action === "open" || b.action === "joinWorkspace",
+      key || b.action === "open" || b.action === "joinWorkspace" || b.action === "desktopLogin",
       "请重新加载工作区",
     );
     const token =
-      (b.action === "joinWorkspace" ? undefined : key) ??
+      (["joinWorkspace","desktopLogin"].includes(String(b.action)) ? undefined : key) ??
       randomBytes(32).toString("hex");
     const digest = createHash("sha256").update(token).digest("hex");
     const result = await transaction(async (c) => {
+      const exclusive=process.env.TIDE_SINGLE_STORE==="1";
+      const merchant=singleStore();
+      if(b.action==="desktopLogin"){
+        const ticket=field(b.code,48);
+        check(merchant && /^[0-9a-f]{48}$/.test(ticket),"登录链接无效");
+        const receipt=await deviceRequest("/desktop-login/"+merchant.room,{code:ticket});
+        check(receipt?.ok===true,"登录链接已使用或过期，请在采集助手重新打开工作台");
+        await c.query("INSERT INTO workspace_devices(owner,digest) VALUES($1,$2)",[merchant.owner,digest]);
+        return {data:{joined:true}};
+      }
       if (b.action === "joinWorkspace") {
         const code = field(b.code, 24);
         check(/^[a-f0-9]{24}$/.test(code), "加入码格式错误");
@@ -1054,19 +1076,28 @@ export async function workspace(
             [createHash("sha256").update(code).digest("hex")],
           )
         ).rows[0];
-        check(invite && bindings().has(invite.owner), "加入码无效或已使用");
+        check(invite && bindings().has(invite.owner) && (!exclusive || merchant?.owner===invite.owner), "加入码无效或已使用");
         await c.query(
           "INSERT INTO workspace_devices(owner,digest) VALUES($1,$2)",
           [invite.owner, digest],
         );
         return { data: { joined: true } };
       }
+      if(exclusive && !key && b.action==="open") return {data:lockedDesk()};
       if (!key)
         await c.query("INSERT INTO spaces(digest) VALUES($1)", [digest]);
       const space = (await c.query(ownerByDigest + " FOR UPDATE", [digest]))
         .rows[0];
+      if(exclusive && (!merchant || space?.id!==merchant.owner)){
+        if(b.action==="open" || b.action==="read") return {data:lockedDesk()};
+        throw new Denied("请先登录本商家后台");
+      }
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
+      if(b.action==="connectionStatus"){
+        const connection=publicConnection(owner);
+        return {data:{connection,senderReady:connection.sender}};
+      }
       if (b.action === "report") {
         const id = uuid(b.session);
         const archive = await c.query(
@@ -1108,7 +1139,7 @@ export async function workspace(
         await mutate(c, owner, b, replay);
       return { data: await snapshot(c, owner, b) };
     });
-    if (!key || b.action === "joinWorkspace")
+    if ((!key && process.env.TIDE_SINGLE_STORE!=="1") || b.action === "joinWorkspace" || b.action==="desktopLogin")
       res.setHeader(
         "Set-Cookie",
         "tide_space=" +
@@ -1131,7 +1162,7 @@ export async function workspace(
     const userError = e instanceof Invalid || e instanceof SyntaxError;
     if (!userError) console.error("workspace: database operation failed");
     res
-      .writeHead(userError ? 400 : 503, { "Content-Type": "application/json" })
+      .writeHead(e instanceof Denied ? 403 : userError ? 400 : 503, { "Content-Type": "application/json" })
       .end(
         JSON.stringify({
           error:
@@ -1147,7 +1178,7 @@ export async function workspace(
 export async function databaseReady() {
   try {
     await db.query(
-      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_replies,desktop_replies.status,workspace_devices.digest FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices LIMIT 0",
+      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_replies,desktop_replies.failure_reason,workspace_devices.digest FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices LIMIT 0",
     );
     return true;
   } catch {
@@ -1164,6 +1195,7 @@ export async function startAuthorized() {
   async function tickDesktop() {
     try {
       desktop = (await deviceRequest("/readyz"))?.device;
+      if(desktop && process.env.TIDE_SINGLE_STORE==="1" && !desktop.version) {desktop.sender=false; if(desktop.connected) desktop.reason="legacy";}
       deviceSeen = Date.now();
       const bind = [...approved.values()].find(
         (b) => b.room === desktop?.roomId,
@@ -1214,7 +1246,7 @@ export async function startAuthorized() {
           const job = await transaction((c) => claim(c, s));
           if (!job) return;
           const result = await deviceRequest("/reply/" + s.room, {
-            id: job.id,
+            id: job.attempt_id,
             text: job.body,
             run,
           });
@@ -1224,8 +1256,8 @@ export async function startAuthorized() {
             ? result.state
             : "unknown";
           await db.query(
-            "UPDATE desktop_replies SET status=$2,updated=now() WHERE id=$1 AND status='inflight'",
-            [job.id, state],
+            "UPDATE desktop_replies SET status=$2,failure_reason=$3,updated=now() WHERE id=$1 AND attempt_id=$4 AND status='inflight'",
+            [job.id,state,result?.reason ?? (state==="unknown"?"receipt_missing":null),job.attempt_id],
           );
         } catch {
           console.error("desktop: dispatch interrupted");

@@ -1,4 +1,10 @@
-import { remembered, remember, uuid, validText } from "./device.mjs";
+import {
+  remembered,
+  remember,
+  safeReason,
+  uuid,
+  validText,
+} from "./device.mjs";
 import { displayUser } from "./display-user.mjs";
 import {
   createHash,
@@ -22,6 +28,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
   });
   let source;
   let ticket;
+  let login;
   let desktop = remembered(deviceFile, roomId);
   let pending;
   const hash = (value) => createHash("sha256").update(value).digest();
@@ -73,6 +80,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
       const previous = source;
       ws.desktop = Boolean(pairing || resume);
       if (pairing) {
+        login = undefined;
         ticket = undefined;
         const token = randomBytes(32).toString("hex");
         const next = { digest: hash(token) };
@@ -125,7 +133,16 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
           }
           return;
         }
+        if (ws.desktop && ["open", "copy"].includes(frame?.access)) {
+          const ticket = randomBytes(24).toString("hex");
+          login = { digest: hash(ticket), expires: Date.now() + 300000 };
+          ws.send(JSON.stringify({ access: frame.access, ticket }));
+          return;
+        }
         if (ws.desktop && uuid.test(frame?.boot)) {
+          ws.lastCapability = received;
+          ws.version = frame.clientVersion === "1.3.0" ? "1.3.0" : null;
+          ws.reason = safeReason(frame.senderReason);
           ws.boot = frame.boot;
           ws.sender =
             frame.sender === true && current && frame.run === current.id
@@ -140,7 +157,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
           pending.id === frame.ack.id &&
           ["submitted", "failed", "unknown"].includes(frame.ack.state)
         ) {
-          pending.finish(frame.ack.state);
+          pending.finish(frame.ack.state, safeReason(frame.ack.reason));
           return;
         }
         if (
@@ -211,30 +228,64 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
   await once(server, "listening");
   return {
     issue,
-    device: () => ({
-      roomId,
-      boot: source?.boot ?? null,
-      run: current?.id ?? null,
-      sender: Boolean(
-        current && current.status === "live" && source?.sender === current.id,
-      ),
-    }),
-    reply(id, run, text) {
+    redeem(code) {
       if (
-        !uuid.test(id) ||
-        !current ||
-        run !== current.id ||
-        !this.device().sender ||
-        !validText(text) ||
-        pending ||
-        source?.readyState !== WebSocket.OPEN
+        !/^[a-f0-9]{48}$/.test(code) ||
+        !login ||
+        login.expires <= Date.now() ||
+        !timingSafeEqual(login.digest, hash(code))
       )
-        return "failed";
+        return false;
+      login = undefined;
+      return true;
+    },
+    device() {
+      const connected = Boolean(
+        source?.desktop && source.readyState === WebSocket.OPEN,
+      );
+      const seenAt = source?.lastCapability || null;
+      const fresh = connected && seenAt && Date.now() - seenAt < 8500;
+      return {
+        roomId,
+        boot: source?.boot ?? null,
+        run: current?.id ?? null,
+        connected,
+        seenAt,
+        roomStatus: current?.status ?? "idle",
+        version: source?.version ?? null,
+        reason: !connected
+          ? "device_offline"
+          : !fresh
+            ? "device_stale"
+            : (source.reason ?? (source.sender ? "ready" : "legacy")),
+        sender: Boolean(
+          fresh &&
+          current?.status === "live" &&
+          current &&
+          source.sender === current.id,
+        ),
+      };
+    },
+    reply(id, run, text) {
+      if (!uuid.test(id) || !validText(text))
+        return { state: "failed", reason: "invalid_text" };
+      if (!current || run !== current.id)
+        return { state: "failed", reason: "room_changed" };
+      if (pending) return { state: "failed", reason: "sender_busy" };
+      const state = this.device();
+      if (!state.sender)
+        return {
+          state: "failed",
+          reason: state.reason === "ready" ? "sender_unready" : state.reason,
+        };
       return new Promise((resolve) => {
-        const finish = (state) => {
+        const finish = (
+          state,
+          reason = state === "unknown" ? "receipt_missing" : null,
+        ) => {
           clearTimeout(timer);
           pending = undefined;
-          resolve(state);
+          resolve({ state, reason });
         };
         const timer = setTimeout(() => finish("unknown"), 8000);
         pending = { id, finish };

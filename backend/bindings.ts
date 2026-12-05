@@ -7,6 +7,11 @@ function validRoom(value: unknown) {
   );
 }
 
+export function singleStore(){
+  const approved=bindings();
+  return approved.size===1 ? approved.values().next().value : undefined;
+}
+
 // Only the service operator may supply approved room mappings.
 export function bindings(env = process.env): Map<string, Binding> {
   const { TIDE_OWNER, TIDE_ROOM, TIDE_DYHUB_ROOM, TIDE_HUB_BINDINGS } = env;

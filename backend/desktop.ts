@@ -152,10 +152,11 @@ export async function claim(c: PoolClient, s: any) {
       return null;
     }
   }
-  await c.query(
-    "UPDATE desktop_replies SET status='inflight',updated=now() WHERE id=$1",
+  const claimed = await c.query(
+    "UPDATE desktop_replies SET status='inflight',attempt_id=gen_random_uuid(),failure_reason=NULL,updated=now() WHERE id=$1 RETURNING attempt_id",
     [next.id],
   );
+  next.attempt_id = claimed.rows[0].attempt_id;
   return next;
 }
 export const ownerByDigest =

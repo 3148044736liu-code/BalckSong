@@ -1,3 +1,5 @@
+import { ConnectionStrip } from "./connection-strip";
+import type {Connection} from "@/lib/workspace";
 import { appPath } from "@/lib/app-path";
 import { useEffect, useRef, useState } from "react";
 import { RiMicLine, RiStopCircleLine, RiVolumeUpLine } from "@remixicon/react";
@@ -19,10 +21,10 @@ import {
 
 export function ContinuousRecorder({
   session,
-  workspace, liveASR, speech,
+  workspace, liveASR, speech, deviceStatus, refreshFailed,
 }: {
   session?: Session;
-  workspace: string;liveASR:boolean;speech?:{text?:string;state?:string};
+  workspace: string;liveASR:boolean;speech?:{text?:string;state?:string;recording_state?:string};deviceStatus?:Connection|null;refreshFailed:boolean;
 }) {
   const [setupExpanded, setSetupExpanded] = useState(false);
   const [state, setState] = useState("idle"),
@@ -428,8 +430,21 @@ export function ContinuousRecorder({
     },
     [],
   );
+  const usingMic=source==="microphone";
+  const micActive=usingMic && state==="recording" && runtime.current?.stream.getAudioTracks().some(t=>t.readyState==="live" && t.enabled && !t.muted);
+  const micProblem=usingMic && (error || (state==="recording" && (!micActive || silent)));
+  const asrOpen=speech?.recording_state==="recording";
+  const asrProblem=asrOpen && ["auth_error","retrying"].includes(speech?.state??"");
+  const asrActive=asrOpen && ["streaming","waiting"].includes(speech?.state??"");
   const idleSetup = !session && state === "idle" && !pending && !error;
-  return (
+  return (<>
+    <ConnectionStrip device={deviceStatus} refreshFailed={refreshFailed}
+     mic={micProblem ? {tone:"warn",state:"需检查",detail:error||"录音中断或持续静音，请检查本机输入设备。"} :
+       micActive?{tone:"good",state:"录音中",detail:"当前浏览器已获得麦克风音轨并正在录音。"} :
+       {tone:"idle",state:"未启用",detail:"此状态只代表本机麦克风。录制标签页或系统声音时，麦克风保持关闭。"}}
+     asr={asrProblem?{tone:"warn",state:"中断",detail:"实时转写暂时中断，请检查录音设置和转写服务。"}:
+       asrActive && !refreshFailed?{tone:"good",state:"转写中",detail:"服务器已处理本场录音的实时转写任务。"}:
+       {tone:"idle",state:asrOpen?"待确认":"未启用",detail:asrOpen?"等待服务上报转写状态。":"开始本场录音且启用实时转写后显示运行状态。"}}/>
     <section
       data-idle={idleSetup}
       id="postlive-recorder"
@@ -592,6 +607,6 @@ export function ContinuousRecorder({
         </p>
       )}
       </div>
-    </section>
+    </section></>
   );
 }

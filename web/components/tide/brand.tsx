@@ -59,7 +59,7 @@ export function BrandEntry({ children }: { children: ReactNode }) {
     let seen = false;
     try { seen = sessionStorage.getItem(admissionKey) === "1"; } catch {}
     const openForecast = new URLSearchParams(window.location.search).get("view") === "forecast";
-    setState(seen || openForecast || window.location.hash === "#postlive" ? "workspace" : "welcome");
+    setState(seen || openForecast || window.location.hash.startsWith("#device=") || window.location.hash === "#postlive" ? "workspace" : "welcome");
     const media = matchMedia("(prefers-color-scheme: dark)");
     const synchronize = () => {
       if (document.documentElement.dataset.appearance === "system")
