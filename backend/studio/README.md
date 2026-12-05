@@ -48,6 +48,17 @@ Windows x64 商家端使用 windows/Capture.cs 启动内置 Node 子进程 captu
 
 ### 打包和测试
 
-在 Windows x64、.NET Framework 4 和 Node 22.15.0 x64 上执行 `python windows/build.py <访客采集构建目录> <Node同版本LICENSE> TideCapture-1.0.0-win-x64.zip`。输入为独立审核的 0.3.1 访客构建，需含 checkPlayback 修订、dist、LICENSE 和 node_modules。依赖 playwright-core、protobufjs、long、pako 和 ws。仅提取接收所需模块，随包附带开源声明。禁止打包本地配置、身份凭据或调试日志。当前包未进行代码签名。
+在 Windows x64 安装 Python 3、.NET Framework 4 系列编译器和 Node 22.15.0 x64。在仓库根目录打开 PowerShell，执行以下命令。输出保存在系统临时目录。
+
+```powershell
+cd backend/studio/windows
+npm ci --ignore-scripts --no-audit --no-fund
+curl.exe -fsSL https://raw.githubusercontent.com/nodejs/node/v22.15.0/LICENSE -o "$env:TEMP/tide-node-22.15.0-LICENSE"
+python build.py "$env:TEMP/tide-node-22.15.0-LICENSE" "$env:TEMP/TideCapture-1.0.0-win-x64.zip"
+```
+
+默认从仓库的 `backend/vendor/dyhub` 编译接收模块。沿用 MIT 0.3.1 的消息解析、去重和标准化，访客会话增加播放状态检查、断线重试和清理逻辑，仅保留接收路径。旧构建环境仍可在许可文件参数前传入单独审核过的采集构建目录。
+
+依赖 playwright-core、protobufjs、long、pako 和 ws。仅提取接收所需模块，随包附带开源声明。禁止打包本地配置、身份凭据或调试日志。当前包未进行代码签名。
 
 隔离测试覆盖一次性码失效、重复使用、设备替换、重连、工作区鉴权、昵称透传、刷新回显和关闭释放。Windows 端用本地模拟服务和真实 Chrome 验证二进制消息、重复推送和重连。新包真实开播和长时间运行待商家验证。

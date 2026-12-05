@@ -10,10 +10,13 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 src = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
-parser.add_argument("collector", type=Path)
+parser.add_argument("collector", type=Path, nargs="?", help="Optional legacy collector build")
 parser.add_argument("node_license", type=Path)
 parser.add_argument("output", type=Path)
 args = parser.parse_args()
+vendor = src.parents[1] / "vendor" / "dyhub"
+runtime = args.collector or src
+license_root = args.collector or vendor
 node = Path(shutil.which("node.exe"))
 if subprocess.check_output([node, "-p", "process.version+' '+process.arch"],text=True).strip() != 'v22.15.0 x64':
     raise ValueError("Expected the licensed Node v22.15.0 x64 distribution")
@@ -29,27 +32,30 @@ with tempfile.TemporaryDirectory() as temp:
     shutil.copy(src.parent/"display-user.mjs",app)
     (app/"package.json").write_text('{"type":"module"}')
     notices = ["Tide Capture 1.0.0 - Third-party notices","DyHub 0.3.1 (modified browser receiver)",
-               (args.collector/"LICENSE").read_text(encoding="utf8"), "Node.js 22.15.0",args.node_license.read_text(encoding="utf8")]
+               (license_root/"LICENSE").read_text(encoding="utf8"), "Node.js 22.15.0",args.node_license.read_text(encoding="utf8")]
     for module in ["playwright-core","ws","pako","protobufjs","long"]:
-        folder = args.collector/"node_modules"/module
+        folder = runtime/"node_modules"/module
         meta = json.loads((folder/"package.json").read_text(encoding="utf8"))
         if meta["license"] not in ("Apache-2.0","MIT","BSD-3-Clause","(MIT AND Zlib)"):
             raise ValueError("Review license of "+module)
         notices.extend([module+" "+meta["version"],(folder/"LICENSE").read_text(encoding="utf8")])
         shutil.copytree(folder,app/"node_modules"/module)
     (root/"开源声明.txt").write_text("\n\n".join(notices),encoding="utf-8-sig")
-    for name in ["collector/liveSession","collector/roomMeta","proto/douyin.proto","pipeline/normalizer","pipeline/dedupe"]:
-        path=Path("dist")/(name+".js")
-        code=(args.collector/path).read_text(encoding="utf8")
-        if name=="collector/liveSession":
-            code=code[:code.index("const CHAT_INPUT")]+code[code.index("export class LiveSession"):]
-            code=code[:code.index("    sendChat(text)")] +code[code.index("    async stop()"):]
-            if "checkPlayback()" not in code:
-                raise ValueError("Guest playback patch missing")
-        if name=="collector/roomMeta":
-            code=code[code.index("export function parseRoomStatus"):code.index("let jar =")]
-        (app/path).parent.mkdir(exist_ok=True,parents=True)
-        (app/path).write_text(code,encoding="utf8")
+    if args.collector is None:
+        subprocess.run([node, src/"compile-receiver.mjs", app/"dist"], check=True)
+    else:
+        for name in ["collector/liveSession","collector/roomMeta","proto/douyin.proto","pipeline/normalizer","pipeline/dedupe"]:
+            path=Path("dist")/(name+".js")
+            code=(args.collector/path).read_text(encoding="utf8")
+            if name=="collector/liveSession":
+                code=code[:code.index("const CHAT_INPUT")]+code[code.index("export class LiveSession"):]
+                code=code[:code.index("    sendChat(text)")] +code[code.index("    async stop()"):]
+                if "checkPlayback()" not in code:
+                    raise ValueError("Guest playback patch missing")
+            if name=="collector/roomMeta":
+                code=code[code.index("export function parseRoomStatus"):code.index("let jar =")]
+            (app/path).parent.mkdir(exist_ok=True,parents=True)
+            (app/path).write_text(code,encoding="utf8")
     subprocess.run([node,"--check",app/"capture.mjs"],check=True)
     with ZipFile(args.output,"w",ZIP_DEFLATED,compresslevel=6) as archive:
         for path in root.rglob("*"):
