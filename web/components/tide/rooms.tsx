@@ -104,34 +104,61 @@ function DesktopPair({ room }: { room?: string }) {
   );
 }
 
+type Connection = { room: string; mode: string };
+const sources = { manual: "窗口识别", dyhub: "潮汐采集助手", demo: "模拟验收" } as const;
+
+function readConnection(key: string, bound: string | null): Connection {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const value = JSON.parse(raw);
+      if (typeof value.room === "string" && roomNumber(value.room) &&
+          (value.mode === "manual" || value.mode === "dyhub"))
+        return { room: roomNumber(value.room), mode: value.mode };
+    }
+  } catch {}
+  return { room: bound ?? "", mode: bound ? "dyhub" : "manual" };
+}
+
 export function Rooms({
-  w,
-  enter,
-  library,
-  review,
-  prepared,
+  w, enter, review, prepared, settings, configure, home,
 }: {
   w: Workspace;
   enter: () => void;
-  library: () => void;
   review: (id: string) => void;
   prepared?: { room: string; title: string };
+  settings: boolean;
+  configure: () => void;
+  home: () => void;
 }) {
   const { act, busy, data, active, session, probe } = w;
-  const [input, setRoom] = useState(prepared?.room);
-  const room = input ?? data.configured ?? "";
-  const [selection, setMode] = useState("");
+  const storageKey = appPath("/connection/") + data.workspace + "/" + (data.configured ?? "");
+  const [saved, save] = useState<Connection>(() => {
+    const previous = readConnection(storageKey, data.configured);
+    if (!prepared || prepared.room === previous.room) return previous;
+    return { room: prepared.room, mode: prepared.room === data.configured ? "dyhub" : "manual" };
+  });
+  const [input, setRoom] = useState(saved.room);
+  const [selection, setMode] = useState(saved.mode);
   const [title, setTitle] = useState(prepared?.title ?? "荣山寮直播");
   const [show, setShow] = useState(false);
   const latest = data.sessions.find((s) => s.ended);
-  const code = roomNumber(room);
-  const bound =
-    probe?.room === code ? probe.authorized : data.configured === code;
+  const code = roomNumber(input);
+  const bound = probe?.room === code ? probe.authorized : !!code && data.configured === code;
+  const mode = selection || (bound ? "dyhub" : "manual");
+  const chosen = mode === "dyhub" && !bound ? "manual" : mode;
   const valid = Boolean(data.workspace && code && /[1-9]/.test(code));
-  const mode =
-    selection === "dyhub" && !bound
-      ? "manual"
-      : selection || (bound ? "dyhub" : "manual");
+
+  function saveSettings() {
+    if (!valid) return;
+    const connection = { room: code, mode: chosen };
+    save(connection);
+    // A test source is an explicit choice for this visit only.
+    if (chosen !== "demo") {
+      try { localStorage.setItem(storageKey, JSON.stringify(connection)); } catch {}
+    }
+    home();
+  }
   async function open(id: string, historical: boolean) {
     if (await act("read", { view: id })) {
       setShow(historical);
@@ -140,178 +167,124 @@ export function Rooms({
   }
   return (
     <>
-      <div className="heading">
-        <h1>直播间管理</h1>
-        <span>最近 {data.sessions.length} 场</span>
-        <Button variant="secondary" className="ml-auto" onClick={library}>
-          商家知识库
-        </Button>
+      <div hidden={!settings}>
+        <div className="heading"><h1>直播间设置</h1></div>
+        <div className="manager">
+          <section className="panel">
+            <h2><RiLiveLine />直播间接入</h2>
+            <form className="stack" onSubmit={event => { event.preventDefault(); saveSettings(); }}>
+              <label htmlFor="room-address">抖音直播间号</label>
+              <div className="row">
+                <input id="room-address" required maxLength={2048} value={input}
+                  placeholder="直播间号或抖音直播链接"
+                  onChange={event => { setRoom(event.target.value); setMode(""); }} />
+                <Button type="button" variant="secondary" disabled={busy || !valid}
+                  onClick={() => act("probe", { room: code })}>检查接入</Button>
+              </div>
+              {valid && <div className="notice" role="status">
+                {bound ? "此工作区已绑定采集助手。" : "尚未绑定采集助手，可使用窗口识别或加入商家工作台。"}{" "}
+                <a target="_blank" rel="noreferrer" href={"https://live.douyin.com/" + code}>打开抖音房间 ↗</a>
+              </div>}
+              <label>数据来源
+                <select value={chosen} onChange={event => setMode(event.target.value)}>
+                  <option value="manual">窗口识别</option>
+                  <option value="dyhub" disabled={!bound}>潮汐采集助手{!bound && "（未绑定）"}</option>
+                  <option value="demo">模拟验收</option>
+                </select>
+              </label>
+              <small>{chosen === "demo" ? "手动开始后会在工作区保存一场标记为模拟验收的记录。" :
+                chosen === "manual" ? "开始记录后，可从本机直播窗口识别弹幕。" :
+                "请保持已配对的 Windows 采集助手运行。"}</small>
+              <Button type="submit" disabled={!valid || busy}>保存并返回工作台</Button>
+            </form>
+          </section>
+          <div className="stack">
+            <DesktopPair key={data.configured} room={data.configured ?? undefined} />
+            <ShareWorkspace bound={!!data.configured} />
+          </div>
+        </div>
+        <p className="footnote">
+          工作区 ID <code>{data.workspace}</code> ·
+          数据保存在服务器，当前浏览器凭证有效期 30
+          天。清除站点数据后将失去访问权限。
+        </p>
       </div>
-      <div className="manager">
-        <div className="stack">
-          {" "}
+      <div hidden={settings}>
+        <div className="heading">
+          <h1>直播工作台</h1>
+          {data.workspace && <span>最近 {data.sessions.length} 场</span>}
+        </div>
+        <div className="manager">
+          <section className="panel">
+            <h2><RiLiveLine />{active ? "当前场次" : "新建场次"}</h2>
+            {active ? <div className="stack">
+              <h3>{active.title}</h3>
+              <p>房间号 {active.room} · {modes[active.mode]}</p>
+              <p>{date(active.started)} 开始 · {active.chats} 条弹幕</p>
+              <Button disabled={busy} onClick={() => open(active.id, false)}>继续本场</Button>
+            </div> : <form className="stack" onSubmit={async event => {
+              event.preventDefault();
+              if (saved.room && await act("start", { room: saved.room, mode: saved.mode, title })) {
+                setShow(false);
+                enter();
+              }
+            }}>
+              <p>{saved.room ? "房间 " + saved.room + " · " + sources[saved.mode as keyof typeof sources] :
+                "先设置直播间号和数据来源，再开始记录。"}</p>
+              <label>场次名称<input required maxLength={80} value={title} onChange={e => setTitle(e.target.value)} /></label>
+              {saved.room
+                ? <Button type="submit" disabled={busy || !data.workspace} trailingIcon={RiArrowRightLine}>
+                    {saved.mode === "dyhub" ? "连接直播间" : saved.mode === "demo" ? "开始模拟记录" : "开始记录"}
+                  </Button>
+                : <Button type="button" onClick={configure}>设置直播间</Button>}
+            </form>}
+          </section>
           <section className="panel">
             <h2>
-              <RiLiveLine />
-              {active ? "当前场次" : "新建场次"}
-            </h2>
-            {active ? (
-              <div className="stack">
-                <h3>{active.title}</h3>
-                <p>
-                  房间号 {active.room} · {modes[active.mode]}
-                </p>
-                <p>
-                  {date(active.started)} 开始 · {active.chats} 条弹幕
-                </p>
-                <Button onClick={() => open(active.id, false)}>继续本场</Button>
-              </div>
-            ) : (
-              <form
-                className="stack"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (await act("start", { room: code, mode, title })) {
-                    setShow(false);
-                    enter();
-                  }
-                }}
-              >
-                <label>抖音直播间号</label>
-                <div className="row">
-                  <input
-                    aria-label="抖音直播间号"
-                    required
-                    maxLength={2048}
-                    placeholder="直播间号或抖音直播链接"
-                    value={room}
-                    onChange={(e) => {
-                      setRoom(e.target.value);
-                      setMode("");
-                    }}
-                  />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => act("probe", { room: code })}
-                  >
-                    检查接入
-                  </Button>
-                </div>
-                {valid && (
-                  <div className="notice" role="status">
-                    {bound
-                      ? "已绑定房间，点击「连接直播间」后等待首条弹幕。"
-                      : "当前工作区尚未绑定潮汐采集助手。可在下方输入工作台加入码。"}{" "}
-                    <a
-                      target="_blank"
-                      rel="noreferrer"
-                      href={"https://live.douyin.com/" + code}
-                    >
-                      打开抖音房间 ↗
-                    </a>
-                  </div>
-                )}
-                <label>
-                  场次名称
-                  <input
-                    required
-                    maxLength={80}
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                  />
-                </label>
-                <label>
-                  数据来源
-                  <select
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value)}
-                  >
-                    <option value="manual">窗口识别</option>
-                    <option value="demo">模拟验收</option>
-                    <option value="dyhub" disabled={!bound}>
-                      潮汐采集助手
-                      {bound
-                        ? ""
-                        : valid
-                          ? "（当前工作区未绑定）"
-                          : "（请输入房间号）"}
-                    </option>
-                  </select>
-                </label>
-                <small>
-                  {mode === "demo"
-                    ? "模拟弹幕与在线人数会独立保存。"
-                    : mode === "manual"
-                      ? "开始记录后，在「实时弹幕」旁点击「识别弹幕」。请在能看到弹幕的电脑上操作。"
-                      : "请在采集电脑上打开潮汐采集助手并完成配对，再连接直播间。"}
-                </small>
+              <RiHistoryLine />
+              历史场次
+              {latest && !show && (
                 <Button
-                  disabled={busy || !valid}
-                  type="submit"
-                  trailingIcon={RiArrowRightLine}
+                  size="small"
+                  className="ml-auto"
+                  variant="secondary"
+                  onClick={() => review(latest.id)}
                 >
-                  {mode === "dyhub" ? "连接直播间" : "开始记录"}
+                  最近一场复盘
                 </Button>
-              </form>
+              )}
+            </h2>
+            {!data.sessions.length && (
+              <div className="empty">
+                结束一场记录后，可在这里回看弹幕、在线人数和主播操作。
+              </div>
             )}
-          </section>
-          <ShareWorkspace bound={!!data.configured} />
-          <DesktopPair
-            key={data.configured}
-            room={data.configured ?? undefined}
-          />
-        </div>
-        <section className="panel">
-          <h2>
-            <RiHistoryLine />
-            历史场次
-            {latest && !show && (
-              <Button
-                size="small"
-                className="ml-auto"
-                variant="secondary"
-                onClick={() => review(latest.id)}
+            {data.sessions.map((s) => (
+              <button
+                className="history-row"
+                key={s.id}
+                onClick={() => open(s.id, !!s.ended)}
               >
-                最近一场复盘
-              </Button>
-            )}
-          </h2>
-          {!data.sessions.length && (
-            <div className="empty">
-              结束一场记录后，可在这里回看弹幕、在线人数和主播操作。
-            </div>
-          )}
-          {data.sessions.map((s) => (
-            <button
-              className="history-row"
-              key={s.id}
-              onClick={() => open(s.id, !!s.ended)}
-            >
-              <span>
-                <b>{s.title}</b>
-                <small>
-                  {s.room} · {modes[s.mode]} · {date(s.started)}
-                </small>
-              </span>
-              <span>{s.chats} 条弹幕</span>
-              <strong>{s.ended ? "查看记录" : "继续本场"}</strong>
-            </button>
-          ))}
-        </section>
+                <span>
+                  <b>{s.title}</b>
+                  <small>
+                    {s.room} · {modes[s.mode]} · {date(s.started)}
+                  </small>
+                </span>
+                <span>{s.chats} 条弹幕</span>
+                <strong>{s.ended ? "查看记录" : "继续本场"}</strong>
+              </button>
+            ))}
+          </section>
+        </div>
+        {show && session?.ended && (
+          <>
+            <Button onClick={() => review(session.id)}>查看完整复盘</Button>
+            <Timeline w={w} />
+          </>
+        )}
+
       </div>
-      {show && session?.ended && (
-        <>
-          <Button onClick={() => review(session.id)}>查看完整复盘</Button>
-          <Timeline w={w} />
-        </>
-      )}
-      <p className="footnote">
-        工作区 ID <code>{data.workspace}</code> ·
-        数据保存在服务器，当前浏览器凭证有效期 30
-        天。清除站点数据后将失去访问权限。
-      </p>
     </>
   );
 }

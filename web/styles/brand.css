@@ -232,3 +232,26 @@ body { background:var(--canvas); color:var(--ink); }
   background: #512d33; color: #ffc4c6; border-color: #9c6369;
 }
 .dark .messages .message:focus-visible { outline-color: var(--ocean); }
+.workspace > nav { z-index: 5; height: 100dvh; }
+.workspace-settings { position: relative; flex: none; }
+.workspace-settings .settings-trigger { width: 44px; height: 44px; padding: 0; justify-content: center; }
+.workspace-settings .settings-trigger[aria-expanded=true] { background: var(--wash); color: var(--ocean); }
+#workspace-settings-list {
+  position: absolute; z-index: 2; bottom: calc(100% + 6px); left: 0;
+  width: 162px; padding: 5px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); box-shadow: 0 5px 18px rgb(0 0 0 / .14);
+}
+#workspace-settings-list button {
+  width: 100%; height: 40px; justify-content: flex-start; font-size: 14px;
+  gap: 9px; padding: 0 10px; margin: 0; color: var(--ink);
+}
+@media (max-width: 840px) {
+  .workspace-settings { margin-top: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #workspace-settings-list:not([hidden]) { animation: settings-open 160ms ease-out; }
+  @keyframes settings-open {
+    from { opacity: 0; transform: translateY(7px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
