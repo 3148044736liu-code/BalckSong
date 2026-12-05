@@ -36,6 +36,7 @@ import { Assistant } from "@/components/tide/assistant";
 import { useWorkspaceMotion } from "@/lib/use-workspace-motion";
 import { useDanmaku } from "@/lib/use-danmaku";
 import { WorkspaceSettings } from "@/components/tide/workspace-settings";
+import { LiveStatusRow } from "@/components/tide/live-status-row";
 import { Live, LiveStandby } from "@/components/tide/live";
 import { Review } from "@/components/tide/review";
 import { RestaurantReview } from "@/components/tide/review-demo";
@@ -245,6 +246,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed}
       mic={mic} asr={asrLight(w.data.liveSpeech, w.refreshFailed)} />
   ) : null;
+  const statusRow = <LiveStatusRow w={w}>{deviceStatus}</LiveStatusRow>;
   const activeTab = page === "reviewPlan" ? "plan" : page;
   const heading = tabs.find(([key]) => key === activeTab)?.[1] ??
     (page === "settings" ? "直播间设置" : "演示模式");
@@ -317,7 +319,8 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
           selected={demo ? demoSelected : selected} stage={demo ? demoStage : current?.stage ?? 0} />}
         <main className="wrap" ref={pageMotion}>
           {logoutError && <div className="notice" role="alert">{logoutError}</div>}
-          {(page === "rooms" || page === "settings") && deviceStatus}
+          {page === "rooms" && statusRow}
+          {page === "settings" && deviceStatus}
           {w.data.workspace && <ContinuousRecorder
             toolbar={page === "live" ? recorderSlot : null}
             panelVisible={page === "settings"} showActivity={!demo}
@@ -375,15 +378,12 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
           )}
           <div data-workspace-page="" hidden={page !== "live"}>
             {current ? <Live
-              key={current.id} feed={feed} w={w} deviceStatus={deviceStatus} openAssistant={openAssistant}
+              key={current.id} feed={feed} w={w} statusRow={statusRow} openAssistant={openAssistant}
               finish={() => { choose(0); chooseArchive(current.id); navigate("live"); }}
               title={current.title} selected={selected} choose={choose} stage={current.stage}
               active={page === "live"}
             /> : page === "live" && (
-              <LiveStandby openAssistant={openAssistant}
-                deviceStatus={deviceStatus}
-                status={!w.data.workspace ? (w.error ? "工作区未连接" : "正在同步场次…") : w.active ? "有进行中的场次" : "未开播"}
-              />
+              <LiveStandby openAssistant={openAssistant} statusRow={statusRow} />
             )}
           </div>
           {demo && <div data-workspace-page="">
