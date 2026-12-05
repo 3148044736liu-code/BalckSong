@@ -117,3 +117,13 @@ node backend/postlive/browser-smoke.mjs
 另一次公开样本结束在 6760 ms，Vosk 末词估算到 6764 ms 导致旧版拒绝该段。已在识别适配器中把超出不足或等于 30 ms 的末帧裁到实际录音边界。同一失败样本复验，末段从 6464 到 6760 ms，保留原音频和断录校验。
 
 未在 Windows 上验收真实整机音频、第三方桌面播放器和现场直播。麦克风选项仍保留，原麦克风验收脚本已显式指定来源。观众端两个播放来源均标记为混合音轨，不能由音频时间直接推断主播实际作答延迟。
+
+## 2026-12-05 豆包播后复盘
+
+开发分支 codex/postlive-ai。指定 Ubuntu 服务器在专用测试数据库运行下列命令，11 项通过。后端 tsc 检查及叠加现有天气页面的 TIDE_PREVIEW=1 pnpm build 均通过。
+
+~~sh
+TIDE_DB=tide_postlive_test TIDE_POSTLIVE_DATA=/absolute/private/postlive-test node --test --test-concurrency=1 backend/postlive/domain.test.ts backend/postlive/model.test.ts backend/postlive/integration.test.mjs backend/postlive/worker.test.mjs
+~~
+
+覆盖授权与跨工作区拒绝、任务幂等、无样本与零在线、回答原文校验、错误引用回退、分段与整场汇总、混音边界、未知计费结果不自动重试。隔离浏览器使用公开中文样本播放，点击「用豆包生成 AI 复盘」后经真实 Vosk 转写、模拟模型响应和证据校验进入整场总结，回放返回 206。该测试不使用真实模型凭据，不能用于评价真实豆包生成质量。未进行真实商家整场效果验收。

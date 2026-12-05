@@ -3,6 +3,8 @@ import { randomUUID, createHash } from "node:crypto";
 import { mkdir, open, rename, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { db } from "../workspace.ts";
+import { bindings } from "../bindings.ts";
+
 import {
   Fault,
   ensure,
@@ -13,6 +15,21 @@ import {
   digest,
   manifest,
 } from "./domain.ts";
+
+// Match the live copilot entitlement. A new browser workspace is not a paid account.
+function modelAccess(owner: string) {
+  const enabled = process.env.TIDE_POSTLIVE_ALLOW_MODEL === "1";
+  const allowed = enabled && bindings().has(owner);
+  return {
+    model: allowed,
+    modelReason: allowed
+      ? null
+      : enabled
+        ? "请用已开通实时副播的工作区生成豆包复盘"
+        : "本服务尚未启用豆包复盘",
+  };
+}
+
 export function dataRoot() {
   const root = process.env.TIDE_POSTLIVE_DATA;
   ensure(
@@ -203,7 +220,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
         recordings,
         chunks,
         jobs,
-        capabilities: { model: process.env.TIDE_POSTLIVE_ALLOW_MODEL === "1" },
+        capabilities: modelAccess(owner),
       });
     }
     if (
@@ -473,12 +490,15 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
       const b = await body(req),
         p = policy(b.config),
         request = uuid(b.request);
-      ensure(
-        !p.model || process.env.TIDE_POSTLIVE_ALLOW_MODEL === "1",
-        "MODEL_DISABLED",
-        "生成式模型尚未为复盘启用；可先生成文字稿与规则复盘",
-        409,
-      );
+      if (p.model) {
+        const access = modelAccess(owner);
+        ensure(
+          access.model,
+          "MODEL_DISABLED",
+          access.modelReason ?? "豆包复盘未开通",
+          403,
+        );
+      }
       const job = await transaction(async (c) => {
         await c.query("SELECT id FROM spaces WHERE id=$1 FOR UPDATE", [owner]);
         const s = await ownedSession(c, owner, m![1], true);

@@ -177,6 +177,37 @@ test("recording → durable ASR → full-session review; owner isolation, edits 
         [session, e.id, e.payload, e.at],
       );
     await a("/workspace", "POST", w("end", { session }));
+    const analysisPath = "/postlive/sessions/" + session + "/analyses";
+    const infoPath = "/postlive/sessions/" + session;
+    const oldEnv = { ...process.env };
+    try {
+      process.env.TIDE_POSTLIVE_ALLOW_MODEL = "1";
+      process.env.TIDE_COLLECTOR_SOCKET = "/run/test-postlive-agent.sock";
+      process.env.TIDE_HUB_BINDINGS = "[]";
+      const aiRequest = { request: randomUUID(), config: { model: true } };
+      assert.equal((await a(infoPath)).capabilities.model, false);
+      await a(analysisPath, "POST", aiRequest, 403);
+      process.env.TIDE_HUB_BINDINGS = JSON.stringify([
+        { owner: snap.workspace, room: "123456", roomId: "123456" },
+      ]);
+      assert.equal((await a(infoPath)).capabilities.model, true);
+      await b(analysisPath, "POST", aiRequest, 403);
+      const aiJob = await a(analysisPath, "POST", aiRequest, 202);
+      assert.equal(
+        (await a(analysisPath, "POST", aiRequest, 202)).id,
+        aiJob.id,
+      );
+      await a("/postlive/jobs/" + aiJob.id, "DELETE");
+    } finally {
+      for (const key of [
+        "TIDE_POSTLIVE_ALLOW_MODEL",
+        "TIDE_COLLECTOR_SOCKET",
+        "TIDE_HUB_BINDINGS",
+      ]) {
+        if (oldEnv[key] === undefined) delete process.env[key];
+        else process.env[key] = oldEnv[key];
+      }
+    }
     const request = randomUUID(),
       task = await a(
         "/postlive/sessions/" + session + "/analyses",

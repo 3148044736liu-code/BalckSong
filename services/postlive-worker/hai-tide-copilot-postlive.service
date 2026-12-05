@@ -24,7 +24,9 @@ ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=/var/lib/hai-apps/tide-copilot/postlive
 # With TIDE_POSTLIVE_ALLOW_MODEL=0, egress is unnecessary.
-# Coordinate egress policy with the existing model adapter before enabling it.
+# For authorized model use, enable outbound HTTPS and load the existing
+# agent credentials in the worker only. Enable capability in the API too.
+# EnvironmentFile=/etc/hai-apps/tide-copilot/agent.env
 
 [Install]
 WantedBy=multi-user.target
