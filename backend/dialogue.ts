@@ -9,6 +9,7 @@ export type Context = {
   previous?: string;
   trail?: string[];
   party?: number;
+  tables?: number;
   budget?: number;
   flavor?: string;
   hearty?: boolean;
@@ -20,8 +21,12 @@ export type Context = {
   pending?: string;
 };
 
-const appetite =
-  /能吃|饭量大|大胃王|食量大|吃得多|吃的多|不够吃|够吃|吃饱|多加点/;
+export const portionQuestion =
+  /够不够|够吃|够吗|够不|几份|多少份|份量|分量|吃得完|吃不完/;
+const smallAppetite =
+  /(?:不(?:是|算)?(?:特别|那么|很|太|怎么)?能吃|饭量(?:不大|小|一般)|食量(?:不大|小)|吃(?:得|的)(?:不多|少)|吃不了多少)(?!辣|酸|甜|海鲜)/;
+const largeAppetite =
+  /(?:饭量大|大胃王|食量大|吃(?:得|的)多|(?:比较|特别|很|挺|太|都|我们|我)能吃(?!辣|酸|甜|海鲜|吗))/;
 const mealQuestion =
   /最低价|底价|便宜吗|清淡|多钱|够不够|推荐几个|套餐|哪款|哪个|推荐|吃什么|多推荐|便宜|贵了|加菜|性价比|划算|预算|人均|选哪|价格|多少钱|多少米|怎么卖|收费|有啥|有什么|包含|哪些菜|辣|味道|口味|锅底|几个人|几人|几位|多少人|几只|几个|能用|预约|能退|怎么拍|下单|第一个|第二个|第三个|前者|后者|这个|那个|这款|刚才|里面|里头|换一个|还有别的|有.+吗/;
 const changeTopic =
@@ -34,25 +39,48 @@ const dates =
 
 function numeral(s: string) {
   if (s === "两" || s === "双") return 2;
+  if (s.includes("十")) {
+    const [t, u] = s.split("十");
+    return (t ? numeral(t) : 1) * 10 + (u ? numeral(u) : 0);
+  }
   return /^\d+$/.test(s) ? Number(s) : "零一二三四五六七八九十".indexOf(s);
 }
 
 export function needs(q: string) {
-  const sizes = [
-    ...q.matchAll(/(\d+|[一二两三四五六七八九十双])个?[人位]/g),
-  ].map((m) => numeral(m[1]));
+  // Named serving ranges refer to the product, not the size of the viewer's party.
+  const partyText = q.replace(
+    /(?:\d+|[一二两三四五六七八九十]+)[–—~至到-](?:\d+|[一二两三四五六七八九十]+)人(?:份|套餐|餐)?/g,
+    "",
+  );
+  const counts = [
+    ...partyText.matchAll(
+      /(\d+|[一二两三四五六七八九十双]+)个?[人位](?!餐|套餐|份)/g,
+    ),
+  ]
+    .map((m) => numeral(m[1]))
+    .filter((n) => n > 0);
+  const sizes =
+    counts.length > 1 && /不是.+(?:是|改成|改为|实际)/.test(partyText)
+      ? counts.slice(-1)
+      : counts;
+  const tables = q.match(
+    /(?:分成|分|坐|安排)?(\d+|[一二两三四五六七八九十]+)(?:张|个)?桌(?!限|能用|可用|用券|能用券)/,
+  )?.[1];
   const budget = q.match(
     /(?:预算|不超过|最多|不高于|上限|控制在)(?:是|在|大概)?(\d+)|(\d+)(?:元|块)?(?:以内|以下|预算|左右)/,
   );
   return {
     sizes,
+    tables: tables ? numeral(tables) : undefined,
     budget: budget ? Number(budget[1] ?? budget[2]) : undefined,
     flavor: q.match(
       /不吃辣|不辣|清淡|酸辣|咸香|清汤|清甜|椰子鸡|椰奶鸡|盐焗鸡|糟粕醋|椰香/,
     )?.[0],
-    hearty:
-      appetite.test(q) &&
-      !/不太能吃|不怎么能吃|不能吃|能吃辣|能吃吗|可以吃/.test(q),
+    hearty: smallAppetite.test(q)
+      ? false
+      : largeAppetite.test(q)
+        ? true
+        : undefined,
     value: /性价比|实惠|划算|便宜点|便宜些|便宜的|经济点|省钱/.test(q),
   };
 }
@@ -64,7 +92,9 @@ export function isMealFollowup(text: string) {
     !unrelated.test(q) &&
     !changeTopic.test(q) &&
     !!(
-      n.hearty ||
+      n.hearty !== undefined ||
+      n.tables ||
+      portionQuestion.test(q) ||
       n.value ||
       n.sizes.length ||
       n.budget !== undefined ||
@@ -128,7 +158,7 @@ export function dialogue(
     )
   )
     return { weather, previous: latest.event_id, trail: [latest.event_id] };
-  if (!isMealFollowup(q) || productReference(q, items)) return {};
+  if (!isMealFollowup(q) && !productReference(q, items)) return {};
   const current = needs(q);
   const context: Context = {};
   const trail: string[] = [];
@@ -144,14 +174,15 @@ export function dialogue(
     if (
       !focus &&
       p.ids?.length &&
-      products.length !== p.ids.length &&
+      p.ids.some((id: string) => !items.some((r) => r.id === id)) &&
       p.intents?.some((i: string) => ["套餐", "商品", "人数"].includes(i))
     )
       break;
     if (
       !products.length &&
       !n.sizes.length &&
-      !n.hearty &&
+      !n.tables &&
+      n.hearty === undefined &&
       !n.value &&
       !n.flavor &&
       n.budget === undefined &&
@@ -162,13 +193,12 @@ export function dialogue(
       break;
     }
     trail.push(row.event_id);
-    if (n.sizes.length === 1 && !productReference(prior, items))
-      context.party ??= n.sizes[0];
+    if (n.sizes.length === 1) context.party ??= n.sizes[0];
     context.budget ??= n.budget;
+    context.tables ??= n.tables;
     if (n.flavor && !productReference(prior, items))
       context.flavor ??= n.flavor;
-    if (/饭量小|吃得少|不太能吃/.test(prior)) context.hearty ??= false;
-    else if (n.hearty) context.hearty ??= true;
+    context.hearty ??= n.hearty;
     if (n.value) context.value = true;
     if (
       !focus &&
@@ -176,13 +206,15 @@ export function dialogue(
     ) {
       focus = true;
       context.candidates = products;
-      if (products.length === 1) context.topic = products[0];
+      if (p.topic && products.includes(p.topic)) context.topic = p.topic;
+      else if (products.length === 1) context.topic = products[0];
     }
-    if (changeTopic.test(prior) || productReference(prior, items)) break;
+    if (changeTopic.test(prior)) break;
   }
   if (!trail.length) return {};
   if (
-    current.sizes.length ||
+    (current.sizes.length && !/不是说|说了|说过|刚才说|说的是/.test(q)) ||
+    productReference(q, items) ||
     current.flavor ||
     current.budget !== undefined ||
     current.value ||
@@ -190,12 +222,14 @@ export function dialogue(
   ) {
     delete context.topic;
   }
-  if (current.sizes.length) delete context.party;
+  if (current.sizes.length)
+    context.party = current.sizes.length === 1 ? current.sizes[0] : undefined;
   if (current.hearty && context.party) delete context.topic;
   if (current.budget !== undefined || /不限预算|不考虑预算/.test(q))
     delete context.budget;
   if (current.flavor || /不限口味|都行/.test(q)) delete context.flavor;
-  if (/饭量小|吃得少|不太能吃/.test(q)) delete context.hearty;
+  if (current.hearty !== undefined) context.hearty = current.hearty;
+  if (current.tables) context.tables = current.tables;
   const ordinal = q.match(/第([一二三123])(?:个|款)|前者|后者/);
   if (ordinal && context.candidates?.length) {
     const i = ordinal[1]
@@ -214,10 +248,15 @@ export function contextNote(context: Context, items: QueryResultRow[]) {
     context.check && "追问" + context.check,
     context.weather,
     context.party && context.party + "人",
+    context.tables && context.tables + "桌",
     context.budget !== undefined && "预算" + context.budget + "元",
     context.flavor,
     context.value && "看重性价比",
-    context.hearty && "饭量大",
+    context.hearty === undefined
+      ? undefined
+      : context.hearty
+        ? "饭量大"
+        : "饭量偏小",
     topic && topic + "号",
   ]
     .filter(Boolean)

@@ -1,4 +1,4 @@
-import { dialogue } from "./dialogue.ts";
+import { dialogue, needs } from "./dialogue.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "./agent.ts";
@@ -213,7 +213,7 @@ test("reviewed free-form feedback reaches the suggestion with a model receipt", 
         choices: [
           {
             message: {
-              content: JSON.stringify({ intents: ["口味反馈"], speech }),
+              content: speech,
             },
           },
         ],
@@ -225,4 +225,25 @@ test("reviewed free-form feedback reaches the suggestion with a model receipt", 
   assert.equal(response.reply, speech);
   assert.equal(response.route, "豆包撰写");
   assert.equal(response.usage.outputTokens, 20);
+});
+test("viewer party, product and appetite are independent facts", () => {
+  const history: { event_id: string; payload: Record<string, unknown> }[] = [];
+  function turn(content: string) {
+    const context = dialogue(content, history, rows),
+      a = analyze(content, rows, options, context);
+    history.unshift({
+      event_id: String(history.length + 1),
+      payload: { content, context, ...a },
+    });
+    return a;
+  }
+  turn("1号套餐什么内容");
+  assert.match(turn("三个人先选1号够吗").reply, /3位.*1号是2人餐/);
+  assert.match(turn("我并不是很能吃").reply, /3位.*饭量偏小/);
+  assert.match(turn("我并不是说了我三个人").reply, /3位.*饭量偏小/);
+  assert.equal(needs("1号够吃吗").hearty, undefined);
+  assert.equal(needs("我不太能吃辣").hearty, undefined);
+  assert.deepEqual(needs("我们三位，想看看3–4人餐").sizes, [3]);
+  assert.deepEqual(needs("二十个人要多少份").sizes, [20]);
+  assert.equal(needs("比较能吃").hearty, true);
 });

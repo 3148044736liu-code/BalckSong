@@ -1,4 +1,4 @@
-import { servicePolicy, policyVersion } from "./voice-policy.ts";
+import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
   analyze,
@@ -92,6 +92,31 @@ export function suggestion(
   return analyze(content, k.items, k.options, context, choice, k.weather);
 }
 
+async function viewerContext(
+  c: PoolClient,
+  session: string,
+  viewer: string | undefined,
+  content: string,
+  occurred: string | Date,
+  received: Date,
+  seq: string | null,
+  k: Knowledge,
+) {
+  if (!viewer) return {};
+  const { rows } = await c.query(
+    `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
+    AND payload->>'viewer'=$2 AND received >= $4::timestamptz-interval '10 minutes' AND received < $4::timestamptz+interval '1 millisecond'
+    AND occurred BETWEEN $3::timestamptz-interval '10 minutes' AND $3
+    AND ($5::bigint IS NULL OR seq<$5) AND NOT coalesce((payload->>'ignored')::boolean,false)
+    AND coalesce(payload->>'intent','')<>'互动' ORDER BY occurred DESC,seq DESC LIMIT 6`,
+    [session, viewer, occurred, received, seq],
+  );
+  return dialogue(
+    content,
+    rows,
+    k.options.merchant ? k.items.filter((r) => r.valid) : [],
+  );
+}
 async function chat(
   c: PoolClient,
   s: pg.QueryResultRow,
@@ -106,24 +131,17 @@ async function chat(
   );
   // Session writes are serialized by the existing FOR UPDATE lock. Look up
   // this viewer independently of the room-wide window used for grouping.
-  const turns = viewer
-    ? (
-        await c.query(
-          `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
-      AND payload->>'viewer'=$2 AND received>=now()-interval '10 minutes'
-      AND occurred<=$3 AND NOT coalesce((payload->>'ignored')::boolean,false)
-      AND coalesce(payload->>'intent','')<>'互动'
-      ORDER BY seq DESC LIMIT 6`,
-          [s.id, viewer, event.timestamp],
-        )
-      ).rows
-    : [];
   const context: Context = {
-    ...dialogue(
+    ...(await viewerContext(
+      c,
+      s.id,
+      viewer,
       content,
-      turns,
-      k.options.merchant ? k.items.filter((r) => r.valid) : [],
-    ),
+      event.timestamp,
+      new Date(),
+      null,
+      k,
+    )),
     stage: recent.find((r) => r.kind === "stage")?.payload.stage ?? s.stage,
     online: recent.find((r) => r.kind === "room")?.payload.online,
     speech: recent.find((r) => r.kind === "speech")?.event_id,
@@ -173,6 +191,7 @@ async function chat(
     nickname,
     content,
     viewer,
+    dialogueVersion: 2,
     context,
     ...answer,
     baseKey: answer.groupKey,
@@ -438,7 +457,10 @@ async function mutate(
       };
     }
     if (b.reportId) {
-      const report = await c.query("SELECT 1 FROM post_jobs WHERE id=$1 AND owner=$2 AND session_id=$3 AND state IN ('completed','partial')", [uuid(b.reportId), owner, source]);
+      const report = await c.query(
+        "SELECT 1 FROM post_jobs WHERE id=$1 AND owner=$2 AND session_id=$3 AND state IN ('completed','partial')",
+        [uuid(b.reportId), owner, source],
+      );
       check(report.rowCount, "参考复盘报告不可用");
     }
     const draft = {
@@ -750,7 +772,47 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     // Live answers must follow corrections and expiry. Archive payloads stay historical.
     for (const event of events) {
       if (event.kind !== "chat") continue;
-      const p = event.payload;
+      let p = event.payload;
+      if (p.dialogueVersion !== 2 && !event.answered && !p.ignored) {
+        const { stage, online, speech } = p.context ?? {};
+        const context = {
+          stage,
+          online,
+          speech,
+          ...(await viewerContext(
+            c,
+            current,
+            p.viewer,
+            p.content,
+            event.occurred,
+            event.received,
+            event.seq,
+            k,
+          )),
+        };
+        const fresh = suggestion(k, p.content, context);
+        const patch = {
+          ...fresh,
+          context,
+          dialogueVersion: 2,
+          version,
+          baseKey: fresh.groupKey,
+          group: event.event_id,
+          state: "rules",
+          job: null,
+          voiceRoute: "规则建议",
+          skipReason: "已按原始弹幕重新核对追问",
+          priorUsage: p.usage ?? null,
+          usage: null,
+          choice: null,
+          evidenceDraft: null,
+        };
+        const updated = await c.query(
+          "UPDATE events SET payload=payload||$2::jsonb WHERE seq=$1 AND NOT answered AND NOT coalesce((payload->>'ignored')::boolean,false) AND (payload->>'dialogueVersion') IS DISTINCT FROM '2' RETURNING payload",
+          [event.seq, patch],
+        );
+        if (updated.rowCount) event.payload = p = updated.rows[0].payload;
+      }
       if (
         p.version !== version ||
         p.intents?.some((t: string) => ["天气", "日出日落"].includes(t))
@@ -798,6 +860,22 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       ? new Set(rows.map((r) => r.payload.viewer)).size
       : null;
     for (const row of rows) {
+      if (
+        row.payload.dialogueVersion === 2 &&
+        !row.payload.blocked &&
+        row.payload.priority !== "P3"
+      ) {
+        row.payload.reply = addressViewer(
+          row.payload.reply,
+          row.payload.nickname,
+          !!row.payload.context?.previous,
+        );
+        row.payload.brief = addressViewer(
+          row.payload.brief,
+          row.payload.nickname,
+          !!row.payload.context?.previous,
+        );
+      }
       row.payload.hasViewer = !!row.payload.viewer;
       delete row.payload.viewer;
       row.payload.count = rows.length;

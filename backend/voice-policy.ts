@@ -176,3 +176,20 @@ export function reviewedFact(value: unknown, answer: string) {
     return;
   return canonical(value) === canonical(answer) ? value.trim() : undefined;
 }
+export function addressViewer(
+  line: string,
+  nickname: unknown,
+  followup: boolean,
+) {
+  if (!line || typeof nickname !== "string") return line;
+  const name = nickname.normalize("NFKC").trim();
+  if (
+    !/^[\p{L}\p{N}\p{M}\p{Extended_Pictographic}_·*＊. -]{1,30}$/u.test(name) ||
+    /^(观众|匿名|匿名用户|主播补录|用户|\d{7,})$/.test(name) ||
+    /\d{7,}/.test(name)
+  )
+    return line;
+  line = line.replace(/^(当然可以说|当然可以)，亲。/, "$1。");
+  if (/^(亲|您好)[，。！]/.test(line)) return name + line;
+  return name + (followup ? "，" : "您好，") + line;
+}
