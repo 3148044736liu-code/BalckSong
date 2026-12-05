@@ -50,8 +50,11 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, desktopLogin, connectionStatus, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, desktopLogin, connectionStatus, participantSettings, saveParticipantSettings, participantRoles, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
                 code: {type: string, pattern: '^(?:[a-f0-9]{24}|[a-f0-9]{48})$', description: desktopLogin 使用 48 位小写十六进制字符串。兼容接口 joinWorkspace 使用 24 位。两种凭据均五分钟内限用一次}
+                hostNickname: {type: string, maxLength: 64, description: 主播公屏显示昵称，空串关闭回退}
+                assistantNickname: {type: string, maxLength: 64, description: 副播公屏显示昵称，空串关闭回退}
+                eventIds: {type: array, minItems: 1, maxItems: 500, items: {type: string, minLength: 1, maxLength: 160}, description: participantRoles 所查场次的事件标识}
                 enabled: {type: boolean, description: setAutoReplies 在本场启用自动回答}
                 text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
                 workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
@@ -85,7 +88,7 @@ paths:
                 slot: {type: string, format: date-time, description: 北京时间含秒及 +08:00 时区}
                 method: {enum: [manual, vosk]}
                 at: {type: integer, description: 讲解起始毫秒时间戳}
-                revision: {type: string, format: uuid}
+                revision: {type: [string, 'null'], format: uuid, description: 保存公屏身份时须回传当前 revision，初次保存为 null}
                 opening: {type: string, minLength: 1, maxLength: 400}
                 test: {type: string, minLength: 1, maxLength: 400}
                 check: {type: string, minLength: 1, maxLength: 400}
@@ -154,6 +157,8 @@ paths:
                           roomStatus: {type: string}
                           seenAt: {type: [integer, 'null'], description: 上次能力心跳的 Unix 毫秒}
                           version: {type: [string, 'null']}
+                  - {type: object, required: [workspace, room, hostNickname, assistantNickname, revision], description: 已绑定商家的公屏身份设置}
+                  - {type: object, required: [roles], properties: {roles: {type: object, additionalProperties: {enum: [host, assistant, viewer, unknown]}}}}
                   - {type: object, required: [room, authorized]}
                   - type: object
                     required: [code, expires]

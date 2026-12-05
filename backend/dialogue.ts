@@ -42,7 +42,7 @@ const weatherTopic =
 const dates =
   /明天|明晚|明早|后天|今晚|今天|周[末一二三四五六日]|星期.|[0-9]+月[0-9]+[日号]/;
 
-function numeral(s: string) {
+function numeral(s: string): number {
   if (s === "两" || s === "双") return 2;
   if (s.includes("十")) {
     const [t, u] = s.split("十");

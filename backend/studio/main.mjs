@@ -1,4 +1,4 @@
-import { displayUser } from "./display-user.mjs";
+import { displayUser, publicChatText } from "./display-user.mjs";
 import { randomUUID } from "node:crypto";
 import { EventBus } from "./dist/pipeline/eventBus.js";
 import { EventDeduplicator } from "./dist/pipeline/dedupe.js";
@@ -12,9 +12,8 @@ if (
   process.env.LISTEN_FDS !== "1"
 )
   throw Error("Private socket required");
-const rooms = new Set(
-  JSON.parse(process.env.TIDE_HUB_BINDINGS).map((row) => row.roomId),
-);
+const bindings = new Map(JSON.parse(process.env.TIDE_HUB_BINDINGS).map(row => [row.roomId, row]));
+const rooms = new Set(bindings.keys());
 if (
   !rooms.size ||
   [...rooms].some((id) => typeof id !== "string" || !/^\d{1,24}$/.test(id))
@@ -38,7 +37,7 @@ const collector = new Collector({
     const { id, type, roomId, ts, platform } = event;
     const data =
       type === "chat"
-        ? { content: event.data.content }
+        ? { content: publicChatText(event) }
         : { total: event.data.total };
     bus.publish({
       id,
@@ -46,7 +45,7 @@ const collector = new Collector({
       roomId,
       ts,
       platform,
-      user: displayUser(event),
+      user: displayUser(event, undefined, bindings.get(roomId)),
       data,
     });
   },

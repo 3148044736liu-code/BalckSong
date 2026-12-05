@@ -5,7 +5,7 @@ export const servicePolicy = {
     "先听取感受。亲历体验先致歉，转述先回应顾虑。询问具体菜品或口味，邀请通过平台私信联系门店。",
   天气环境:
     "天气用一两句讲一个玩法。多云或阴天可讲光线柔和；预报紫外线低时可说太阳没那么晒、紫外线也偏低。晴天可看海，有雨先找室内。",
-  问候: "纯问候使用本地欢迎语，带具体咨询时优先回答问题。",
+  问候: "纯问候才回招呼。问价先报核实的价格，追问承接上一句，反馈先回应感受。直接说给观众听，不加客服式开场，不写昵称或称呼占位符。",
   订单问题:
     "退款失败和订单纠纷由平台订单渠道承接，避免公开收集个人信息或承诺退款结果。",
   报价: "只引用当前有效的具体商品。没有比价依据时不宣称全网最低、史上最低或绝对最划算。",
@@ -23,8 +23,8 @@ export function feedback(q: string) {
   if (/听说|有人说|据说|别人说|听人说/.test(q))
     return "谢谢您直接问。您听说的是哪道菜呀？如果您自己吃过，也可以在平台私信我们，说说哪儿不合口味。";
   if (/不能说|不让说/.test(q))
-    return "当然可以说，亲。很抱歉这次没让您吃满意。方便说说是哪道菜吗？也可以在平台私信我们，让门店了解一下。";
-  return "亲，很抱歉这次没让您吃满意。方便说说是哪道菜、哪里不合口味吗？也可以在平台私信我们，我们想听听具体情况，再帮您跟门店沟通。";
+    return "当然可以说。很抱歉这次没让您吃满意。方便说说是哪道菜吗？也可以在平台私信我们，让门店了解一下。";
+  return "很抱歉这次没让您吃满意。方便说说是哪道菜、哪里不合口味吗？也可以在平台私信我们，我们想听听具体情况，再帮您跟门店沟通。";
 }
 export function spoken(line: string, unit?: string) {
   return unit === "米" ? line.replace(/(\d+(?:\.\d+)?)\s*元/g, "$1米") : line;
@@ -56,10 +56,11 @@ const transitions = [
   "哦",
   "啊",
 ];
+const speechSegments = /[^。！？；]+[。！？；]?/gu;
 export function planSpeech(answer: string) {
   return (
     answer
-      .match(/[^。！？；]+[。！？；]?/gu)
+      .match(speechSegments)
       ?.map((x) => x.trim())
       .filter(Boolean) ?? []
   );
@@ -80,11 +81,18 @@ export function phrasing(segment: string) {
     return [segment, "到手价以商品页为准，我这边暂时没法确认是不是最低。"];
   if (segment === "有没有其他优惠，还得看您下单时的商品页。")
     return [segment, "下单时还有没有优惠，得看您那边的商品页。"];
+  if (segment === "这条链接的标价还没核实，暂时没法报价。")
+    return [segment, "这条链接卖多少钱，还得等门店确认。"];
+  if (segment === "你问的是几号套餐？")
+    return [segment, "您看的是几号链接呀？"];
   if (segment === "您看的几号链接呀？")
     return [segment, "方便说一下您看的链接号吗？"];
   if (segment === "具体辣度和能否调整要向门店确认。")
     return [segment, "您想要的辣度能不能调，还得问一下门店。"];
   return [segment];
+}
+export function conversationalSpeech(line: string) {
+  return line.replace(speechSegments, (part) => phrasing(part)[1] ?? part);
 }
 export function renderSpeech(plan: string[], pattern: unknown) {
   if (!plan.length || typeof pattern !== "string" || pattern.length > 180)
@@ -105,11 +113,12 @@ export function renderSpeech(plan: string[], pattern: unknown) {
     )
     .replace(/([。！？])[，。]/g, "$1")
     .trim();
-  return !forbiddenClaim.test(result) ? result : undefined;
+  const body = modelSpeech(result);
+  return body && !forbiddenClaim.test(body) ? body : undefined;
 }
-export function reviewedFeedback(value: unknown, question: string) {
+export function reviewedFeedback(input: unknown, question: string) {
+  const value = modelSpeech(input);
   if (
-    typeof value !== "string" ||
     value.length < 16 ||
     value.length > 105 ||
     /[\da-z@]/i.test(value) ||
@@ -164,10 +173,10 @@ function canonical(line: string) {
     for (const term of others) normalized = normalized.replaceAll(term, first);
   return normalized;
 }
-export function reviewedFact(value: unknown, answer: string) {
+export function reviewedFact(input: unknown, answer: string) {
+  const value = modelSpeech(input);
   if (
-    typeof value !== "string" ||
-    !value.trim() ||
+    !value ||
     value.length > 650 ||
     forbiddenClaim.test(value)
   )
@@ -179,22 +188,45 @@ export function reviewedFact(value: unknown, answer: string) {
     return;
   return canonical(value) === canonical(answer) ? value.trim() : undefined;
 }
+export const welcomeLine = "欢迎来到直播间，想了解什么尽管问。";
+const serviceOpening = /^(?:(?:亲|(?:您|你)好[呀啊]?)(?:\s*[，,。.!！、：:]\s*|$))+/u;
+
+// The model receives the question and evidence, never a display name.
+export function modelSpeech(value: unknown) {
+  if (typeof value !== "string") return "";
+  const body = value.trim().replace(serviceOpening, "");
+  if (
+    /^[@＠]|^[^\s，。！？、,!?；;：:]{1,30}[，,]?\s*(?:您|你)好[呀啊]?(?:[，,。.!！、：:]|$)/u.test(body) ||
+    /[【\[<{（(]\s*(?:观众)?(?:昵称|名字|姓名|用户名|nickname)\s*[】\]}>）)]|^(?:x{2,}|某某|昵称)[，,：:]/iu.test(body)
+  )
+    return "";
+  return body;
+}
+
 export function addressViewer(
   line: string,
   nickname: unknown,
   followup: boolean,
 ) {
-  if (!line || typeof nickname !== "string") return line;
-  const name = nickname.normalize("NFKC").trim();
+  if (!line) return line;
+  const name = typeof nickname === "string" ? nickname.normalize("NFKC").trim() : "";
+  // A saved draft can already carry the old salutation. Match its own viewer literally.
+  let body = line;
+  for (;;) {
+    const afterName = name && body.startsWith(name)
+      ? body.slice(name.length).replace(/^[，,]\s*/u, "")
+      : "";
+    const text = serviceOpening.test(afterName) ? afterName : body;
+    const next = text.replace(serviceOpening, "") || text;
+    if (next === body) break;
+    body = next;
+  }
   if (
+    followup || body !== welcomeLine ||
     !/^[\p{L}\p{N}\p{M}\p{Extended_Pictographic}_·*＊. -]{1,30}$/u.test(name) ||
-    /^(观众|匿名|匿名用户|主播补录|用户|\d{7,})$/.test(name) ||
-    /\d{7,}/.test(name)
+    !/[\p{L}\p{Extended_Pictographic}]/u.test(name) ||
+    /^(?:观众|匿名(?:用户|观众)?|主播补录|用户|游客|访客)\d*$|^x{2,}$|\d{7,}/iu.test(name)
   )
-    return line;
-  line = line.replace(/^(当然可以说|当然可以)，亲。/, "$1。");
-  if (/^(亲|您好|你好呀)[，。！]/.test(line)) return name + line;
-  if (line.startsWith("欢迎来到直播间"))
-    return "欢迎" + name + "来到直播间" + line.slice("欢迎来到直播间".length);
-  return name + (followup ? "，" : "您好，") + line;
+    return body;
+  return "欢迎" + name + body.slice("欢迎".length);
 }

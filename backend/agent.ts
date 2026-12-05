@@ -1,6 +1,8 @@
 import {
   policyVersion,
   feedback,
+  welcomeLine,
+  conversationalSpeech,
   tasteComplaint,
   lowest,
   verifying,
@@ -136,6 +138,14 @@ export function hash(value: unknown) {
     .update(JSON.stringify(value))
     .digest("hex")
     .slice(0, 24);
+}
+function greeting(q: string, seed: string) {
+  const time = q.match(/早上好|中午好|下午好|晚上好|早安|晚安/)?.[0];
+  if (time) return time === "晚安" ? "晚安，早点休息呀。" : time + "呀！";
+  if (q.includes("第一次来")) return welcomeLine;
+  if (/来了|来啦/.test(q)) return "来啦，欢迎！";
+  const replies = ["你好呀！", welcomeLine, "嗨，欢迎你来！"];
+  return replies[parseInt(hash(seed).slice(0, 6), 16) % replies.length];
 }
 export function revision(
   rows: QueryResultRow[],
@@ -370,6 +380,10 @@ export function analyze(
   const intents = [...tags],
     intent = intents[0];
   const has = (...names: string[]) => names.some((x) => tags.has(x));
+  const asksOnlyPrice =
+    has("价格") &&
+    intents.every((tag) => ["价格", "商品", "套餐"].includes(tag)) &&
+    !portionQuestion.test(q);
   const scene =
     has("服务反馈", "口味反馈") ||
     (has("售后") && !/^.{0,4}订单状态[?？吗呢]*$/.test(q))
@@ -503,6 +517,8 @@ export function analyze(
     }
     if (links.length && matches.length !== links.length) {
       need("该链接的有效资料");
+      if (asksOnlyPrice && links.length === 1)
+        parts.push("这条链接的标价还没核实，暂时没法报价。");
       return;
     }
     const tables = needs(q).tables ?? context.tables;
@@ -767,7 +783,9 @@ export function analyze(
         r.price == null ? "" : String(r.price).replace(/\.00$/, "") + "元";
       if (!spec) {
         parts.push(
-          r.name + (r.price == null ? "" : r.price + "元") + "。" + r.detail,
+          asksOnlyPrice
+            ? r.name + "当前标价" + price + "。"
+            : r.name + (r.price == null ? "" : r.price + "元") + "。" + r.detail,
         );
         continue;
       }
@@ -864,6 +882,8 @@ export function analyze(
         parts.push(
           label + price + (size ? "，" + size : "") + "，" + r.detail + "。",
         );
+      } else if (asksOnlyPrice) {
+        parts.push(label + "当前标价" + price + "。");
       } else {
         const main = r.detail.split(/[，；]/)[0];
         parts.push(
@@ -889,13 +909,7 @@ export function analyze(
     }
   }
   if (hello && !blocked)
-    parts.push(
-      [
-        "欢迎来到直播间，想了解什么尽管问。",
-        "你好呀，今天想看看哪道菜？",
-        "很高兴见到您，想问套餐或海边天气都可以。",
-      ][parseInt(hash(context.greetingSeed ?? text).slice(0, 6), 16) % 3],
-    );
+    parts.push(greeting(q, context.greetingSeed ?? text));
   else if (blocked || intent === "互动")
     parts.push(blocked ? "建议略过这条消息。" : "谢谢你来直播间！");
   else if (has("口味反馈") && !has("售后", "饮食安全")) {
@@ -941,7 +955,7 @@ export function analyze(
     } else ask("您想确认的是哪件事呀？可以再说一下菜名、链接号或刚才的问题。");
   } else if (has("售后")) {
     parts.push(
-      "亲，遇到订单问题确实挺着急。您从平台订单页联系店铺客服，把遇到的情况发过去，订单信息留在私信里就好。",
+      "这笔订单可以从平台订单页找店铺客服。把遇到的情况发给客服，订单信息留在私信里就好。",
     );
     need("订单售后");
   } else if (has("服务反馈")) {
@@ -958,7 +972,7 @@ export function analyze(
             "，谢谢您补充。很抱歉让您吃得不满意，方便在平台私信店铺说说当时的情况吗？我们请门店跟进。"
         : context.complaint
           ? "您刚才说的情况我听到了，可以在平台私信店铺，告诉我们是哪道菜和遇到的问题，让门店接着跟进。"
-          : "亲，很抱歉让您有这样的体验。方便在平台私信里说说当时遇到了什么吗？我们想听听具体情况，跟门店一起处理。",
+          : "很抱歉让您有这样的体验。方便在平台私信里说说当时遇到了什么吗？我们想听听具体情况，跟门店一起处理。",
     );
     need("门店跟进反馈");
   } else if (has("饮食安全")) {
@@ -1115,8 +1129,8 @@ export function analyze(
   if (!followup && choice && status === "可直接答" && priority !== "P3")
     followup = questions[choice.follow] ?? "";
   const reply =
-    choice?.style === "口语" && status === "可直接答" && priority !== "P3"
-      ? "这边帮您看了，" + brief
+    (choice?.style === "口语" || (!choice && context.previous)) && priority !== "P3"
+      ? conversationalSpeech(brief)
       : brief;
   const ids = evidence.map((r) => r.id);
   const note = contextNote(

@@ -115,3 +115,25 @@ config: minSeconds 默认 0，maxSeconds 默认 60（最大 300），min 必须�
 单主播音轨可自动勾记已答。豆包对照该场次最近 90 秒至多 24 条待答咨询与主播定稿原话，允许相邻两句共同构成证据。只读问题、延后处理、证据不完整时继续待答。混合音轨只转写。人工修改优先于自动标记。已回答的弹幕保留原话、分句 ID、录音 ID 和起止毫秒。完整实时转写可直接用于复盘；录音缺段或实时服务中断时，原始音频继续保存，供播后转写。
 
 部署时先应用 backend/postlive/live-asr.sql。hai-tide-copilot-live-asr.service 单独读取受限配置 /etc/hai-apps/tide-copilot/asr.env，配置 TIDE_VOLC_ASR_RESOURCE 和 TIDE_VOLC_ASR_KEY；旧版控制台使用 TIDE_VOLC_ASR_APP_ID 与 TIDE_VOLC_ASR_ACCESS_TOKEN。语音凭据仅在服务端使用。
+
+
+## 按时间阅读全程文字稿
+
+复盘默认打开「全程文字稿」。同一场次的观众弹幕、主播公屏发言、副播公屏发言、主播讲解和转写片段按时间混排。北京时间用于阅读，相对开播毫秒用于回听。混合音轨标为「直播原声」。已保存的弹幕可在没有录音或尚未生成 AI 报告时查看。
+
+同源 GET `/tide-copilot/api/postlive/sessions/{id}/timeline` 使用与复盘相同的商家 Cookie。可选参数 `q` 搜索正文和昵称，最多 100 字；`after` 原样使用上一页的 `next`。每页最多 100 条，末页返回 `next: null`。返回的 `atMs` 保留毫秒，`clock` 区分采集端校时、平台时间、服务端接收时间、人工记录和 ASR 音频时间。讲解使用当前转写版本。校对仅作用于具有转写片段标识的行，已存在的观众原话保持可追溯。
+
+可在已登录的浏览器调用如下示例。把场次标识替换为当前归档场次。
+```js
+const base = "/tide-copilot/api/postlive/sessions/" + sessionId + "/timeline";
+const first = await fetch(base, { credentials: "same-origin" }).then(r => r.json());
+if (first.next) {
+  const second = await fetch(base + "?" + new URLSearchParams({ after: first.next })).then(r => r.json());
+}
+```
+
+## 整场录音与缺口
+
+复盘中的「全场录音」使用一个 WAV 播放器，支持从头连播、拖动到中段或末尾以及从文字稿时间点回听。媒体进度按实收采样计算，开播后的时间包含未录时段。播放器通过清单映射这两种时间，显示缺口和缺片。旧场次的原始 PCM 可以直接回放，无需重新转写。
+
+登录后先请求 `GET /tide-copilot/api/postlive/sessions/{id}/audio-manifest`，返回采样时长、时间映射、缺口及版本。再请求 `GET /tide-copilot/api/postlive/sessions/{id}/audio?v={version}`。支持查询长度的 HEAD、普通 200 和单范围 206。版本变更时刷新清单，非法字节范围返回 416。生产 Nginx 应向服务端转发 Range 与 If-Range 并保留商家凭证校验。

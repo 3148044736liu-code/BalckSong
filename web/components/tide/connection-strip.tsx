@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { appPath } from "@/lib/app-path";
+import { captureDownload, captureVersion } from "@/lib/capture-client";
 import type { Connection } from "@/lib/workspace";
 import { RiPulseLine } from "@remixicon/react";
 
@@ -24,7 +24,7 @@ const reasons: Record<string, string> = {
   receipt_missing:
     "已尝试提交，但未取得明确回执。请核对公屏，系统不会自动重发。",
   sender_unready: "直播间尚未就绪，请查看采集窗口。",
-  legacy: "旧版采集端不能报告具体原因。请升级到采集助手 1.3。",
+  legacy: "旧版采集端不能报告具体原因。请升级到新版采集助手。",
 };
 export const reasonText = (reason?: string | null) =>
   reasons[reason ?? ""] ?? "请查看采集电脑上的直播间。";
@@ -146,13 +146,13 @@ export function ConnectionStrip({
         <Indicator name="本机麦克风" light={mic} />
         <Indicator name="语音识别" light={asr} />
       </div>
-      {device?.connected && !device.version && (
+      {device?.connected && device.version !== captureVersion && (
         <a
           className="room-upgrade"
-          href={appPath("/TideCapture-1.3.0-win-x64.zip")}
+          href={captureDownload}
           download
         >
-          升级采集助手
+          升级采集助手 {captureVersion}
         </a>
       )}
     </section>

@@ -221,6 +221,17 @@
   gap: 10px;
   margin: 8px 0;
 }
+.post-analysis-settings {
+  border-block: 1px solid var(--line);
+  margin: 12px 0 4px;
+  padding: 8px 0;
+}
+.post-analysis-settings > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 14px;
+  padding: 5px 0;
+}
 .post-review :is(button, input, select, textarea):focus-visible,
 .post-recorder :is(button, select):focus-visible {
   outline: 2px solid var(--ocean);

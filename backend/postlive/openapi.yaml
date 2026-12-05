@@ -582,6 +582,373 @@
                 },
             },
         },
+      "/sessions/{id}/audio-manifest": {
+        "get": {
+          "summary": "查询场次音频的有效时长、缺口和录音时刻映射",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "id",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "清单时间单位均为毫秒",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": [
+                      "version",
+                      "status",
+                      "playableMs",
+                      "spans",
+                      "gaps",
+                      "missing"
+                    ],
+                    "properties": {
+                      "version": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "ready",
+                          "partial",
+                          "recording",
+                          "empty"
+                        ]
+                      },
+                      "playableMs": {
+                        "type": "number"
+                      },
+                      "sessionDurationMs": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "coverageMs": {
+                        "type": "number"
+                      },
+                      "spans": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "recordingId",
+                            "firstSeq",
+                            "lastSeq",
+                            "startMs",
+                            "endMs",
+                            "mediaStartMs",
+                            "mediaEndMs"
+                          ]
+                        }
+                      },
+                      "gaps": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "startMs",
+                            "endMs"
+                          ]
+                        }
+                      },
+                      "missing": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "recordingId",
+                            "firstSeq",
+                            "lastSeq",
+                            "reason"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "没有有效商家凭证"
+            },
+            "403": {
+              "description": "来源或商家权限错误"
+            },
+            "404": {
+              "description": "无权访问或没有可播音频"
+            },
+            "409": {
+              "description": "清单版本或录音完整性需要重新核对"
+            }
+          }
+        }
+      },
+      "/sessions/{id}/audio": {
+        "get": {
+          "summary": "一次请求回放本场现有 PCM，支持原生播放器和字节定位",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "id",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            {
+              "in": "query",
+              "name": "v",
+              "schema": {
+                "type": "string"
+              },
+              "description": "清单版本，回听部分录音时须提供"
+            },
+            {
+              "in": "header",
+              "name": "Range",
+              "schema": {
+                "type": "string"
+              },
+              "description": "单一字节范围，如 bytes=0-43"
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "完整 WAV 流",
+              "content": {
+                "audio/wav": {
+                  "schema": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            },
+            "206": {
+              "description": "指定字节范围，包含 Content-Range"
+            },
+            "401": {
+              "description": "没有有效商家凭证"
+            },
+            "403": {
+              "description": "来源或商家权限错误"
+            },
+            "404": {
+              "description": "无权访问或没有可播音频"
+            },
+            "409": {
+              "description": "清单版本或录音完整性需要重新核对"
+            },
+            "416": {
+              "description": "请求的范围无效"
+            }
+          }
+        },
+        "head": {
+          "summary": "查询同一 WAV 的长度及版本",
+          "parameters": [
+            {
+              "in": "path",
+              "name": "id",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            {
+              "in": "query",
+              "name": "v",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "返回 Content-Length、ETag 与 Accept-Ranges"
+            },
+            "401": {
+              "description": "没有有效商家凭证"
+            },
+            "403": {
+              "description": "来源或商家权限错误"
+            },
+            "404": {
+              "description": "无权访问或没有可播音频"
+            },
+            "409": {
+              "description": "清单版本或录音完整性需要重新核对"
+            }
+          }
+        }
+      },
+      "/sessions/{id}/timeline": {
+        "get": {
+          "summary": "整场文字稿，合并讲解和公屏发言",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            {
+              "name": "q",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "maxLength": 100,
+                "default": ""
+              }
+            },
+            {
+              "name": "after",
+              "in": "query",
+              "schema": {
+                "type": "string"
+              },
+              "description": "上一页的 next 原样传回。省略时从本场第一条发言开始。"
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "按相对时间和稳定标识排序，每页最多 100 条",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": [
+                      "items",
+                      "next"
+                    ],
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "key",
+                            "atMs",
+                            "endMs",
+                            "role",
+                            "channel",
+                            "speaker",
+                            "text",
+                            "clock",
+                            "segment",
+                            "revision",
+                            "edited",
+                            "unclear"
+                          ],
+                          "properties": {
+                            "key": {
+                              "type": "string"
+                            },
+                            "atMs": {
+                              "type": "integer",
+                              "description": "相对开播毫秒"
+                            },
+                            "endMs": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "role": {
+                              "enum": [
+                                "host",
+                                "assistant",
+                                "viewer",
+                                "mixed",
+                    "staff"
+                              ]
+                            },
+                            "channel": {
+                              "enum": [
+                                "speech",
+                                "chat"
+                              ]
+                            },
+                            "speaker": {
+                              "type": "string",
+                              "description": "公屏昵称。有些旧记录或转写没有昵称。"
+                            },
+                            "text": {
+                              "type": "string"
+                            },
+                            "clock": {
+                              "enum": [
+                                "asr",
+                                "recorded",
+                                "collector",
+                                "platform",
+                                "received"
+                              ]
+                            },
+                            "segment": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "可校对的转写片段 UUID"
+                            },
+                            "revision": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "edited": {
+                              "type": "boolean"
+                            },
+                            "unclear": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      "next": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "搜索词过长或翻页位置无效"
+            },
+            "401": {
+              "description": "登录凭证缺失或无效"
+            },
+            "403": {
+              "description": "来源或商家权限不符"
+            },
+            "404": {
+              "description": "场次不存在或无权访问"
+            }
+          }
+        }
+      },
       "/sessions/{id}/transcripts":
         {
           "get":

@@ -1,5 +1,6 @@
 import { source } from "./collector.ts";
-type Binding = { owner: string; room: string; roomId: string };
+export type ParticipantIds = { hostUserId?: string; assistantUserId?: string };
+type Binding = { owner: string; room: string; roomId: string } & ParticipantIds;
 
 function validRoom(value: unknown) {
   return (
@@ -35,7 +36,10 @@ export function bindings(env = process.env): Map<string, Binding> {
     if (!Array.isArray(rows)) throw Error("Expected a list of room bindings");
   } else {
     if (!TIDE_OWNER || !TIDE_ROOM || !TIDE_DYHUB_ROOM) return result;
-    rows = [{ owner: TIDE_OWNER, room: TIDE_ROOM, roomId: TIDE_DYHUB_ROOM }];
+    rows = [{ owner: TIDE_OWNER, room: TIDE_ROOM, roomId: TIDE_DYHUB_ROOM,
+      ...(env.TIDE_HOST_USER_ID ? {hostUserId: env.TIDE_HOST_USER_ID} : {}),
+      ...(env.TIDE_ASSISTANT_USER_ID ? {assistantUserId: env.TIDE_ASSISTANT_USER_ID} : {}),
+    }];
   }
   const upstream = new Set<string>();
   const rooms = new Set<string>();
@@ -45,6 +49,7 @@ export function bindings(env = process.env): Map<string, Binding> {
       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.owner) ||
       !validRoom(row.room) ||
       !validRoom(row.roomId) ||
+      [row.hostUserId, row.assistantUserId].some(id => id !== undefined && (typeof id !== "string" || !/^[1-9]\d{3,30}$/.test(id))) ||
       (typeof target === "object" && row.room !== row.roomId) ||
       result.has(row.owner) ||
       rooms.has(row.room) ||

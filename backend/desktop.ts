@@ -10,10 +10,11 @@ export function deviceRequest(path: string, payload?: object): Promise<any> {
     typeof target.managed !== "string"
   )
     return Promise.resolve(null);
+  const socketPath = target.managed;
   return new Promise((resolve) => {
     const req = request(
       {
-        socketPath: target.managed,
+        socketPath,
         path,
         method: payload ? "POST" : "GET",
         signal: AbortSignal.timeout(payload ? 9500 : 1800),
@@ -101,6 +102,7 @@ export async function queueAutomatic(
     !s.auto_replies ||
     s.mode !== "dyhub" ||
     p.blocked ||
+    p.participantRole === "host" || p.participantRole === "assistant" ||
     p.group !== id ||
     p.priority === "P0"
   )
@@ -130,11 +132,15 @@ export async function claim(c: PoolClient, s: any) {
   if (!live || live.ended) return null;
   const next = (
     await c.query(
-      "SELECT r.*,e.payload,e.answered FROM desktop_replies r JOIN events e USING(session_id,event_id) WHERE r.session_id=$1 AND r.status='queued' AND NOT EXISTS (SELECT 1 FROM desktop_replies x WHERE x.session_id=r.session_id AND (x.status='inflight' OR (x.status IN ('submitted','unknown') AND x.updated > now()-interval '8 seconds'))) ORDER BY (r.mode='manual') DESC,r.created LIMIT 1 FOR UPDATE OF r",
+      "SELECT r.*,e.payload,e.answered,(e.kind<>'chat' OR e.event_id IN (SELECT event_id FROM tide_legacy_staff($1))) AS staff_or_nonchat FROM desktop_replies r JOIN events e USING(session_id,event_id) WHERE r.session_id=$1 AND r.status='queued' AND NOT EXISTS (SELECT 1 FROM desktop_replies x WHERE x.session_id=r.session_id AND (x.status='inflight' OR (x.status IN ('submitted','unknown') AND x.updated > now()-interval '8 seconds'))) ORDER BY (r.mode='manual') DESC,r.created LIMIT 1 FOR UPDATE OF r",
       [s.id],
     )
   ).rows[0];
   if (!next) return null;
+  if (next.staff_or_nonchat) {
+    await c.query("UPDATE desktop_replies SET status='cancelled',updated=now() WHERE id=$1", [next.id]);
+    return null;
+  }
   if (next.mode === "auto") {
     const fact = await verifiedFact(c, s.owner, next.payload.content);
     if (

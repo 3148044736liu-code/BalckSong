@@ -77,7 +77,8 @@ export async function buildReport(c: PoolClient, session: string) {
     `DECLARE history NO SCROLL CURSOR FOR
      WITH timeline AS (
        SELECT occurred AS at,kind,answered,payload,seq AS ordering
-       FROM events WHERE session_id=$1 AND kind IN ('stage','room','chat','speech')
+       FROM events e WHERE session_id=$1 AND kind IN ('stage','room','chat','speech')
+         AND (kind<>'chat' OR NOT EXISTS (SELECT 1 FROM tide_legacy_staff($1) staff WHERE staff.event_id=e.event_id))
        ${transcriptSource}
      )
      SELECT at,kind,answered,payload,

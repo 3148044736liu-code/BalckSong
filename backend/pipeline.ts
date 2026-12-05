@@ -1,3 +1,5 @@
+import { participantFlags } from "./studio/display-user.mjs";
+import type { ParticipantIds } from "./bindings.ts";
 import { eventTiming } from "./event-time.ts";
 import { createHmac, randomBytes } from "node:crypto";
 const viewerSalt = randomBytes(32);
@@ -64,7 +66,7 @@ export function suggest(content: string) {
     : { intent: "互动", reply: "谢谢你来直播间！还想看看营地的哪个角落？" };
 }
 
-export function parse(input: unknown, scope: Scope) {
+export function parse(input: unknown, scope: Scope, captured?: ParticipantIds) {
   if (!input || typeof input !== "object") return;
   const e = input as Partial<DanmakuEvent>;
   if (
@@ -95,11 +97,14 @@ export function parse(input: unknown, scope: Scope) {
     if (typeof e.data?.content !== "string") return;
     const content = e.data.content.trim();
     if (
-      content.length > 500 ||
-      !/[\p{L}\p{N}]/u.test(content.replace(/\[[^\]]*\]/g, ""))
+      content.length > 500 || content.includes("\0") ||
+      (!captured && !/[\p{L}\p{N}]/u.test(content.replace(/\[[^\]]*\]/g, "")))
     )
       return;
     const nick = e.user?.nickname;
+    const displayNickname = typeof nick === "string" && nick.trim() && nick.trim().length <= 64 ? nick.trim() : undefined;
+    const flags = captured ? participantFlags(e.user, captured) : {};
+    const boundRole = Boolean(e.user?.id && (flags.isAnchor ? captured?.hostUserId === e.user.id : flags.isSender && captured?.assistantUserId === e.user.id));
     const token = (e.user as { viewer?: unknown } | undefined)?.viewer;
     const identity =
       typeof token === "string" && /^[a-f0-9]{64}$/.test(token)
@@ -108,6 +113,8 @@ export function parse(input: unknown, scope: Scope) {
     return {
       ...base,
       type: e.type,
+      hostIdConfigured: !!captured?.hostUserId,
+      assistantIdConfigured: !!captured?.assistantUserId,
       viewer:
         typeof identity === "string" &&
         /^(?:[1-9]\d{3,30}|[a-f0-9]{64})$/.test(identity)
@@ -117,10 +124,11 @@ export function parse(input: unknown, scope: Scope) {
               )
               .digest("hex")
           : undefined,
-      nickname:
-        typeof nick === "string" && nick.trim() && nick.length <= 64
-          ? nick
-          : "观众",
+      displayNickname,
+      nickname: displayNickname ?? "观众",
+      isAnchor: flags.isAnchor as boolean | undefined,
+      isSender: flags.isSender as boolean | undefined,
+      boundRole,
       content,
       ...suggest(content),
     };
@@ -141,13 +149,13 @@ export function parse(input: unknown, scope: Scope) {
 }
 export type TideEvent = NonNullable<ReturnType<typeof parse>>;
 
-export function pipeline(scope: Scope, sink: (event: TideEvent) => void) {
+export function pipeline(scope: Scope, sink: (event: TideEvent) => void, captured?: ParticipantIds) {
   const bus = new EventBus();
   const seen = new EventDeduplicator(10000);
   bus.subscribe(
     { roomId: scope.roomId, type: ["chat", "room", "roomStatus"] },
     (raw) => {
-      const event = parse(raw, scope);
+      const event = parse(raw, scope, captured);
       if (event && !seen.isDuplicate(event.event_id)) sink(event);
     },
   );
@@ -161,6 +169,7 @@ export function subscribe(
   target: Source,
   sink: (event: TideEvent) => void,
   state: (status: string) => void,
+  captured: ParticipantIds = {},
 ) {
   if (
     scope.simulated ||
@@ -172,5 +181,5 @@ export function subscribe(
       (!Number.isInteger(target) || target < 1 || target > 65535))
   )
     throw Error("Invalid subscription");
-  return listenRoom(target, scope.roomId, pipeline(scope, sink), state);
+  return listenRoom(target, scope.roomId, pipeline(scope, sink, captured), state);
 }

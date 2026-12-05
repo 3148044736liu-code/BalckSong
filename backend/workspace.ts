@@ -26,6 +26,7 @@ import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
+import { audienceChat, displayStaffRow, liveStaff, participantRoles, participantSettings, saveParticipantSettings } from "./participants.ts";
 
 export const db = new pg.Pool({
   host: "/var/run/postgresql",
@@ -134,7 +135,7 @@ async function viewerContext(
 ) {
   if (!viewer) return {};
   const { rows } = await c.query(
-    `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
+    `SELECT event_id,payload FROM events WHERE session_id=$1 AND ${audienceChat}
     AND payload->>'viewer'=$2 AND received >= $4::timestamptz-interval '10 minutes' AND received < $4::timestamptz+interval '1 millisecond'
     AND occurred BETWEEN $3::timestamptz-interval '10 minutes' AND $3
     AND ($5::bigint IS NULL OR seq<$5) AND NOT coalesce((payload->>'ignored')::boolean,false)
@@ -182,7 +183,8 @@ async function chat(
   const k = await knowledge(c, s.owner);
   const { rows: recent } = await c.query(
     `SELECT event_id,kind,payload,received,answered FROM events
- WHERE session_id=$1 AND received>=now()-interval '120 seconds' ORDER BY seq DESC LIMIT 250`,
+ WHERE session_id=$1 AND received>=now()-interval '120 seconds' AND kind<>'staff_chat'
+ AND event_id NOT IN (SELECT event_id FROM tide_legacy_staff($1)) ORDER BY seq DESC LIMIT 250`,
     [s.id],
   );
   // Session writes are serialized by the existing FOR UPDATE lock. Look up
@@ -426,7 +428,7 @@ async function record(
   time = new Date().toISOString(),
   origin = s.mode,
 ) {
-  await c.query(
+  return c.query(
     `INSERT INTO events(session_id,event_id,source,kind,payload,occurred) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
     [
       s.id,
@@ -448,8 +450,24 @@ async function persist(
 ) {
   const { type, event_id, timestamp } = event;
   if (type === "chat") {
-    const payload = { ...(await chat(c, s, event)), timing: event.timing };
-    await record(c, s, event_id, type, payload, timestamp, origin);
+    const staff = origin === "dyhub" && s.mode === "dyhub" && !event.simulated
+      ? await liveStaff(c, { id: s.id, owner: s.owner, room: s.room }, event)
+      : undefined;
+    if (staff) {
+      await record(c, s, event_id, "staff_chat", {
+        ...staff, nickname: event.displayNickname ?? (staff.participantRole === "host" ? "主播" : "直播助手"),
+        content: event.content, viewer: event.viewer, timing: event.timing,
+      }, timestamp, origin);
+      return;
+    }
+    const excludedRoles = [
+      ...(event.isAnchor === false ? ["host"] : []),
+      ...(event.isSender === false ? ["assistant"] : []),
+    ];
+    const payload = { ...(await chat(c, s, event)), participantRole: "viewer",
+      ...(excludedRoles.length ? { excludedParticipantRoles: excludedRoles } : {}), timing: event.timing };
+    const inserted = await record(c, s, event_id, type, payload, timestamp, origin);
+    if (!inserted.rowCount) return;
     if (
       origin === "dyhub" &&
       desktop?.sender &&
@@ -668,7 +686,7 @@ async function mutate(
       check(
         (
           await c.query(
-            "SELECT 1 FROM events WHERE session_id=$1 AND event_id=$2 AND kind='chat' AND source='dyhub'",
+            `SELECT 1 FROM events WHERE session_id=$1 AND event_id=$2 AND ${audienceChat} AND source='dyhub'`,
             [s.id, id],
           )
         ).rowCount,
@@ -726,7 +744,7 @@ async function mutate(
       const event = field(b.event, 160);
       const row = (
         await c.query(
-          "SELECT payload FROM events WHERE session_id=$1 AND event_id=$2 AND kind='chat' AND NOT answered FOR UPDATE",
+          `SELECT payload FROM events WHERE session_id=$1 AND event_id=$2 AND ${audienceChat} AND NOT answered FOR UPDATE`,
           [s.id, event],
         )
       ).rows[0];
@@ -768,9 +786,9 @@ async function mutate(
       check(typeof b.answered === "boolean", "状态无效");
       const target = field(b.event, 160);
       const { rows } = await c.query(
-        `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
+        `SELECT event_id,payload FROM events WHERE session_id=$1 AND ${audienceChat}
       AND (event_id=$2 OR ($3 AND NOT answered AND NOT coalesce((payload->>'ignored')::boolean,false)
-      AND payload->>'group'=(SELECT payload->>'group' FROM events WHERE session_id=$1 AND event_id=$2 AND kind='chat'))) FOR UPDATE`,
+      AND payload->>'group'=(SELECT payload->>'group' FROM events WHERE session_id=$1 AND event_id=$2 AND ${audienceChat}))) FOR UPDATE`,
         [s.id, target, b.answered && b.together === true],
       );
       check(rows.length, "找不到问题");
@@ -906,7 +924,8 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
   const sessions = (
     await c.query(
       `SELECT s.id,room,title,mode,stage,step,started,ended,auto_replies,
- (SELECT count(*)::int FROM events WHERE session_id=s.id AND kind='chat') AS chats
+ ((SELECT count(*) FROM events WHERE session_id=s.id AND kind='chat') -
+  (SELECT count(*) FROM tide_legacy_staff(s.id)))::int AS chats
  FROM sessions s WHERE owner=$1 ORDER BY started DESC LIMIT 100`,
       [owner],
     )
@@ -920,11 +939,24 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     );
     events = (
       await c.query(
-        `SELECT recent.*,r.status AS delivery,r.mode AS delivery_mode,r.failure_reason AS delivery_reason FROM (SELECT event_id,kind,source,occurred,received,answered,payload,seq
-  FROM events WHERE session_id=$1 ORDER BY seq DESC LIMIT 500) AS recent LEFT JOIN desktop_replies r ON r.session_id=$1 AND r.event_id=recent.event_id ORDER BY seq`,
+        `WITH legacy AS MATERIALIZED (SELECT * FROM tide_legacy_staff($1)), recent AS (
+          (SELECT e.*,NULL::text AS legacy_role FROM events e
+           WHERE e.session_id=$1 AND e.kind<>'staff_chat' AND e.event_id NOT IN (SELECT event_id FROM legacy)
+           ORDER BY e.seq DESC LIMIT 500)
+          UNION ALL
+          (SELECT staff.* FROM (
+             (SELECT e.*,NULL::text AS legacy_role FROM events e WHERE e.session_id=$1 AND e.kind='staff_chat'
+              ORDER BY e.seq DESC LIMIT 250)
+             UNION ALL
+             SELECT e.*,l.participant_role AS legacy_role FROM legacy l JOIN events e ON e.session_id=$1 AND e.event_id=l.event_id
+           ) staff ORDER BY staff.seq DESC LIMIT 250)
+         ) SELECT recent.event_id,recent.kind,recent.source,recent.occurred,recent.received,recent.answered,recent.payload,recent.seq,
+           recent.legacy_role,r.status AS delivery,r.mode AS delivery_mode,r.failure_reason AS delivery_reason
+           FROM recent LEFT JOIN desktop_replies r USING(session_id,event_id) ORDER BY recent.seq`,
         [current],
       )
-    ).rows;
+    ).rows.map(({legacy_role, ...row}) => row.kind === "staff_chat" || legacy_role
+      ? displayStaffRow(row, legacy_role ?? row.payload.participantRole) : row);
   }
   const k = await knowledge(c, owner);
   const { items, version, options, allowed } = k;
@@ -1159,6 +1191,28 @@ export async function workspace(
       }
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
+      if (b.action === "participantRoles") {
+        const ids = b.eventIds;
+        check(Array.isArray(ids) && ids.length >= 1 && ids.length <= 500 &&
+          ids.every(id => typeof id === "string" && id.trim() && id.length <= 160 && !id.includes("\0")), "请提供 1 至 500 个事件标识");
+        const roles = await participantRoles(c, owner, uuid(b.session), ids);
+        if (!roles) throw new Denied("无权读取该场次");
+        return { data: { roles } };
+      }
+      if (b.action === "participantSettings" || b.action === "saveParticipantSettings") {
+        const binding = bindings().get(owner);
+        if (!binding) throw new Denied("请从已绑定直播间的商家工作台设置发言身份");
+        if (b.action === "saveParticipantSettings") {
+          if (b.workspace !== owner || b.room !== binding.room) throw new Denied("工作区或直播间已变更，请重新打开设置");
+          check(typeof b.hostNickname === "string" && typeof b.assistantNickname === "string", "请核对主播和副播昵称");
+          const host = field(b.hostNickname, 64, false), assistant = field(b.assistantNickname, 64, false);
+          check(!/[\u0000-\u001f\u007f]/.test(host + assistant) && (!host || host !== assistant), "两个角色请使用不同的单行昵称");
+          const revision = b.revision === null ? null : uuid(b.revision);
+          const saved = await saveParticipantSettings(c, owner, binding.room, host, assistant, revision, uuid(b.request));
+          check(saved, "身份设置已被更新，请重新读取后保存");
+        }
+        return { data: { workspace: owner, room: binding.room, ...await participantSettings(c, owner, binding.room) } };
+      }
       if(b.action==="connectionStatus"){
         const connection=publicConnection(owner);
         return {data:{connection,senderReady:connection.sender}};
@@ -1248,7 +1302,7 @@ export async function workspace(
 export async function databaseReady() {
   try {
     await db.query(
-      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_replies,desktop_replies.failure_reason,workspace_devices.digest FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices LIMIT 0",
+      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_replies,desktop_replies.failure_reason,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings LIMIT 0",
     );
     return true;
   } catch {
@@ -1367,15 +1421,16 @@ export async function startAuthorized() {
       for (const s of current) {
         if (active.has(s.id)) continue;
         const { owner, roomId } = approved.get(s.owner)!;
+        let eventWrites = Promise.resolve();
         const write = (event: TideEvent) => {
           if (Date.parse(event.timestamp) < s.started.getTime() - 1000) return;
-          void transaction(async (c) => {
+          eventWrites = eventWrites.then(() => transaction(async (c) => {
             const valid = await c.query(
               "SELECT * FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NULL FOR UPDATE",
               [s.id, owner],
             );
             if (valid.rowCount) await persist(c, valid.rows[0], event);
-          }).catch(() =>
+          })).catch(() =>
             console.error("authorized stream: event could not be recorded"),
           );
         };
@@ -1410,6 +1465,7 @@ export async function startAuthorized() {
                 console.error("authorized stream: status write failed"),
               );
           },
+          approved.get(s.owner),
         );
         active.set(s.id, stop);
       }

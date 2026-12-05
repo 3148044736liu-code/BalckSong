@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   RiFileTextLine,
   RiPlayCircleLine,
   RiRefreshLine,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
+import { SessionTranscript } from "./session-transcript";
+import { FullSessionAudio } from "./full-session-audio";
 import type { NextPlan, Session } from "@/lib/workspace";
 import {
   postApi,
-  postBase,
   duration,
   statusLabels,
   matchLabels,
@@ -97,7 +98,7 @@ export function PostliveReview({
   plan: (p: NextPlan) => void;
 }) {
   const [info, setInfo] = useState<{
-    recordings: { id: string; state: string; last_seq: number | null }[];
+    recordings: { id: string; state: string; last_seq: number | null; revision: number; asr_state: string; asr_live_state?: string | null }[];
     chunks: AudioChunk[];
     jobs: Job[];
     capabilities: { model: boolean; modelReason?: string | null };
@@ -108,25 +109,17 @@ export function PostliveReview({
     [busy, setBusy] = useState(false);
   const [min, setMin] = useState(0),
     [max, setMax] = useState(60);
-  const [transcripts, setTranscripts] = useState<Transcript[]>([]),
-    [textOffset, setTextOffset] = useState(0),
-    [nextText, setNextText] = useState<number | null>(null);
-  const [search, setSearch] = useState(""),
-    [query, setQuery] = useState("");
   const [matches, setMatches] = useState<QuestionMatch[]>([]),
     [matchOffset, setMatchOffset] = useState(0),
     [nextMatch, setNextMatch] = useState<number | null>(null);
-  const [tab, setTab] = useState("summary"),
-    [editing, setEditing] = useState<Transcript>(),
-    [editedText, editText] = useState("");
+  const [tab, setTab] = useState("transcript");
+  const [refreshCount, refreshTranscript] = useState(0);
   const [fix, setFix] = useState<QuestionMatch>(),
     [choices, setChoices] = useState<Transcript[]>([]),
     [checked, setChecked] = useState<string[]>([]);
   const [fixStatus, setFixStatus] = useState("unknown"),
     [fixCompleteness, setFixCompleteness] = useState("unknown");
-  const [target, setTarget] = useState<{ time: number; end: number }>(),
-    [audioIndex, setAudioIndex] = useState(-1);
-  const player = useRef<HTMLAudioElement>(null);
+  const [target, setTarget] = useState<{ time: number; end: number }>();
   useEffect(() => {
     if (job) onVersion?.(job.id + ":" + job.state + ":" + job.stale);
   }, [job?.id, job?.state, job?.stale, onVersion]);
@@ -157,27 +150,6 @@ export function PostliveReview({
       clearInterval(timer);
     };
   }, [load]);
-  const loadText = useCallback(async () => {
-    const data = await postApi(
-      "/sessions/" +
-        session.id +
-        "/transcripts?offset=" +
-        textOffset +
-        "&q=" +
-        encodeURIComponent(query),
-    );
-    setTranscripts(
-      data.items.map((x: Transcript) => ({
-        ...x,
-        start_ms: Number(x.start_ms),
-        end_ms: Number(x.end_ms),
-      })),
-    );
-    setNextText(data.nextOffset);
-  }, [session.id, textOffset, query]);
-  useEffect(() => {
-    void loadText().catch((e) => setError(e.message));
-  }, [loadText, job?.state]);
   const loadMatches = useCallback(async () => {
     if (!jobId) return;
     const data = await postApi(
@@ -201,25 +173,7 @@ export function PostliveReview({
     }
   }
   function playAt(time: number, end: number) {
-    const chunks = info?.chunks ?? [],
-      index = chunks.findIndex(
-        (c) =>
-          Number(c.start_ms) + c.samples / 16 > time &&
-          Number(c.start_ms) < end,
-      );
-    if (index < 0) {
-      setError("这段原音频缺失或已不可用");
-      return;
-    }
     setTarget({ time, end });
-    setAudioIndex(index);
-    if (index === audioIndex && player.current) {
-      player.current.currentTime = Math.max(
-        0,
-        (time - Number(chunks[index].start_ms)) / 1000,
-      );
-      void player.current.play().catch(() => setError("请点击播放器播放按钮"));
-    }
   }
   async function playEvidence(id: string) {
     const q = job?.result?.summary.questionEvidence?.[id];
@@ -258,8 +212,9 @@ export function PostliveReview({
     });
   }
   const report = job?.result,
-    summary = report?.summary,
-    chunk = info?.chunks[audioIndex];
+    summary = report?.summary;
+  const audioVersion = [info?.chunks.length, ...(info?.recordings ?? []).map(r => [r.id, r.state, r.last_seq].join(":"))].join("|");
+  const textVersion = [refreshCount, job?.state, ...(info?.recordings ?? []).map(r => [r.revision, r.asr_state, r.asr_live_state].join(":"))].join("|");
   const running = job && !complete.has(job.state);
   const blocked =
     busy ||
@@ -311,7 +266,7 @@ export function PostliveReview({
           size="small"
           variant="secondary"
           leadingIcon={RiRefreshLine}
-          onClick={() => void perform(load)}
+          onClick={() => void perform(async () => { await load(); refreshTranscript(n => n + 1); })}
         >
           刷新
         </Button>
@@ -321,6 +276,25 @@ export function PostliveReview({
           {error}
         </p>
       )}
+      <div className="post-tabs" role="tablist" aria-label="复盘内容">
+        {[
+          ["transcript", "全程文字稿"],
+          ["summary", "整场总结"],
+          ["matches", "弹幕与回答"],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {!!info?.recordings.length && <FullSessionAudio sessionId={session.id} refreshKey={audioVersion} seek={target} />}
+      <details className="post-analysis-settings" open={tab === "summary" || undefined}>
+        <summary>转写任务与复盘设置</summary>
       <div className="post-controls">
         <label>
           弹幕后开始寻找（秒）
@@ -470,7 +444,7 @@ export function PostliveReview({
       )}
       {(job?.stale || report?.needsRefresh) && (
         <p className="notice" role="status">
-          原文或人工关联已更新，此报告保留旧版统计。重新生成后会使用最新校对内容。
+          本场转写、账号身份或问答关联已更新。重新生成复盘后可查看最新统计。
         </p>
       )}
       {report && (
@@ -527,65 +501,7 @@ export function PostliveReview({
           {report.metrics.notObserved} 个。
         </small>
       )}
-      <div className="post-tabs" role="tablist" aria-label="复盘内容">
-        {[
-          ["summary", "整场总结"],
-          ["transcript", "全程文字稿"],
-          ["matches", "弹幕与回答"],
-        ].map(([id, label]) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {target && chunk && (
-        <div className="post-player">
-          <strong>
-            回听 {duration(target.time)}～{duration(target.end)}
-          </strong>
-          <audio
-            ref={player}
-            controls
-            preload="metadata"
-            src={
-              postBase +
-              "/recordings/" +
-              chunk.recording_id +
-              "/chunks/" +
-              chunk.seq +
-              "/audio"
-            }
-            onLoadedMetadata={() => {
-              if (player.current) {
-                player.current.currentTime = Math.max(
-                  0,
-                  (target.time - Number(chunk.start_ms)) / 1000,
-                );
-                void player.current.play().catch(() => {});
-              }
-            }}
-            onTimeUpdate={() => {
-              if (
-                player.current &&
-                Number(chunk.start_ms) + player.current.currentTime * 1000 >=
-                  target.end
-              )
-                player.current.pause();
-            }}
-            onEnded={() => {
-              const next = info?.chunks[audioIndex + 1];
-              if (next && Number(next.start_ms) < target.end)
-                setAudioIndex(audioIndex + 1);
-            }}
-            onError={() => setError("音频无法播放，请刷新或核对录音文件")}
-          />
-        </div>
-      )}
+      </details>
       {tab === "summary" && (
         <div role="tabpanel" className="post-content">
           {!summary ? (
@@ -706,120 +622,8 @@ export function PostliveReview({
         </div>
       )}
       {tab === "transcript" && (
-        <div role="tabpanel" className="post-content">
-          <form
-            className="row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setTextOffset(0);
-              setQuery(search);
-            }}
-          >
-            <label>
-              搜索全场文字
-              <input
-                value={search}
-                maxLength={100}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="输入关键词"
-              />
-            </label>
-            <Button size="small" type="submit">
-              搜索
-            </Button>
-          </form>
-          {!transcripts.length && (
-            <p className="empty">尚无转写结果，或没有匹配的文字。</p>
-          )}
-          {transcripts.map((s) => (
-            <article className="post-transcript" key={s.id}>
-              <div className="row">
-                <button
-                  className="post-link"
-                  onClick={() => playAt(s.start_ms, s.end_ms)}
-                >
-                  <RiPlayCircleLine aria-hidden="true" />
-                  {duration(s.start_ms)}～{duration(s.end_ms)}
-                </button>
-                <small>
-                  {s.quality.unclear
-                    ? "识别不清，请回听"
-                    : s.quality.edited
-                      ? "已人工校对"
-                      : "自动转写 · 时间为估计"}
-                </small>
-              </div>
-              {editing?.id === s.id ? (
-                <>
-                  <textarea
-                    aria-label="校对转写"
-                    value={editedText}
-                    maxLength={3000}
-                    onChange={(e) => editText(e.target.value)}
-                  />
-                  <div className="row">
-                    <Button
-                      size="small"
-                      disabled={busy || !editedText.trim()}
-                      onClick={() =>
-                        void perform(async () => {
-                          await postApi("/transcripts/" + s.id, "PATCH", {
-                            text: editedText,
-                            revision: s.revision,
-                          });
-                          setEditing(undefined);
-                          await loadText();
-                          await load();
-                        })
-                      }
-                    >
-                      保存校对
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="secondary"
-                      onClick={() => setEditing(undefined)}
-                    >
-                      取消
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p>{s.text}</p>
-                  <button
-                    className="post-link"
-                    onClick={() => {
-                      setEditing(s);
-                      editText(s.text);
-                    }}
-                  >
-                    校对文字
-                  </button>
-                </>
-              )}
-            </article>
-          ))}
-          <div className="row">
-            <Button
-              size="small"
-              variant="secondary"
-              disabled={!textOffset}
-              onClick={() => setTextOffset(Math.max(0, textOffset - 100))}
-            >
-              上一页
-            </Button>
-            <span>第 {Math.floor(textOffset / 100) + 1} 页</span>
-            <Button
-              size="small"
-              variant="secondary"
-              disabled={nextText === null}
-              onClick={() => setTextOffset(nextText!)}
-            >
-              下一页
-            </Button>
-          </div>
-        </div>
+        <SessionTranscript session={session} chunks={info?.chunks} version={textVersion}
+          onPlayback={playAt} onEdited={load} />
       )}
       {tab === "matches" && (
         <div role="tabpanel" className="post-content">

@@ -32,6 +32,10 @@ export type Item = {
   valid: boolean;
   updated: string;
 };
+export type ParticipantRole = "host" | "assistant" | "viewer" | "unknown";
+export type ParticipantSettingsData = {
+  workspace: string; room: string; hostNickname: string; assistantNickname: string; revision: string | null;
+};
 export type Entry = {
   event_id: string;
   delivery?: string;
@@ -45,6 +49,7 @@ export type Entry = {
   payload: {
     online: number;
     nickname: string;
+    participantRole?: ParticipantRole;
     method?: "manual" | "vosk";
     intent: string;
     scene?: string;
@@ -272,6 +277,7 @@ export function useWorkspace() {
     act,
     active,
     session,
+    events: data.events,
     messages,
     metrics,
     probe,

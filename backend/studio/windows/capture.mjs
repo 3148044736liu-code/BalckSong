@@ -8,11 +8,13 @@ import { chromium } from "playwright-core";
 import { LiveSession } from "./dist/collector/liveSession.js";
 import { EventDeduplicator } from "./dist/pipeline/dedupe.js";
 import { normalize } from "./dist/pipeline/normalizer.js";
-import { displayUser } from "./display-user.mjs";
+import { displayUser, publicChatText } from "./display-user.mjs";
+import { observeParticipants } from "./participant-identities.mjs";
 
 const input = createInterface({ input: process.stdin });
 let browser,
   roomPage,
+  participants,
   sending = false;
 const boot = randomUUID();
 const profile = join(
@@ -36,20 +38,22 @@ async function showRoom() {
 }
 async function capability(ws) {
   if (sending) return;
-  const activeRun = run;
+  const activeRun = run, activePage = roomPage;
   const reason = activeRun
-    ? await senderStatus(roomPage, roomId)
+    ? await senderStatus(activePage, roomId)
     : "waiting_room";
-  if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun)
+  if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun && roomPage === activePage) {
+    participants?.senderStatus(reason);
     ws.send(
       JSON.stringify({
         boot,
         run: activeRun,
         sender: reason === "ready",
         senderReason: reason,
-        clientVersion: "1.3.0",
+        clientVersion: "1.4.0",
       }),
     );
+  }
 }
 async function command(ws, frame) {
   const job = frame.command;
@@ -119,6 +123,7 @@ async function closeWindow() {
   await browser?.close().catch(() => {});
   browser = undefined;
   roomPage = undefined;
+  participants = undefined;
 }
 function change(next, force = false) {
   if (!force && run === next) return;
@@ -154,6 +159,8 @@ function change(next, force = false) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Network.enable");
       const url = "https://live.douyin.com/" + roomId;
+      const authors = observeParticipants(page, roomId);
+      participants = authors;
       session = new LiveSession(roomId, page, cdp, {
         onMessage(message, meta) {
           if (run !== next || target !== channel || quitting) return;
@@ -167,7 +174,7 @@ function change(next, force = false) {
             return;
           const data =
             e.type === "chat"
-              ? { content: e.data.content }
+              ? { content: publicChatText(e) }
               : { total: e.data.total };
           send({
             event: {
@@ -181,7 +188,7 @@ function change(next, force = false) {
                 performance.now(),
                 Date.now(),
               ),
-              user: displayUser(e, next),
+              user: displayUser(e, next, authors.idsFor(e)),
               data,
             },
           });

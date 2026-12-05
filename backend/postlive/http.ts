@@ -1,7 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID, createHash } from "node:crypto";
 import { singleStore } from "../bindings.ts";
-import { mkdir, open, rename, readFile } from "node:fs/promises";
+import { sessionTimeline } from "./timeline.ts";
+import { fileIssue, sendSessionAudio, sessionAudio } from "./audio.ts";
+import { bytesPerSample, sendWave } from "./audio-stream.ts";
+import { persistChunk } from "./audio-upload.ts";
+export { byteRange, wave } from "./audio-stream.ts";
 import { join, resolve } from "node:path";
 import { db } from "../workspace.ts";
 import { bindings } from "../bindings.ts";
@@ -108,48 +112,19 @@ async function ownedRecording(c: any, owner: string, id: string, lock = false) {
   ensure(r, "NOT_FOUND", "录音不存在或无权访问", 404);
   return r;
 }
+async function legacyStaffFingerprint(c: Pick<typeof db, "query">, session: string) {
+  const result = await c.query(
+    `SELECT md5(string_agg(e.seq::text, ',' ORDER BY e.seq)) AS signature
+     FROM tide_legacy_staff($1) role JOIN events e ON e.session_id=$1 AND e.event_id=role.event_id
+     WHERE e.kind='chat'`,
+    [session],
+  );
+  return result.rows[0].signature as string | null;
+}
 function json(res: ServerResponse, status: number, data: unknown) {
   res
     .writeHead(status, { "Content-Type": "application/json; charset=utf-8" })
     .end(JSON.stringify(data));
-}
-export function wave(pcm: Buffer, rate = 16000) {
-  const h = Buffer.alloc(44);
-  h.write("RIFF");
-  h.writeUInt32LE(36 + pcm.length, 4);
-  h.write("WAVEfmt ", 8);
-  h.writeUInt32LE(16, 16);
-  h.writeUInt16LE(1, 20);
-  h.writeUInt16LE(1, 22);
-  h.writeUInt32LE(rate, 24);
-  h.writeUInt32LE(rate * 2, 28);
-  h.writeUInt16LE(2, 32);
-  h.writeUInt16LE(16, 34);
-  h.write("data", 36);
-  h.writeUInt32LE(pcm.length, 40);
-  return Buffer.concat([h, pcm]);
-}
-export function byteRange(header: string | undefined, size: number) {
-  if (!header) return null;
-  const m = /^bytes=(\d*)-(\d*)$/.exec(header);
-  ensure(m && !!(m[1] || m[2]), "RANGE", "音频范围无效", 416);
-  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
-  const end = m[1]
-    ? m[2]
-      ? Math.min(size - 1, Number(m[2]))
-      : size - 1
-    : size - 1;
-  ensure(
-    Number.isSafeInteger(start) &&
-      Number.isSafeInteger(end) &&
-      start >= 0 &&
-      end >= start &&
-      start < size,
-    "RANGE",
-    "音频范围无效",
-    416,
-  );
-  return { start, end };
 }
 export async function postlive(req: IncomingMessage, res: ServerResponse) {
   const received = Date.now(),
@@ -163,7 +138,8 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
       url = new URL(req.url!, "http://localhost"),
       path = url.pathname.replace(/^\/postlive/, "");
     ensure(
-      ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method),
+      ["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method) ||
+        (method === "HEAD" && /^\/(?:sessions\/[^/]+|recordings\/[^/]+\/chunks\/\d+)\/audio$/.test(path)),
       "METHOD",
       "不支持此请求",
       405,
@@ -181,7 +157,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
       "来源无效",
       403,
     );
-    if (method !== "GET")
+    if (method !== "GET" && method !== "HEAD")
       ensure(req.headers["x-tide"] === "1", "CSRF", "请求校验失败", 403);
     const key = req.headers.cookie?.match(
       /(?:^|; *)tide_space=([a-f0-9]{64})(?:;|$)/,
@@ -362,6 +338,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
             "同序号音频不同",
             409,
           );
+          await persistChunk(chunkPath(id, seq), pcm, hash, true);
           return;
         }
         ensure(
@@ -397,32 +374,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
           "本场录音超过四小时配额",
           413,
         );
-        const path = chunkPath(id, seq);
-        await mkdir(join(dataRoot(), id), { recursive: true, mode: 0o700 });
-        let existing: Buffer | undefined;
-        try {
-          existing = await readFile(path);
-        } catch (e: any) {
-          if (e.code !== "ENOENT") throw e;
-        }
-        if (existing)
-          ensure(
-            createHash("sha256").update(existing).digest("hex") === hash,
-            "CHUNK_CONFLICT",
-            "磁盘已有不同音频",
-            409,
-          );
-        else {
-          const temp = path + "." + randomUUID() + ".tmp",
-            file = await open(temp, "wx", 0o600);
-          try {
-            await file.writeFile(pcm);
-            await file.sync();
-          } finally {
-            await file.close();
-          }
-          await rename(temp, path);
-        }
+        await persistChunk(chunkPath(id, seq), pcm, hash, false);
         await c.query(
           "INSERT INTO post_chunks(recording_id,seq,start_ms,samples,sha256,uncertainty_ms) VALUES($1,$2,$3,$4,$5,$6)",
           [id, seq, start, samples, hash, uncertainty],
@@ -471,39 +423,25 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
       return json(res, 200, result);
     }
     if (
-      (m = /^\/recordings\/([^/]+)\/chunks\/(\d+)\/audio$/.exec(path)) &&
-      method === "GET"
+      (m = /^\/sessions\/([^/]+)\/(audio|audio-manifest)$/.exec(path)) &&
+      (method === "GET" || method === "HEAD")
     ) {
-      const r = await ownedRecording(db, owner, m[1]),
-        seq = integer(Number(m[2]), 0, 10000);
-      ensure(
-        (
-          await db.query(
-            "SELECT 1 FROM post_chunks WHERE recording_id=$1 AND seq=$2",
-            [r.id, seq],
-          )
-        ).rowCount,
-        "NOT_FOUND",
-        "音频块不存在",
-        404,
-      );
-      const wav = wave(await readFile(chunkPath(r.id, seq))),
-        range = byteRange(req.headers.range, wav.length);
-      res.setHeader("Content-Type", "audio/wav");
-      res.setHeader("Accept-Ranges", "bytes");
-      res.setHeader("Content-Disposition", 'inline; filename="audio.wav"');
-      if (range) {
-        res.setHeader(
-          "Content-Range",
-          "bytes " + range.start + "-" + range.end + "/" + wav.length,
-        );
-        res.setHeader("Content-Length", range.end - range.start + 1);
-        res.writeHead(206).end(wav.subarray(range.start, range.end + 1));
-      } else {
-        res.setHeader("Content-Length", wav.length);
-        res.writeHead(200).end(wav);
-      }
-      return;
+      const session = await ownedSession(db, owner, m[1]);
+      const plan = await sessionAudio(owner, session, chunkPath);
+      if (m[2] === "audio-manifest") return json(res, 200, plan.manifest);
+      return await sendSessionAudio(req, res, plan, url.searchParams.get("v"));
+    }
+    if (
+      (m = /^\/recordings\/([^/]+)\/chunks\/(\d+)\/audio$/.exec(path)) &&
+      (method === "GET" || method === "HEAD")
+    ) {
+      const recording = await ownedRecording(db, owner, m[1]);
+      const seq = integer(Number(m[2]), 0, 10000);
+      const row = (await db.query("SELECT samples,sha256 FROM post_chunks WHERE recording_id=$1 AND seq=$2", [recording.id, seq])).rows[0];
+      ensure(row, "NOT_FOUND", "音频块不存在", 404);
+      const file = { path: chunkPath(recording.id, seq), samples: row.samples, sha256: row.sha256 };
+      ensure(!(await fileIssue(file)), "AUDIO_INCOMPLETE", "录音分片缺失或长度不符", 409);
+      return await sendWave(req, res, [file], file.samples * bytesPerSample, file.sha256);
     }
     if (
       (m = /^\/sessions\/([^/]+)\/analyses$/.exec(path)) &&
@@ -582,6 +520,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
             revision: x.revision,
           })),
           watermark,
+          staffSignature: await legacyStaffFingerprint(c, s.id),
           started: s.started.toISOString(),
           ended: s.ended.toISOString(),
         };
@@ -626,8 +565,9 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
           [owner, job.session_id],
         )
       ).rows;
+      const staffChanged = job.result && (job.input.staffSignature ?? null) !== await legacyStaffFingerprint(db, job.session_id);
       const stale =
-        current.length !== job.input.recordings.length ||
+        staffChanged || current.length !== job.input.recordings.length ||
         current.some(
           (r: any) =>
             !job.input.recordings.some(
@@ -641,6 +581,10 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
         input: undefined,
         stale,
       });
+    }
+    if ((m = /^\/sessions\/([^/]+)\/timeline$/.exec(path)) && method === "GET") {
+      const session = await ownedSession(db, owner, m[1]);
+      return json(res, 200, await sessionTimeline(db, owner, session.id, url.searchParams));
     }
     if (
       (m = /^\/sessions\/([^/]+)\/transcripts$/.exec(path)) &&

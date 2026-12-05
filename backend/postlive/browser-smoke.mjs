@@ -110,6 +110,8 @@ try {
   console.log(
     "PASS offline audio resumed, session end flushed final partial chunk",
   );
+  if (!(await page.getByRole("button", { name: "转写与规则复盘", exact: true }).isVisible()))
+    await page.getByText("转写任务与复盘设置", { exact: true }).click();
   await page
     .getByRole("button", { name: "转写与规则复盘", exact: true })
     .click();

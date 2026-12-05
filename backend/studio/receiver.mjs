@@ -141,7 +141,7 @@ export async function receiver(listener, roomId, digest, bus, deviceFile) {
         }
         if (ws.desktop && uuid.test(frame?.boot)) {
           ws.lastCapability = received;
-          ws.version = frame.clientVersion === "1.3.0" ? "1.3.0" : null;
+          ws.version = ["1.3.0", "1.4.0"].includes(frame.clientVersion) ? frame.clientVersion : null;
           ws.reason = safeReason(frame.senderReason);
           ws.boot = frame.boot;
           ws.sender =

@@ -1,4 +1,5 @@
 import { LivePrompter } from "./live-prompter";
+import { LiveChatFeed, isStaffChat } from "./live-chat-feed";
 import { LiveWeather } from "./live-weather";
 import { LibraryHints } from "./library-hints";
 import { diagnose } from "@/lib/diagnose";
@@ -216,11 +217,15 @@ export function Live({
   const [pinned, pin] = useState<{ session?: string; id: string } | null>(null);
   const [manualPick,setManualPick]=useState(0);
   const [short, setShort] = useState(false);
-  const focused =
-    w && pinned && pinned.session === session?.id
-      ? w.messages.findIndex((m) => m.event_id === pinned.id)
-      : selectedIndex;
+  const pinnedIndex = w && pinned && pinned.session === session?.id
+    ? w.messages.findIndex(message => message.event_id === pinned.id)
+    : undefined;
+  const focused = pinnedIndex ?? selectedIndex;
   const selected = focused === -1 ? null : focused;
+  useEffect(() => {
+    // The header assistant shares the viewer index when the snapshot window shifts.
+    if (pinnedIndex !== undefined && selected !== selectedIndex) selectIndex(selected);
+  }, [pinnedIndex, selected, selectedIndex, selectIndex]);
   function choose(index: number | null) {
     const message = index === null ? undefined : w?.messages[index];
     pin(message ? { session: session?.id, id: message.event_id } : null);
@@ -357,12 +362,13 @@ export function Live({
     .find(
       (event) => event.kind === "connection" || event.kind === "roomStatus",
     );
+  const hasStaffChat = w?.data.events.some(isStaffChat);
   const labels: Record<string, string> = {
     joining: "正在连接房间",
     offline: "已断开，重连次数已用完",
     error: "数据源异常",
     closed:
-      w?.messages.length || w?.metrics.length
+      w?.messages.length || w?.metrics.length || hasStaffChat
         ? "直播已结束或连接已关闭"
         : "暂未确认开播",
     stopped: "数据源已停止",
@@ -373,13 +379,15 @@ export function Live({
     labels[streamState?.payload.status ?? ""] ??
     (w?.messages.some((m) => m.source === "dyhub")
       ? "已收到弹幕"
-      : w?.metrics.length
-        ? "已收到在线人数，等待弹幕"
-        : streamState?.payload.status === "live"
-          ? "直播中，等待弹幕"
-          : streamState?.payload.status === "connected"
-            ? "通道已连接，等待房间数据"
-            : "等待连接");
+      : hasStaffChat
+        ? "已收到工作人员公屏发言"
+        : w?.metrics.length
+          ? "已收到在线人数，等待弹幕"
+          : streamState?.payload.status === "live"
+            ? "直播中，等待弹幕"
+            : streamState?.payload.status === "connected"
+              ? "通道已连接，等待房间数据"
+              : "等待连接");
   return (
     <>
       <div className="heading">
@@ -458,7 +466,7 @@ export function Live({
             </h2>
             {session?.mode === "dyhub" && w && (
               <small>
-                采集 {w.messages.filter((m) => m.source === "dyhub").length} 条
+                采集 {w.messages.filter((m) => m.source === "dyhub").length} 条观众弹幕
               </small>
             )}
             {w && (session?.mode === "manual" || session?.mode === "dyhub") ? (
@@ -470,7 +478,7 @@ export function Live({
                 }}
               />
             ) : (
-              <small>最近 {questions.length} 条</small>
+              <small>观众弹幕 {questions.length} 条</small>
             )}
           </div>
           <ChatFilter value={filter} onChange={switchGroup} pending={pending.length}
@@ -513,14 +521,17 @@ export function Live({
               </Button>
             </form>
           )}
-          <div className="messages">
-            {ids.map((i) => {
+          <LiveChatFeed key={session?.id} w={w} showAll={filter === "全部"} indices={ids}
+            empty={session?.mode === "dyhub" && filter === "全部"
+              ? "等待新弹幕。可用「识别弹幕」补录本机窗口中已显示的评论。"
+              : `暂无${filter}的消息`}>
+            {(i) => {
               const [name, text, kind, time] = questions[i];
               const scene = w?.messages[i].payload.scene;
               const negative = scene === "负面反馈";
               return (
                 <button
-                  key={w?.messages[i].event_id ?? i}
+                  type="button"
                   className="message"
                   data-negative={negative || undefined}
                   data-handled={
@@ -557,17 +568,8 @@ export function Live({
                   </span>
                 </button>
               );
-            })}
-            {!ids.length && (
-              <p>
-                {session?.mode === "dyhub" && filter === "全部" ? (
-                  "等待新弹幕。可用「识别弹幕」补录本机窗口中已显示的评论。"
-                ) : (
-                  <>暂无{filter}的消息</>
-                )}
-              </p>
-            )}
-          </div>
+            }}
+          </LiveChatFeed>
         </section>
         <div className="focus-stack">
           <ReplyPanel alert={active && alertPerch} replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>

@@ -1,4 +1,4 @@
-import { appPath } from "@/lib/app-path";
+import { captureDownload, captureVersion } from "@/lib/capture-client";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/base/buttons/button";
 import {
@@ -38,8 +38,8 @@ function DesktopPair({ room }: { room?: string }) {
     <details className="room-settings">
       <summary>配置采集电脑</summary>
       <div className="stack">
-        <a href={appPath("/TideCapture-1.3.0-win-x64.zip")} download>
-          下载 Windows 采集助手 1.3
+        <a href={captureDownload} download>
+          下载 Windows 采集助手 {captureVersion}
         </a>
         <small>
           新采集电脑首次配对一次。已配对的电脑直接启动助手即可，副播账号在同一个直播间窗口登录。

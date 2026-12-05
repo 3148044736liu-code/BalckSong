@@ -362,7 +362,9 @@ export async function step(adapters: Adapters = {}) {
     await progress({ processedMs, segments: segments.length });
     const events = (
       await db.query(
-        "SELECT seq,event_id,occurred,received,payload,answered FROM events WHERE session_id=$1 AND kind='chat' AND seq<=$2 ORDER BY occurred,seq",
+        `SELECT seq,event_id,occurred,received,payload,answered FROM events e WHERE session_id=$1 AND kind='chat' AND seq<=$2
+           AND NOT EXISTS (SELECT 1 FROM tide_legacy_staff($1) staff WHERE staff.event_id=e.event_id)
+           ORDER BY occurred,seq`,
         [job.session_id, job.input.watermark.seq],
       )
     ).rows;

@@ -29,13 +29,21 @@ async function run(row: QueryResultRow) {
       voiceRoute: "规则建议",
       skipReason: "配置或场次已变化，或弹幕已处理",
     };
+  return writeSceneReply(k, p);
+}
+
+export async function writeSceneReply(
+  k: Awaited<ReturnType<typeof knowledge>>,
+  p: QueryResultRow,
+  transport = fetch,
+) {
   const selected = suggestion(k, p.content, p.context);
   const packet = sceneInput(p.content, selected, p.context, k.items, k.options);
   const response = await complete(
     p.content,
     selected.brief,
     [],
-    fetch,
+    transport,
     p.contextNote,
     false,
     packet,
@@ -49,6 +57,11 @@ async function run(row: QueryResultRow) {
     selected.scene !== "负面反馈"
       ? "很抱歉让您有这样的体验。可以在平台私信店铺，说说当时遇到了什么，我们帮您跟进。"
       : response.reply;
+  // The public composer accepts 80 code points. Keep every qualification intact.
+  const brief =
+    scene === selected.scene && [...reply].length > 80 && [...evidenceDraft].length <= 80
+      ? evidenceDraft
+      : reply;
   return {
     ...selected,
     scene,
@@ -65,7 +78,7 @@ async function run(row: QueryResultRow) {
     intents: [...new Set([...selected.intents, ...response.choice.intents])],
     choice: response.choice,
     reply,
-    brief: reply,
+    brief,
     evidenceDraft,
     voiceRoute: response.route,
     skipReason: null,
@@ -74,15 +87,20 @@ async function run(row: QueryResultRow) {
   };
 }
 
+const audienceEvent = `e.kind='chat' AND NOT EXISTS (
+  SELECT 1 FROM tide_legacy_staff(e.session_id) staff WHERE staff.event_id=e.event_id
+)`;
+
 export async function step() {
   const job = crypto.randomUUID();
   const {
     rows: [row],
   } = await db.query(
     `WITH candidate AS (
- SELECT e.seq, payload->>'state'='running' AS recovered FROM events e WHERE payload->>'state' IN ('queued','running')
- AND (payload->>'state'='queued' OR (payload->>'claimed')::bigint<$1)
- ORDER BY payload->>'priority',seq LIMIT 1 FOR UPDATE SKIP LOCKED
+ SELECT e.seq, e.payload->>'state'='running' AS recovered FROM events e
+ WHERE ${audienceEvent} AND e.payload->>'state' IN ('queued','running')
+ AND (e.payload->>'state'='queued' OR (e.payload->>'claimed')::bigint<$1)
+ ORDER BY e.payload->>'priority',e.seq LIMIT 1 FOR UPDATE OF e SKIP LOCKED
  ) UPDATE events e SET payload=e.payload||jsonb_build_object('state','running','job',$2::text,'claimed',$3::bigint)
  FROM candidate t,sessions s WHERE e.seq=t.seq AND s.id=e.session_id
  RETURNING t.recovered,e.seq,e.payload,e.session_id,e.answered,s.owner,s.ended`,
@@ -126,14 +144,16 @@ export async function step() {
   await db
     .query(
       `UPDATE events e SET payload=e.payload||$2::jsonb FROM sessions s,spaces a
- WHERE seq=$1 AND payload->>'job'=$3 AND s.id=e.session_id AND a.id=s.owner AND s.ended IS NULL AND NOT e.answered
+ WHERE e.seq=$1 AND e.payload->>'job'=$3 AND ${audienceEvent}
+ AND s.id=e.session_id AND a.id=s.owner AND s.ended IS NULL AND NOT e.answered
  AND a.ai_enabled AND NOT coalesce((e.payload->>'ignored')::boolean,false)`,
       [row.seq, patch, job],
     )
     .then(async (r) => {
       if (!r.rowCount)
         await db.query(
-          "UPDATE events SET payload=payload||'{\"state\":\"rules\"}' WHERE seq=$1 AND payload->>'job'=$2",
+          `UPDATE events e SET payload=e.payload||'{"state":"rules"}'
+           WHERE e.seq=$1 AND e.payload->>'job'=$2 AND ${audienceEvent}`,
           [row.seq, job],
         );
     });
