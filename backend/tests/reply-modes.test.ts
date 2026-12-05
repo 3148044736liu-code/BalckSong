@@ -224,6 +224,14 @@ test("three reply modes on an isolated PostgreSQL", {
       await reset();
     }
   });
+  await t.test("a queued manual reply from an older client cannot write a partial draft", async () => {
+    await set("off");
+    const id = await enqueue("几点开门");
+    await pool.query("INSERT INTO desktop_replies(session_id,event_id,body,mode) VALUES ($1,$2,$3,'manual')",[session,id,"字".repeat(51)]);
+    assert.equal(await next(),null);
+    assert.equal((await job(id)).failure_reason,"invalid_text");
+    await reset();
+  });
   await t.test("lowering mode cancels only disallowed queued automatic work in the same transaction",async () => {
     await set("auto");
     const high=await enqueue("几点开门"), combo=await enqueue("门店地址和营业时间"), hand=await enqueue("还有库存吗");

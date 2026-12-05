@@ -4,6 +4,7 @@ import { Button } from "@/components/base/buttons/button";
 import { type Entry, type Workspace } from "@/lib/workspace";
 
 import { reasonText } from "./connection-strip";
+const maxPublicCharacters = 50;
 const states: Record<string, string> = {
   queued: "等待采集电脑",
   inflight: "正在提交",
@@ -32,9 +33,9 @@ export function DesktopReply({
   const editable = !event.delivery || retry;
   const reason = !count
     ? "请输入回复内容"
-    : count > 80
-      ? "超出 " + (count - 80) + " 字，请精简回复"
-      : /[\r\n\t]/.test(text)
+    : count > maxPublicCharacters
+      ? "超出 " + (count - maxPublicCharacters) + " 个字符，请精简后发送"
+      : /[\u0000-\u001f\u007f]/u.test(text)
         ? "请改为单行回复"
         : w.refreshFailed
           ? "状态刷新中断，请恢复连接"
@@ -54,6 +55,7 @@ export function DesktopReply({
         <p role="status">
           {event.delivery_mode === "auto" ? "自动回复" : "手动回复"} ·{" "}
           {states[event.delivery] ?? event.delivery}
+          {event.delivery === "failed" && !event.delivery_reason && "。采集端未返回具体原因，请在采集窗口检查登录、发言提示和草稿。"}
           {event.delivery_reason && event.delivery !== "submitted" && (
             <>。{reasonText(event.delivery_reason)}</>
           )}
@@ -70,9 +72,9 @@ export function DesktopReply({
               onChange={(e) => edit(e.target.value)}
             />
           </label>
-          {count > 80 &&
+          {count > maxPublicCharacters &&
             event.payload.brief &&
-            [...event.payload.brief].length <= 80 && (
+            [...event.payload.brief.trim()].length <= maxPublicCharacters && (
               <Button
                 size="small"
                 variant="secondary"
@@ -83,7 +85,7 @@ export function DesktopReply({
             )}
           <div className="reply-actions">
             <small className="send-hint">
-              {reason || "由采集电脑的副播账号提交"} · {count}/80
+              {reason || "由采集电脑的副播账号提交"} · {count}/{maxPublicCharacters}
             </small>
             <Button
               disabled={w.busy || !!reason}

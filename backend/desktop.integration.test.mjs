@@ -185,6 +185,8 @@ try {
   }
   chat("m1", "停车场怎么走");
   await until(() => item("m1"), "captured");
+  await a("sendReply", {session:id, event:"m1", text:"🌊".repeat(50)+"。"}, 400);
+  assert.equal((await item("m1")).delivery,null);
   await guest("sendReply", { session: id, event: "m1", text: "测试回复" }, 403);
   await Promise.all(
     [a, b].map((call) =>

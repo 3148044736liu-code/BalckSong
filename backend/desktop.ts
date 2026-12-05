@@ -1,3 +1,4 @@
+import { fitsCommentEditor } from "./public-reply-budget.ts";
 import { request } from "node:http";
 import { source } from "./collector.ts";
 import type { PoolClient } from "pg";
@@ -102,6 +103,10 @@ export async function claim(c: PoolClient, s: any) {
   if (!next) return null;
   if (next.staff_or_nonchat) {
     await c.query("UPDATE desktop_replies SET status='cancelled',updated=now() WHERE id=$1", [next.id]);
+    return null;
+  }
+  if (!fitsCommentEditor(next.body)) {
+    await c.query("UPDATE desktop_replies SET status='cancelled',failure_reason='invalid_text',updated=now() WHERE id=$1", [next.id]);
     return null;
   }
   if (next.mode === "auto") {

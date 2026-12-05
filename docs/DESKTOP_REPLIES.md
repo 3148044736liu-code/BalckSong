@@ -42,4 +42,6 @@
 
 两个昵称上限均为 64 个字符。读取设置使用工作台接口动作 `participantSettings`；保存使用 `saveParticipantSettings`，携带读取到的 `workspace`、`room`、`revision`，一个新的 `request` UUID 以及 `hostNickname` 和 `assistantNickname`。初始 `revision` 是 null。并发修改时重新读取后再保存。所有查询均检查调用方商家权限。
 
+工作台与服务端在提交公屏回复前检查单行 1 至 50 个 Unicode 码点。自动模式另有 45 字预算。输入框已有草稿时留给操作者处理；公屏回执不明确时先核对公屏，避免重复发送。
+
 1.4.2 会随新增公屏发言转发平台返回的头像。左侧「全部」按时间排列，可单独选择问题分类。头像缺失时保留发言及身份；答复状态在卡片右侧显示，悬停或键盘聚焦可查看文字说明。

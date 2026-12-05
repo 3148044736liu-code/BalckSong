@@ -29,6 +29,7 @@ import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
 import { safeAvatarUrl } from "./studio/display-user.mjs";
+import { fitsCommentEditor, maxCodePoints } from "./public-reply-budget.ts";
 import { finishReplyAttempt, scheduleReplyEcho, settleReplyEchoes } from "./reply-echo.ts";
 import { audienceChat, displayStaffRow, liveStaff, participantRoles, participantSettings, saveParticipantSettings } from "./participants.ts";
 
@@ -691,16 +692,13 @@ async function mutate(
         await c.query("UPDATE sessions SET auto_reply_mode=$2 WHERE id=$1", [s.id, mode]);
         return;
       }
+      const text = typeof b.text === "string" ? b.text.trim() : "";
+      check(fitsCommentEditor(text), `公屏回复限 1 至 ${maxCodePoints} 个字符，须为单行`);
       check(
         desktop?.roomId === s.room &&
           desktop.sender &&
           Date.now() - deviceSeen < 8000,
         "请在采集助手登录副播账号并保持直播间打开",
-      );
-      const text = field(b.text, 160);
-      check(
-        [...text].length <= 80 && !/[\u0000-\u001f\u007f]/.test(text),
-        "公屏回复限 1 至 80 个字符，须为单行",
       );
       const id = field(b.event, 160);
       check(

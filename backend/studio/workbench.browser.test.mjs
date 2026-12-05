@@ -115,7 +115,9 @@ if(process.argv[2]==="fixture") {
     const dialog=desk.getByRole("dialog",{name:"回复详情"});
     const box=dialog.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
     assert.equal(await box.inputValue(),(await dialog.locator(".dialog-spoken").innerText()).trim());
-    await box.fill("长".repeat(81));assert.ok(await send.isDisabled());
+    await box.fill("🌊".repeat(50));assert.ok(await send.isEnabled());
+    await box.fill("🌊".repeat(50)+"。");assert.ok(await send.isDisabled());
+    assert.equal(dispatchCount,0);
     await box.fill("欢迎来荣山寮。");await send.click();
     await desk.getByText(/手动回复.*已在抖音页面提交/).waitFor();
     assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);assert.equal(dispatchCount,1);

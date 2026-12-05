@@ -1,12 +1,16 @@
 // Product limits for an automatic public comment. Raw code points also protect
 // against a long run of half-weight punctuation in the receiving editor.
 const targetWords = 45;
-const maxCodePoints = 50;
+export const maxCodePoints = 50;
+
+export function fitsCommentEditor(text: string): boolean {
+  return !!text.trim() && [...text].length <= maxCodePoints && !/[\u0000-\u001f\u007f]/u.test(text);
+}
 const segments = new Intl.Segmenter("zh", { granularity: "grapheme" });
 const punctuation = /^\p{P}[\uFE0E\uFE0F]?$/u;
 
 export function fitsPublicReply(text: string): boolean {
-  if (!text.trim() || [...text].length > maxCodePoints) return false;
+  if (!fitsCommentEditor(text)) return false;
   let halfWords = 0;
   for (const { segment } of segments.segment(text)) {
     halfWords += punctuation.test(segment) ? 1 : 2;

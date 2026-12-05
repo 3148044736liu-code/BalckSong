@@ -65,7 +65,7 @@ paths:
                 confirmSwitch: {type: boolean, description: switchRoom 须确认归档当前 session 并提供 workspace、mode dyhub、room 和 title}
                 autoReplyMode: {type: string, enum: ['off', smart, auto], description: setAutoReplies 设置本场公屏回复模式；两个字段同时提供时以此字段为准}
                 enabled: {type: boolean, deprecated: true, description: 旧 setAutoReplies 字段；true 映射 smart，false 映射 off}
-                text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
+                text: {type: string, minLength: 1, maxLength: 50, description: sendReply 单行公屏消息（按 Unicode 码点计数）}
                 workspace: {type: string, format: uuid, description: 知识库及房间切换动作校验当前工作区}
                 target: {enum: [service, village, merchant]}
                 simulated: {type: boolean, description: 仅作模拟演示，独立返回 simulationItems}
