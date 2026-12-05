@@ -26,6 +26,7 @@ import {
   completeJSON,
   matchInstruction,
   summaryInstruction,
+  synthesisInstruction,
   validateSummary,
 } from "./model.ts";
 const terminal = [
@@ -57,6 +58,21 @@ export async function transcribe(
     "服务端转写模型尚未配置",
     503,
   );
+  const asrEnv = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) =>
+        name.startsWith("TIDE_ASR_") ||
+        [
+          "PATH",
+          "LANG",
+          "LC_ALL",
+          "HOME",
+          "TIDE_POSTLIVE_DATA",
+          "OMP_NUM_THREADS",
+          "OPENBLAS_NUM_THREADS",
+        ].includes(name),
+    ),
+  );
   const child = spawn(
     process.env.TIDE_ASR_PYTHON,
     [
@@ -65,7 +81,7 @@ export async function transcribe(
       ),
     ],
     {
-      env: { ...process.env, HF_HUB_DISABLE_IMPLICIT_TOKEN: "1" },
+      env: { ...asrEnv, HF_HUB_DISABLE_IMPLICIT_TOKEN: "1" },
       stdio: ["pipe", "pipe", "pipe"],
       signal,
     },
@@ -115,7 +131,7 @@ type Adapters = {
 export async function step(adapters: Adapters = {}) {
   // A lost network request may have been charged. Never silently replay it.
   await db.query(
-    "UPDATE post_jobs SET state=CASE WHEN cancel_requested THEN 'cancelled' WHEN coalesce((progress->>'inFlight')::boolean,false) THEN 'unknown' ELSE 'queued' END,error=CASE WHEN coalesce((progress->>'inFlight')::boolean,false) THEN '模型结果未知，需核对后再提交' ELSE error END,lease_id=NULL,lease_until=NULL WHERE state='running' AND lease_until<now()",
+    "UPDATE post_jobs SET state=CASE WHEN cancel_requested THEN 'cancelled' WHEN coalesce((progress->>'modelCalls')::integer,0)>0 OR coalesce((progress->>'inFlight')::boolean,false) THEN 'unknown' ELSE 'queued' END,error=CASE WHEN coalesce((progress->>'modelCalls')::integer,0)>0 OR coalesce((progress->>'inFlight')::boolean,false) THEN '模型结果未知，需核对后再提交' ELSE error END,lease_id=NULL,lease_until=NULL WHERE state='running' AND lease_until<now()",
   );
   const lease = randomUUID();
   const job = (
@@ -151,6 +167,7 @@ export async function step(adapters: Adapters = {}) {
     () => abort.abort(),
     Number(process.env.TIDE_POSTLIVE_TIMEOUT_MS ?? 7200000),
   );
+  const maxCalls = Number(process.env.TIDE_POSTLIVE_MAX_CALLS ?? 80);
   let calls = 0;
   const usages: any[] = [];
   let phase = "transcribing";
@@ -170,12 +187,7 @@ export async function step(adapters: Adapters = {}) {
     );
   };
   const invoke = async (instruction: string, input: unknown) => {
-    ensure(
-      calls < Number(process.env.TIDE_POSTLIVE_MAX_CALLS ?? 80),
-      "MODEL_BUDGET",
-      "本场模型调用额度已用完",
-      429,
-    );
+    ensure(calls < maxCalls, "MODEL_BUDGET", "本场模型调用额度已用完", 429);
     await progress({ inFlight: true, modelCalls: ++calls });
     try {
       const out = await (adapters.complete ?? completeJSON)(
@@ -188,7 +200,10 @@ export async function step(adapters: Adapters = {}) {
       await progress({ inFlight: false, modelCalls: calls });
       return out.value;
     } catch (e) {
-      modelUnknown = true;
+      // A network failure may still have been billed. A definite provider
+      // rejection or schema failure is a known failure, never silently retried.
+      modelUnknown = !(e instanceof Error && "status" in e);
+      if (!modelUnknown) await progress({ inFlight: false, modelCalls: calls });
       throw e;
     }
   };
@@ -382,57 +397,114 @@ export async function step(adapters: Adapters = {}) {
       sessionEnd,
       comments: events.length,
     };
+    let ruleOnlyQuestions = 0;
     if (p.model) {
-      for (let i = 0; i < matches.length; i += 8) {
-        const batch = matches
-          .slice(i, i + 8)
-          .filter((x) => x.answer.method !== "human");
+      // Leave room for the report if a busy room has many more questions
+      // than the per-job model budget can cover.
+      const reserve = Math.max(
+        1,
+        Math.ceil((segments.length + matches.length) / 60) +
+          Math.ceil(
+            (segments.reduce((n, v) => n + v.text.length, 0) +
+              matches.reduce((n, v) => n + v.question.text.length + 260, 0)) /
+              7000,
+          ),
+      );
+      let index = 0;
+      while (index < matches.length) {
+        const batch: typeof matches = [];
+        const payload = [];
+        while (index < matches.length && batch.length < 8) {
+          const x = matches[index];
+          if (x.answer.method === "human") {
+            index++;
+            continue;
+          }
+          const context = candidates(x.question, segments, p);
+          if (!context.length || calls >= maxCalls - reserve) {
+            ruleOnlyQuestions++;
+            index++;
+            continue;
+          }
+          const candidate = {
+            key: String(batch.length),
+            question: x.question.text,
+            atMs: x.question.atMs,
+            minSeconds: p.minSeconds,
+            maxSeconds: p.maxSeconds,
+            windowComplete: x.answer.windowComplete,
+            segments: context.map((s) => ({
+              id: s.id,
+              text: s.text,
+              start_ms: s.start_ms,
+              end_ms: s.end_ms,
+              mixed: s.quality?.speaker === "mixed",
+              unclear: !!s.quality?.unclear,
+            })),
+          };
+          if (
+            JSON.stringify({ questions: [...payload, candidate] }).length >
+            17500
+          ) {
+            if (batch.length) break;
+            ruleOnlyQuestions++;
+            index++;
+            continue;
+          }
+          payload.push(candidate);
+          batch.push(x);
+          index++;
+        }
         if (!batch.length) continue;
-        const payload = batch.map((x, index) => ({
-          key: String(index),
-          question: x.question.text,
-          atMs: x.question.atMs,
-          minSeconds: p.minSeconds,
-          maxSeconds: p.maxSeconds,
-          windowComplete: x.answer.windowComplete,
-          segments: candidates(x.question, segments, p).map((s) => ({
-            id: s.id,
-            text: s.text,
-            start_ms: s.start_ms,
-            end_ms: s.end_ms,
-          })),
-        }));
-        const raw: any = await invoke(matchInstruction, { questions: payload });
-        ensure(
-          Array.isArray(raw?.matches) && raw.matches.length === batch.length,
-          "MODEL_SCHEMA",
-          "模型没有完整返回本批问题",
-          502,
-        );
-        const keys = new Set<string>();
-        for (const item of raw.matches) {
+        // The report is still useful if the model misquotes a particular
+        // answer. Commit the whole batch only after checking all references.
+        try {
+          const raw: any = await invoke(matchInstruction, {
+            questions: payload,
+          });
           ensure(
-            /^\d+$/.test(item.key) &&
-              Number(item.key) < batch.length &&
-              !keys.has(item.key),
+            Array.isArray(raw?.matches) && raw.matches.length === batch.length,
             "MODEL_SCHEMA",
-            "问题关联键无效",
+            "模型没有完整返回本批问题",
             502,
           );
-          keys.add(item.key);
-          const entry = batch[Number(item.key)];
-          entry.answer = validateModelMatch(
-            item,
-            entry.question,
-            candidates(entry.question, segments, p),
-            entry.answer,
-            p,
-          );
+          const validated = new Map<number, Match>();
+          for (const item of raw.matches) {
+            const k = Number(item?.key);
+            ensure(
+              /^(0|[1-9]\d*)$/.test(String(item?.key)) &&
+                k < batch.length &&
+                !validated.has(k),
+              "MODEL_SCHEMA",
+              "问题关联键无效",
+              502,
+            );
+            const entry = batch[k];
+            validated.set(
+              k,
+              validateModelMatch(
+                item,
+                entry.question,
+                candidates(entry.question, segments, p),
+                entry.answer,
+                p,
+              ),
+            );
+          }
+          for (const [key, answer] of validated) batch[key].answer = answer;
+        } catch (e: any) {
+          if (
+            ![
+              "MODEL_SCHEMA",
+              "MODEL_EVIDENCE",
+              "MODEL_TRUNCATED",
+              "INVALID_TEXT",
+            ].includes(e?.code)
+          )
+            throw e;
+          ruleOnlyQuestions += batch.length;
         }
-        await progress({
-          matched: Math.min(i + 8, matches.length),
-          questions: matches.length,
-        });
+        await progress({ matched: index, questions: matches.length });
       }
     }
     phase = "summarizing";
@@ -450,50 +522,86 @@ export async function step(adapters: Adapters = {}) {
     );
 
     if (p.model && (segments.length || matches.length)) {
-      const units: Segment[] = [
-        ...segments,
-        ...matches.map((m) => ({
-          id: "q:" + m.question.eventSeq + ":" + m.question.index,
-          recording_id: "",
-          start_ms: m.question.atMs,
-          end_ms: Math.min(sessionEnd, m.question.atMs + p.maxSeconds * 1000),
-          text:
-            "观众问题：" +
-            m.question.text +
-            "；关联结论：" +
-            m.answer.status +
-            "（" +
-            m.answer.method +
-            "）；" +
-            "依据：" +
-            m.answer.reason +
-            "；口播证据：" +
-            m.answer.evidence.map((e) => e.quote).join(" / "),
-        })),
-      ].sort((a, b) => a.start_ms - b.start_ms);
-      const batches: Segment[][] = [];
-      let part: Segment[] = [],
-        size = 0;
-      for (const s of units) {
-        if (part.length && (size + s.text.length > 6000 || part.length >= 35)) {
-          batches.push(part);
-          part = [];
-          size = 0;
-        }
-        part.push(s);
-        size += s.text.length;
-      }
-      if (part.length) batches.push(part);
-      const chapters = [];
-      for (const batch of batches) {
-        const input = batch.map((s) => ({
+      const traffic = (
+        await db.query(
+          "SELECT occurred, (payload->>'online')::int AS online FROM events WHERE session_id=$1 AND seq<=$2 AND kind='room' AND (payload->>'online') ~ '^[0-9]{1,9}$' ORDER BY occurred,seq",
+          [job.session_id, job.input.watermark.seq],
+        )
+      ).rows.map((row) => ({
+        atMs: new Date(row.occurred).getTime() - sessionStart,
+        online: row.online,
+      }));
+      const context = {
+        sessionMs: sessionEnd,
+        comments: events.length,
+        audioMs: Math.round(covered(coverage, 0, sessionEnd)),
+        mixed: recordings.some((r) => r.source === "mixed"),
+        questions: stats(matches),
+        ruleOnlyQuestions,
+        traffic: traffic.length
+          ? {
+              samples: traffic.length,
+              first: traffic[0],
+              last: traffic.at(-1),
+              peak: traffic.reduce((a, b) => (a.online >= b.online ? a : b)),
+              low: traffic.reduce((a, b) => (a.online <= b.online ? a : b)),
+            }
+          : null,
+      };
+      const units = [
+        ...segments.map((s) => ({
           id: s.id,
           text: s.text,
           start_ms: s.start_ms,
           end_ms: s.end_ms,
-        }));
+          ...(s.quality?.unclear ? { unclear: true } : {}),
+        })),
+        ...matches.map((m) => ({
+          id: "q:" + m.question.eventSeq + ":" + m.question.index,
+          start_ms: m.question.atMs,
+          end_ms: Math.min(sessionEnd, m.question.atMs + p.maxSeconds * 1000),
+          text: m.question.text,
+          status: m.answer.status,
+          completeness: m.answer.completeness,
+          method: m.answer.method,
+          windowComplete: m.answer.windowComplete,
+          reason: m.answer.reason,
+          quotes: m.answer.evidence.map((e) => ({ id: e.id, quote: e.quote })),
+        })),
+      ].sort((a, b) => a.start_ms - b.start_ms);
+      const batches: (typeof units)[] = [];
+      let part: typeof units = [];
+      let size = JSON.stringify(context).length + 80;
+      for (const unit of units) {
+        const extra = JSON.stringify(unit).length + 1;
+        if (part.length && (size + extra > 16500 || part.length >= 100)) {
+          batches.push(part);
+          part = [];
+          size = JSON.stringify(context).length + 80;
+        }
+        ensure(
+          size + extra <= 17500,
+          "MODEL_BUDGET",
+          "单条复盘证据过长，未发送不完整的原文",
+          413,
+        );
+        part.push(unit);
+        size += extra;
+      }
+      if (part.length) batches.push(part);
+      ensure(
+        calls + batches.length <= maxCalls,
+        "MODEL_BUDGET",
+        "整场内容超过本次豆包调用上限，已保留完整转写",
+        429,
+      );
+      const chapters = [];
+      for (const batch of batches) {
         const out = validateSummary(
-          await invoke(summaryInstruction, { transcripts: input }),
+          await invoke(summaryInstruction, {
+            session: context,
+            transcripts: batch,
+          }),
           new Set(batch.map((s) => s.id)),
         );
         chapters.push({
@@ -508,24 +616,63 @@ export async function step(adapters: Adapters = {}) {
       }
       summary.mode = "model";
       summary.chapters = chapters;
+      summary.traffic = context.traffic;
       summary.overview =
-        "已完成全场 " +
-        chapters.length +
-        " 个片段的 AI 整理，所有片段均可回溯原文。";
-      summary.recommendations = chapters.flatMap((x) => x.recommendations);
-      // Preserve all chapters; a short synthesis is optional and never replaces their evidence.
-      const overviews = chapters.map((x, i) => ({
-        id: "chapter-" + i,
-        text: x.overview,
-      }));
-      if (JSON.stringify(overviews).length < 12000) {
-        const synthesis = validateSummary(
-          await invoke(summaryInstruction, { transcripts: overviews }),
-          new Set(overviews.map((x) => x.id)),
+        chapters.length === 1
+          ? chapters[0].overview
+          : "本场共生成 " + chapters.length + " 段 AI 分析，以下按时间查看。";
+      summary.recommendations = chapters.flatMap((ch) => ch.recommendations);
+      if (ruleOnlyQuestions)
+        summary.limitations.push(
+          ruleOnlyQuestions +
+            " 个问题因候选不足、引用未通过核对或额度限制，保留规则判断，已纳入总结。",
         );
+      if (context.mixed)
+        summary.limitations.push(
+          "观众端播放可能延迟，混合音轨无法确认说话人，请结合原音核对。",
+        );
+      if (!context.traffic)
+        summary.limitations.push("本场没有在线人数样本，无法判断流量变化。");
+      if (chapters.length > 1 && calls < maxCalls) {
+        // Use bounded chapter extracts for synthesis. Keep every original
+        // chapter and map the roll-up's citations back to its evidence.
+        const limit = Math.max(80, Math.floor(10500 / chapters.length));
+        const overviews = chapters.map((c, i) => ({
+          id: "chapter-" + i,
+          text: c.overview.slice(0, limit),
+          excerpted: c.overview.length > limit,
+        }));
+        const synthesis = validateSummary(
+          await invoke(synthesisInstruction, {
+            session: context,
+            transcripts: overviews,
+          }),
+          new Set(overviews.map((o) => o.id)),
+        );
+        const resolveEvidence = (item: (typeof synthesis.findings)[number]) => {
+          const evidence = [
+            ...new Set(
+              item.evidence.flatMap((id: string) => {
+                const ch = chapters[Number(id.slice(8))];
+                return [...ch.findings, ...ch.recommendations].flatMap(
+                  (f) => f.evidence,
+                );
+              }),
+            ),
+          ].slice(0, 6);
+          return { ...item, evidence };
+        };
         summary.overview = synthesis.overview;
-        summary.synthesis = synthesis;
+        summary.highlights = synthesis.findings
+          .map(resolveEvidence)
+          .filter((x) => x.evidence.length);
+        const actions = synthesis.recommendations
+          .map(resolveEvidence)
+          .filter((x) => x.evidence.length);
+        if (actions.length) summary.recommendations = actions;
       }
+    } else if (p.model) {
+      summary.limitations.push("没有可分析的转写或提问，本次未调用豆包。");
     }
     phase = "validating";
     await progress({ inFlight: false });

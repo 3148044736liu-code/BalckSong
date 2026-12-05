@@ -3,7 +3,7 @@
   "info":
     {
       "title": "Tide Copilot Postlive API",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "UTC 绝对毫秒；本场相对偏移为毫秒。所有对象检查工作区归属；接口详解见 docs/postlive.md。",
     },
   "servers": [{ "url": "/tide-copilot/api/postlive" }],
@@ -56,7 +56,8 @@
         {
           "get":
             {
-              "summary": "录音、块清单、版本与模型开关",
+              "summary": "录音、块清单、版本与工作区模型能力",
+              "description": "capabilities.model 为 true 时可主动提交豆包复盘。modelReason 为未开通原因，已开通时为 null。",
               "parameters":
                 [
                   {
@@ -499,6 +500,7 @@
           "get":
             {
               "summary": "任务、结果与资料过期标识",
+              "description": "result.summary.mode 为 model 或 extractive。AI 报告包括 chapters、可选 highlights、recommendations 和 traffic。发现与建议提供 evidence，可引用转写或观众问题。traffic 缺失为 null，在线为 0 仍是有效样本。progress.modelCalls 表示已请求次数。模型失败时可能同时返回规则报告。",
               "parameters":
                 [
                   {
@@ -1016,7 +1018,7 @@
                       "enum": ["collector_arrival", "platform"],
                       "default": "collector_arrival",
                     },
-                  "model": { "type": "boolean", "default": false },
+                  "model": { "type": "boolean", "default": false, "description": "true 表示主动使用项目豆包账号生成复盘。服务未开启或工作区未授权时返回 403 MODEL_DISABLED。false 仅转写与规则整理。" },
                 },
             },
           "Chunk":
