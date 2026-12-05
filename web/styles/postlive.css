@@ -75,11 +75,19 @@
   align-items: end;
   margin: 20px 0 12px;
 }
-.post-controls .post-toggle {
-  display: flex;
-  align-items: center;
-  line-height: 1.7;
-  align-self: center;
+.post-evidence {
+  display: inline-block;
+  margin-inline: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.post-chapter p + p {
+  margin-top: 10px;
+}
+.post-chapter .post-link,
+.post-content li .post-link {
+  margin-inline: 6px;
+  font-size: 14px;
 }
 .post-version {
   max-width: 620px;

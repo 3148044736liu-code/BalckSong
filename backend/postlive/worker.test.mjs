@@ -144,6 +144,11 @@ test("worker recovers leases, preserves uncertain model calls, cancels, times ou
       ],
     );
     input.watermark.seq = event.rows[0].seq;
+    const room = await db.query(
+      "INSERT INTO events(session_id,event_id,source,kind,occurred,payload) VALUES($1,'model-traffic','test','room',$2,$3) RETURNING seq::text",
+      [session, new Date(started.getTime() + 1000), { online: 0 }],
+    );
+    input.watermark.seq = room.rows[0].seq;
     const good = await enqueue({ model: true });
     let sawQuestionInSummary = false,
       calls = 0;
@@ -164,6 +169,8 @@ test("worker recovers leases, preserves uncertain model calls, cancels, times ou
         };
       if (input.transcripts.some((x) => x.id.startsWith("q:")))
         sawQuestionInSummary = true;
+      assert.equal(input.session.traffic.peak.online, 0);
+      assert.equal(input.session.questions.questionUnits, 1);
       const id = input.transcripts[0].id;
       return {
         value: {
@@ -181,11 +188,73 @@ test("worker recovers leases, preserves uncertain model calls, cancels, times ou
     assert.equal(completed.state, "partial");
     assert.equal(completed.result.summary.mode, "model");
     assert(sawQuestionInSummary);
-    assert.equal(calls, 3);
+    assert.equal(
+      calls,
+      2,
+      "A single chapter does not require a second summary",
+    );
+    assert.equal(completed.result.summary.traffic.samples, 1);
     assert.equal(completed.result.metrics.questionUnits, 1);
     assert.equal(
       Object.keys(completed.result.summary.questionEvidence).length,
       1,
+    );
+    const mismatch = await enqueue({ model: true });
+    await step({
+      transcribe: asr,
+      complete: async (instruction, input) => {
+        if (input.questions)
+          return {
+            value: {
+              matches: [
+                {
+                  key: "0",
+                  status: "direct",
+                  completeness: "full",
+                  reason: "缺少依据",
+                  evidence: [{ id: "invalid", quote: "编造" }],
+                },
+              ],
+            },
+            usage: { model: "mock" },
+          };
+        assert.equal(input.session.ruleOnlyQuestions, 1);
+        return complete(instruction, input);
+      },
+    });
+    const checked = await state(mismatch);
+    assert.equal(checked.result.summary.mode, "model");
+    assert.equal(checked.result.metrics.statuses.direct ?? 0, 0);
+    assert(
+      checked.result.summary.limitations.some((x) =>
+        x.includes("保留规则判断"),
+      ),
+    );
+    // Force a new ASR revision and exercise the multi-chapter reduction.
+    await db.query(
+      "UPDATE post_recordings SET asr_state='pending' WHERE id=$1",
+      [recording],
+    );
+    const long = await enqueue({ model: true });
+    await step({
+      transcribe: async () =>
+        Array.from({ length: 108 }, (_, i) => ({
+          start_ms: 1000 + i * 60,
+          end_ms: 1055 + i * 60,
+          text: "口播" + i,
+          words: [],
+          quality: {},
+        })),
+      complete,
+    });
+    const reduced = await state(long);
+    assert.equal(reduced.result.summary.mode, "model");
+    assert(reduced.result.summary.chapters.length > 1);
+    assert(reduced.result.summary.highlights[0].evidence.length > 0);
+    assert(
+      reduced.result.summary.highlights[0].evidence.every(
+        (id) => !id.startsWith("chapter-"),
+      ),
     );
   } finally {
     await db.query(
