@@ -1,3 +1,12 @@
+import {
+  policyVersion,
+  feedback,
+  tasteComplaint,
+  lowest,
+  verifying,
+  spoken,
+  forbiddenClaim,
+} from "./voice-policy.ts";
 import { needs, contextNote, type Context } from "./dialogue.ts";
 export type { Context } from "./dialogue.ts";
 import { createHash } from "node:crypto";
@@ -17,7 +26,12 @@ export type Spec = {
   flavor: string;
   provisional?: boolean;
 };
-export type Options = { common: boolean; merchant: boolean; ai: boolean };
+export type Options = {
+  common: boolean;
+  merchant: boolean;
+  ai: boolean;
+  voiceUnit?: string;
+};
 export type Choice = {
   intents: string[];
   style: "直接" | "口语" | "简短";
@@ -32,11 +46,14 @@ export const questions = [
   "您更喜欢哪种口味？",
 ];
 const rules: [string, RegExp][] = [
+  ["服务反馈", /服务很差|服务态度差|体验不好|很不满意/],
   [
     "售后",
-    /投诉|差评|退不了|无法退款|没到账|退款进度|订单状态|退不掉|我要退款|不给退|核销不了|订单.*问题|不满意|很差|难吃|体验不好/,
+    /投诉|差评|退不了|无法退款|没到账|退款进度|订单状态|退不掉|我要退款|不给退|核销不了|订单.*问题/,
   ],
   ["饮食安全", /过敏|忌口|孕妇|哺乳|糖尿病|清真|小孩.*吃|宝宝.*吃|儿童.*吃/],
+  ["口味反馈", tasteComplaint],
+  ["核实追问", verifying],
   [
     "库存",
     /库存|余位|还有.*(位|桌|房|包厢)|空位|有桌|有位|有房|房态|有货|排队|满了|余量/,
@@ -51,7 +68,10 @@ const rules: [string, RegExp][] = [
     "使用规则",
     /能用|可用|可以用|通用|预约|堂食|打包|外带|外卖|叠加|限用|一桌|两张|赠送|送朋友|能退|可以退|退款|退吗|退券|有效期|过期|周[一二三四五六日末].*可以|明天.*可以吗/,
   ],
-  ["天气", /天气|下雨|降雨|温度|气温|几度|风力|刮风|能见度|今天一定能看到/],
+  [
+    "天气",
+    /天气|下雨|降雨|温度|气温|多少度|几度|风力|刮风|能见度|今天一定能看到/,
+  ],
   ["日出日落", /日出|日落|夕阳|落日|晚霞|火烧云|朝霞/],
   ["鱼市", /鱼市|买鱼|渔船|来船|靠岸|流水/],
   ["潮汐", /潮汐|退潮|赶海|下滩|低潮|涨潮/],
@@ -78,7 +98,7 @@ const rules: [string, RegExp][] = [
   ["优惠", /优惠|便宜|折扣|满减|福利/],
   [
     "价格",
-    /价格|多少钱|多少米|多少元|几块|收费|怎么卖|多钱|几米|多贵|价钱|啥价|报价|啥钱/,
+    /最低价|底价|最便宜|价格|多少钱|多少米|多少元|几块|收费|怎么卖|多钱|几米|多贵|价钱|啥价|报价|啥钱/,
   ],
   ["人数", /几个人|几人|多少人|几位|双人|[一二三四五六七八九十两\d]个?[人位]/],
   ["口味", /辣|口味|味道|清甜|浓郁|清淡|清汤|咸香|好吃|椰香/],
@@ -116,6 +136,7 @@ export function revision(
 ) {
   return hash([
     options,
+    policyVersion,
     w?.updated,
     rows.map((r) => [r.id, r.updated, r.valid]),
   ]);
@@ -153,7 +174,7 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
       r.spec?.aliases.some((a: string) => q.includes(a)),
   );
   const pointing =
-    /第[一二三123]款|多少钱|啥价|价格|几人|多少人|里面|有什么|有啥|包含|哪些菜|口味|味道|辣不辣|能退|能用|够吃|锅底|这个|那款|第[一二三123]个|前者|后者/.test(
+    /最低价|底价|最便宜|第[一二三123]款|多少钱|啥价|价格|几人|多少人|里面|有什么|有啥|包含|哪些菜|口味|味道|辣不辣|能退|能用|够吃|锅底|这个|那款|第[一二三123]个|前者|后者/.test(
       q,
     );
   const useFocus = !links.length && !named.length && context.topic && pointing;
@@ -178,7 +199,7 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
       exact ||
       hearty ||
       value ||
-      (preference && context.previous) ||
+      preference ||
       /推荐|吃哪个|怎么选|哪款|看几号|哪几号|适合|想吃|有.*口.*吗/.test(q)
     ) &&
     (!named.length || /推荐|吃哪个|怎么选|选哪|看几号|适合/.test(q));
@@ -299,7 +320,7 @@ export function analyze(
     intent = intents[0];
   const has = (...names: string[]) => names.some((x) => tags.has(x));
   const high = has("购买意向", "预约", "到店", "库存");
-  const priority = has("售后", "饮食安全")
+  const priority = has("售后", "饮食安全", "口味反馈", "服务反馈")
     ? "P0"
     : high
       ? "P1"
@@ -351,6 +372,22 @@ export function analyze(
     parts.push(question);
   }
   function product() {
+    if (lowest.test(q)) {
+      const r = matches.length === 1 ? matches[0] : null;
+      if (r?.price != null) {
+        cite(r);
+        topic = r.id;
+        parts.push(
+          (r.spec ? r.spec.link + "号" : r.name) +
+            "当前标价" +
+            Number(r.price) +
+            "元。",
+        );
+      } else ask("您看的几号链接呀？");
+      parts.push("到手价看商品页，我这边没有更低价的比价依据。");
+      if (r) need("比价依据");
+      return;
+    }
     if (ambiguous) {
       ask("您说的是刚才推荐里的几号套餐？");
       return;
@@ -478,6 +515,25 @@ export function analyze(
         need("菜品明细");
         continue;
       }
+      if (
+        ingredient &&
+        r.detail.includes(ingredient) &&
+        !/价格|人数|口味|多少|多少钱/.test(q)
+      ) {
+        const portion = r.detail.match(/文昌鸡\s*(?:半只|1\s*只)/)?.[0];
+        parts.push(
+          "有的，" +
+            label +
+            "里有" +
+            (ingredient === "文昌鸡" && portion
+              ? portion
+                  .replace(/文昌鸡\s*1\s*只/, "一整只文昌鸡")
+                  .replace("文昌鸡半只", "半只文昌鸡")
+              : ingredient) +
+            "。",
+        );
+        continue;
+      }
       if (/锅底(里|里面|中).*(什么|哪些|啥)/.test(q)) {
         parts.push(label + "是" + spec.flavor + "，锅底的具体配料要问店里。");
         need("锅底配料");
@@ -539,11 +595,57 @@ export function analyze(
   }
   if (blocked || intent === "互动")
     parts.push(blocked ? "建议略过这条消息。" : "谢谢你来直播间！");
-  else if (has("售后")) {
+  else if (has("口味反馈") && !has("售后", "饮食安全")) {
+    parts.push(feedback(q));
+    refs.push(policyVersion + " · 口味反馈");
+    need("门店跟进反馈");
+  } else if (has("核实追问") && !has("售后", "饮食安全")) {
+    const item = valid.find((r) => r.id === context.topic);
+    if (context.check === "价格") {
+      if (item?.price != null) {
+        cite(item);
+        topic = item.id;
+        parts.push(
+          "我查到" +
+            (item.spec ? item.spec.link + "号" : item.name) +
+            "的商品标价是" +
+            Number(item.price) +
+            "元。",
+        );
+      }
+      parts.push("有没有其他优惠，还得看您下单时的商品页。");
+      need("最终优惠");
+    } else if (context.check === "套餐推荐") {
+      ask(
+        "您刚才问的是套餐推荐。请问几位一起吃、预计几点到？我按人数和门店餐段帮您挑。",
+      );
+    } else if (context.check === "口味") {
+      parts.push(
+        "您说的口味问题我听到了。方便在平台私信里告诉我们是哪道菜吗？",
+      );
+      need("门店跟进反馈");
+    } else if (context.check === "待核实") {
+      parts.push(
+        "关于" +
+          (context.pending || "刚才那件事") +
+          "，我这边还没有收到门店确认。",
+      );
+      need(context.pending || "门店回复");
+    } else if (context.previous && item) {
+      cite(item);
+      parts.push("您是想再确认" + item.name + "的价格，还是菜品内容呀？");
+      need("具体问题", "需追问");
+    } else ask("您想确认的是哪件事呀？可以再说一下菜名、链接号或刚才的问题。");
+  } else if (has("售后")) {
     parts.push(
-      "请通过平台订单联系店铺客服核实处理进度，个人信息别发在公屏上。",
+      "亲，遇到订单问题确实挺着急。您从平台订单页联系店铺客服，把遇到的情况发过去，订单信息留在私信里就好。",
     );
     need("订单售后");
+  } else if (has("服务反馈")) {
+    parts.push(
+      "亲，很抱歉让您有这样的体验。方便在平台私信里说说当时遇到了什么吗？我们想听听具体情况，跟门店一起处理。",
+    );
+    need("门店跟进反馈");
   } else if (has("饮食安全")) {
     parts.push("饮食要求和食材接触情况，需要门店跟后厨逐项确认。");
     need("饮食安全");
@@ -650,6 +752,8 @@ export function analyze(
       need("门店当日安排");
     if (has("购买意向")) need("购买入口");
     if (has("优惠") && !has("停车") && !value) fact("优惠", "优惠");
+    if (/下午|午后|午市|饭点/.test(q) && has("套餐") && !has("营业时间"))
+      fact("营业时间", "营业时间");
     const productRequest =
       has("商品", "价格", "人数", "套餐", "口味", "房型") || recommend;
     if (
@@ -665,6 +769,7 @@ export function analyze(
       (!parts.length ||
         links.length ||
         sizes.length ||
+        /推荐/.test(q) ||
         (has("价格") && !/人均/.test(q))) &&
       !/团建|年会/.test(q)
     )
@@ -682,11 +787,16 @@ export function analyze(
       parts.push(missing.join("、") + "还没核实，我确认后再告诉你。");
     else if (
       status === "需人工核实" &&
-      !/核实|还需|问店|确认|请向|需要/.test(parts.join(""))
+      !/比价依据|核实|还需|问店|确认|请向|需要/.test(parts.join(""))
     )
       parts.push(missing.join("、") + "还要再确认。");
   }
-  const brief = parts.join("");
+  let brief = spoken(parts.join(""), options.voiceUnit);
+  if (forbiddenClaim.test(brief)) {
+    brief = "这项说法还需要核实，您可以先看商品页列出的价格和使用条件。";
+    need("话术合规复核");
+  }
+  if (intent === "口味反馈") followup = "邀请观众通过平台私信反馈具体菜品";
   if (!followup && choice && status === "可直接答" && priority !== "P3")
     followup = questions[choice.follow] ?? "";
   const reply =
@@ -731,6 +841,7 @@ export function analyze(
     ids,
     topic,
     groupKey,
+    policyVersion,
     contextNote: contextNote(context, valid),
     material: evidence.find((r) => r.mime)?.id ?? null,
   };

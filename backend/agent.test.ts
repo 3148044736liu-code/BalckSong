@@ -157,3 +157,72 @@ test("follow-up reuses constraints, never prior prices, and resets on a topic ch
   assert.match(say("第二个呢").reply, /38元/);
   assert.match(say("1号套餐里都有什么").reply, /冰糖/);
 });
+test("voice policy separates taste feedback, price checks and weather", () => {
+  const opts = { ...options, voiceUnit: "米" };
+  const result = analyze("1号多少钱", rows, opts);
+  const second = dialogue(
+    "328是最低价吗",
+    [{ event_id: "a", payload: { ...result, content: "1号多少钱" } }],
+    rows,
+  );
+  const price = analyze("328是最低价吗", rows, opts, second);
+  assert.match(price.reply, /31米/);
+  assert.doesNotMatch(price.reply, /328/);
+  const third = dialogue(
+    "你核实了吗",
+    [{ event_id: "b", payload: { ...price, content: "328是最低价吗" } }],
+    rows,
+  );
+  assert.match(analyze("你核实了吗", rows, opts, third).reply, /31米/);
+  assert.match(analyze("328是最低价吗", rows, opts).reply, /几号/);
+  assert.equal(ask("很难吃").intent, "口味反馈");
+  assert.match(ask("很难吃").reply, /抱歉.*私信/);
+  assert.doesNotMatch(ask("听说很难吃").reply, /没让您吃满意/);
+  assert.equal(ask("买了退不了").intent, "售后");
+  assert.equal(ask("今天那边多少度").intent, "天气");
+  const make = (speech: string, pattern = "") =>
+    JSON.stringify({ intents: ["价格"], speech, pattern });
+  assert.equal(
+    validate(make("2号当前标价310米。"), [], "2号当前标价31.0米。").reply,
+    "2号当前标价31.0米。",
+  );
+  assert.match(
+    validate(make("", "{1b}{2b}"), [], price.brief).reply,
+    /链接现在标的是31米/,
+  );
+  assert.equal(
+    validate(make("", "买一送一{1}"), [], "1号31米。").reply,
+    "1号31米。",
+  );
+  const bad = JSON.stringify({
+    intents: ["口味反馈"],
+    speech: "抱歉，这道菜可以免单，请在平台私信我们。",
+  });
+  assert.equal(validate(bad, [], "原话", "确实很难吃", true).reply, "原话");
+});
+test("reviewed free-form feedback reaches the suggestion with a model receipt", async () => {
+  const q = "不能说吗？确实很难吃";
+  const speech =
+    "当然可以说。很抱歉这次没让您吃满意，方便说说是哪道菜吗？也可以在平台私信我们。";
+  const response = await complete(
+    q,
+    ask(q).brief,
+    [],
+    async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({ intents: ["口味反馈"], speech }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 40, completion_tokens: 20 },
+      }),
+    "",
+    true,
+  );
+  assert.equal(response.reply, speech);
+  assert.equal(response.route, "豆包撰写");
+  assert.equal(response.usage.outputTokens, 20);
+});

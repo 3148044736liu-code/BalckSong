@@ -518,18 +518,24 @@ export function Live({
                       {record.priority} · {record.status} ·{" "}
                       {record.intents?.join(" / ")} · {record.purchase}意向
                     </small>
+                    <small>
+                      {record.state === "ready"
+                        ? (record.voiceRoute ?? "豆包已分析")
+                        : record.state === "queued"
+                          ? "等待豆包"
+                          : record.state === "running"
+                            ? "豆包生成中"
+                            : record.state === "failed"
+                              ? "豆包未完成 · 显示规则建议"
+                              : "规则建议"}
+                      {record.skipReason ? " · " + record.skipReason : ""}
+                      {record.usage?.ms
+                        ? " · " + (record.usage.ms / 1000).toFixed(1) + "秒"
+                        : ""}
+                    </small>
                     <details key={w.messages[selected].event_id}>
                       <summary>
-                        {
-                          {
-                            queued: "等待豆包分析",
-                            running: "豆包生成中",
-                            ready: "豆包已分析",
-                            failed: "豆包暂不可用 · 规则降级",
-                            rules: "规则建议",
-                          }[record.state ?? "rules"]
-                        }{" "}
-                        · 依据与操作
+                        依据与操作
                         {(record.count ?? 0) > 1
                           ? " · " +
                             record.count +
@@ -613,7 +619,8 @@ export function Live({
                         {!done &&
                           !record.ignored &&
                           w.data.options?.ai &&
-                          ["P1", "P2"].includes(record.priority) && (
+                          (["P1", "P2"].includes(record.priority) ||
+                            record.intent === "口味反馈") && (
                             <Button
                               size="small"
                               variant="secondary"

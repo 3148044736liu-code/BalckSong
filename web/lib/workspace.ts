@@ -42,6 +42,8 @@ export type Entry = {
     intent: string;
     intents?: string[];
     state?: string;
+    voiceRoute?: string;
+    skipReason?: string;
     priority?: string;
     purchase?: string;
     brief?: string;
@@ -86,8 +88,15 @@ export type NextPlan = {
 };
 type Snapshot = {
   allowed?: boolean;
-  options?: { common: boolean; merchant: boolean; ai: boolean };
+  options?: {
+    common: boolean;
+    merchant: boolean;
+    ai: boolean;
+    voiceUnit?: "元" | "米";
+  };
   village?: Record<string, string>;
+  servicePolicy?: Record<string, string>;
+  policyVersion?: string;
   villageVersion?: string;
   plan: NextPlan | null;
   workspace: string;

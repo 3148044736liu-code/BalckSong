@@ -73,6 +73,30 @@ export function Library({ w }: { w: Workspace }) {
               </Button>
             ))}
           </div>
+          <Button
+            size="small"
+            variant="secondary"
+            disabled={w.busy}
+            onClick={() =>
+              w.act("configure", {
+                ...w.data.options,
+                voiceUnit: w.data.options?.voiceUnit === "米" ? "元" : "米",
+              })
+            }
+          >
+            口播价格单位 · {w.data.options?.voiceUnit ?? "元"}
+          </Button>
+          <details>
+            <summary>{w.data.policyVersion} · 查看公共话术</summary>
+            {Object.entries(w.data.servicePolicy ?? {}).map(
+              ([name, detail]) => (
+                <p key={name}>
+                  <b>{name}　</b>
+                  {detail}
+                </p>
+              ),
+            )}
+          </details>
           <details>
             <summary>{w.data.villageVersion} · 查看公共资料</summary>
             {Object.entries(w.data.village ?? {}).map(([name, detail]) => (

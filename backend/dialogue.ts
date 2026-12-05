@@ -1,3 +1,4 @@
+import { lowest, verifying, tasteComplaint } from "./voice-policy.ts";
 import type { QueryResultRow } from "pg";
 
 export type Context = {
@@ -15,17 +16,19 @@ export type Context = {
   candidates?: string[];
   weather?: string;
   hint?: number;
+  check?: "价格" | "口味" | "待核实" | "套餐推荐" | "咨询";
+  pending?: string;
 };
 
 const appetite =
   /能吃|饭量大|大胃王|食量大|吃得多|吃的多|不够吃|够吃|吃饱|多加点/;
 const mealQuestion =
-  /清淡|多钱|够不够|推荐几个|套餐|哪款|哪个|推荐|吃什么|多推荐|便宜|贵了|加菜|性价比|划算|预算|人均|选哪|价格|多少钱|多少米|怎么卖|收费|有啥|有什么|包含|哪些菜|辣|味道|口味|锅底|几个人|几人|几位|多少人|几只|几个|能用|预约|能退|怎么拍|下单|第一个|第二个|第三个|前者|后者|这个|那个|这款|刚才|里面|里头|换一个|还有别的|有.+吗/;
+  /最低价|底价|便宜吗|清淡|多钱|够不够|推荐几个|套餐|哪款|哪个|推荐|吃什么|多推荐|便宜|贵了|加菜|性价比|划算|预算|人均|选哪|价格|多少钱|多少米|怎么卖|收费|有啥|有什么|包含|哪些菜|辣|味道|口味|锅底|几个人|几人|几位|多少人|几只|几个|能用|预约|能退|怎么拍|下单|第一个|第二个|第三个|前者|后者|这个|那个|这款|刚才|里面|里头|换一个|还有别的|有.+吗/;
 const changeTopic =
   /换个话题|重新开始|重新选|忘掉前面|不说这个|不问这个|从头来/;
 const unrelated =
-  /停车|导航|公交|打车|车费|房型|房态|投诉|售后|订单|退不了|过敏|营业|开门|关门|鱼市|赶海|海景房|地址|在哪里|电话|怎么走|怎么去|发票|日出|晚霞|日落|天气|下雨|温度/;
-const weatherTopic = /日落|日出|晚霞|天气|降雨|下雨|气温|落日/;
+  /停车|导航|公交|打车|车费|房型|房态|投诉|售后|订单|退不了|过敏|营业|开门|关门|鱼市|赶海|海景房|地址|在哪里|电话|怎么走|怎么去|发票|日出|晚霞|日落|天气|下雨|温度|多少度|几度/;
+const weatherTopic = /日落|日出|晚霞|天气|降雨|下雨|气温|落日|多少度|几度|温度/;
 const dates =
   /明天|明晚|明早|后天|今晚|今天|周[末一二三四五六日]|星期.|[0-9]+月[0-9]+[日号]/;
 
@@ -92,6 +95,28 @@ export function dialogue(
   const q = text.normalize("NFKC").replace(/\s/g, "");
   if (changeTopic.test(q) || !history.length) return {};
   const latest = history[0];
+  if (verifying.test(q)) {
+    const p = latest.payload;
+    const check =
+      p.context?.check ??
+      (lowest.test(p.content) || p.intents?.includes("价格")
+        ? "价格"
+        : tasteComplaint.test(p.content)
+          ? "口味"
+          : p.missing?.length
+            ? "待核实"
+            : p.intents?.includes("套餐") &&
+                /推荐|哪些|选哪|吃哪个/.test(p.content)
+              ? "套餐推荐"
+              : "咨询");
+    return {
+      check,
+      pending: p.missing?.slice(0, 2).join("、"),
+      topic: items.find((r) => r.id === p.topic)?.id,
+      previous: latest.event_id,
+      trail: [latest.event_id],
+    };
+  }
   const weather =
     latest.payload.content.match(weatherTopic)?.[0] ??
     latest.payload.context?.weather;
@@ -186,6 +211,7 @@ export function dialogue(
 export function contextNote(context: Context, items: QueryResultRow[]) {
   const topic = items.find((r) => r.id === context.topic)?.spec?.link;
   return [
+    context.check && "追问" + context.check,
     context.weather,
     context.party && context.party + "人",
     context.budget !== undefined && "预算" + context.budget + "元",

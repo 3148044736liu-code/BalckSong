@@ -40,7 +40,11 @@ async function run(row: QueryResultRow) {
     p.ignored ||
     Date.now() - p.groupStart >= 30000
   )
-    return { state: "rules" };
+    return {
+      state: "rules",
+      voiceRoute: "规则建议",
+      skipReason: "配置或场次已变化，或问题已过实时窗口",
+    };
   const facts = k.options.merchant
     ? k.items
         .filter(
@@ -55,11 +59,20 @@ async function run(row: QueryResultRow) {
     p.version,
     p.group,
     p.baseKey,
+    p.content,
+    p.contextNote,
   ]);
   const { request, cached } = shared(key, () =>
-    complete(p.content, p.brief, facts, fetch, p.contextNote),
+    complete(
+      p.content,
+      p.brief,
+      facts,
+      fetch,
+      p.contextNote,
+      p.intent === "口味反馈",
+    ),
   );
-  const { choice, reply, usage } = await request;
+  const { choice, reply, usage, route } = await request;
   failures = 0;
   // Re-resolve from server data. The model cannot supply a price, a link or an unrestricted answer.
   const result = suggestion(k, p.content, p.context, choice);
@@ -83,8 +96,9 @@ async function run(row: QueryResultRow) {
       selected.missing = [];
     }
   }
-  if (reply && selected.brief === p.brief && p.brief.length <= 350)
-    selected.reply = reply;
+  const evidenceDraft = selected.brief;
+  const usable = reply && evidenceDraft === p.brief && p.brief.length <= 650;
+  if (usable) selected.reply = selected.brief = reply;
   if (
     selected.status === "可直接答" &&
     !selected.followup &&
@@ -100,6 +114,9 @@ async function run(row: QueryResultRow) {
       ]),
     ],
     choice,
+    evidenceDraft,
+    voiceRoute: usable ? route : "豆包分类 · 采用资料原话",
+    skipReason: null,
     state: "ready",
     usage: cached ? { model, promptVersion, cached: true } : usage,
   };
@@ -131,6 +148,8 @@ export async function step() {
     }
     patch = {
       state: "failed",
+      voiceRoute: "规则建议",
+      skipReason: "豆包调用未完成",
       usage: {
         model,
         promptVersion,
@@ -138,7 +157,21 @@ export async function step() {
         reason:
           error instanceof Error && /^HTTP \d{3}$/.test(error.message)
             ? error.message
-            : "unavailable",
+            : error instanceof SyntaxError
+              ? "invalid_json"
+              : error instanceof Error &&
+                  [
+                    "schema",
+                    "truncated",
+                    "empty_output",
+                    "expired",
+                    "cooldown",
+                  ].includes(error.message)
+                ? error.message
+                : error instanceof Error &&
+                    ["TimeoutError", "AbortError"].includes(error.name)
+                  ? "timeout"
+                  : "unavailable",
       },
     };
   }
