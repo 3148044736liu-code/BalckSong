@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { RiMicLine, RiStopCircleLine } from "@remixicon/react";
+import { RiMicLine, RiStopCircleLine, RiVolumeUpLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
+import { capturePlayback, playbackLabels } from "@/lib/playback-audio";
 import type { Session } from "@/lib/workspace";
 import {
   postApi,
@@ -27,7 +28,14 @@ export function ContinuousRecorder({
     [level, setLevel] = useState(0);
   const [seconds, setSeconds] = useState(0),
     [pending, setPending] = useState(0),
-    [source, setSource] = useState("microphone");
+    [source, setSource] = useState("tab");
+  const playback = source === "tab" || source === "system" ? source : undefined;
+  const sourceLabel = playback ? playbackLabels[playback] : "录音设备";
+  const [silent, setSilent] = useState(false);
+  const lastSound = useRef(0);
+  const starting = useRef(false);
+  const activeSession = useRef(session?.id);
+  activeSession.current = session?.id;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]),
     [device, setDevice] = useState("");
   const runtime = useRef<
@@ -100,7 +108,7 @@ export function ContinuousRecorder({
         }
       }
       if (mounted.current) {
-        if (!runtime.current) setState("idle");
+        if (!runtime.current && !starting.current) setState("idle");
         setError((previous) =>
           /网络中断|Failed to fetch|录音上传/.test(previous) ? "" : previous,
         );
@@ -146,43 +154,64 @@ export function ContinuousRecorder({
       stopping.current = false;
       if (mounted.current) {
         setLevel(0);
+        setSilent(false);
         setState("uploading");
       }
     }
     await pump.current();
   }
   async function start() {
-    if (!session || runtime.current) return;
+    if (!session || runtime.current || starting.current) return;
+    starting.current = true;
+    setSilent(false);
+    const checkSession = () => {
+      if (
+        !mounted.current ||
+        activeSession.current !== session.id ||
+        identity.current !== workspace
+      )
+        throw Error("场次已切换，请在当前场次重新开始录音");
+    };
     setError("");
     setState("starting");
     stopping.current = false;
     let stream: MediaStream | undefined, clock: AudioContext | undefined;
     try {
+      // No asynchronous work before opening the share picker.
+      stream = playback
+        ? await capturePlayback(playback)
+        : await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: device ? { exact: device } : undefined,
+              channelCount: 1,
+              echoCancellation: source === "microphone",
+              noiseSuppression: source === "microphone",
+            },
+            video: false,
+          });
+      checkSession();
+      if (!playback)
+        setDevices(
+          (await navigator.mediaDevices.enumerateDevices()).filter(
+            (d) => d.kind === "audioinput",
+          ),
+        );
       await localRecordings();
       const probe = await probeClock();
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          deviceId: device ? { exact: device } : undefined,
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-        video: false,
-      });
-      setDevices(
-        (await navigator.mediaDevices.enumerateDevices()).filter(
-          (d) => d.kind === "audioinput",
-        ),
-      );
+      const track = stream.getAudioTracks()[0];
+      if (!track || track.readyState !== "live")
+        throw Error("音频已断开，请重新选择录音来源");
       clock = new AudioContext({ sampleRate: 16000 });
       await clock.resume();
       if (clock.sampleRate !== 16000)
         throw Error("当前设备不支持 16 kHz 录音，请更换浏览器或输入设备");
       await clock.audioWorklet.addModule("/tide-copilot/postlive/recorder.js");
+      checkSession();
       const id = crypto.randomUUID();
       await postApi("/sessions/" + session.id + "/recordings", "POST", {
         id,
-        source,
+        // Audience playback can include co-hosts, music and player delay.
+        source: playback ? "mixed" : source,
         clock: { uncertaintyMs: probe.uncertainty },
       });
       const record: LocalRecording = {
@@ -214,7 +243,13 @@ export function ContinuousRecorder({
           return;
         }
         if (value.type === "level") {
-          if (mounted.current) setLevel(value.value);
+          if (mounted.current) {
+            setLevel(value.value);
+            if (value.value > 0.0005) {
+              lastSound.current = performance.now();
+              setSilent(false);
+            }
+          }
           return;
         }
         if (value.type !== "chunk") return;
@@ -269,7 +304,26 @@ export function ContinuousRecorder({
       };
       r.clock.createMediaStreamSource(stream).connect(node);
       node.connect(r.clock.destination);
-      stream.getTracks()[0].onended = () => void stop();
+      track.onended = () => {
+        if (runtime.current !== r || stopping.current) return;
+        setError(
+          playback
+            ? "声音共享已结束，正在保存本段。继续录音请重新选择共享来源。"
+            : "录音设备已断开，正在保存本段。",
+        );
+        void stop();
+      };
+      if (
+        !mounted.current ||
+        activeSession.current !== session.id ||
+        identity.current !== workspace ||
+        track.readyState !== "live"
+      ) {
+        if (mounted.current) setError("场次已切换或音频已断开，请重新开始录音");
+        await stop();
+        return;
+      }
+      lastSound.current = performance.now();
       clock.onstatechange = () => {
         if (clock?.state === "suspended" && !stopping.current) {
           setError("录音设备暂停，已保存可用片段；恢复后请重新开始");
@@ -284,6 +338,9 @@ export function ContinuousRecorder({
       runtime.current = undefined;
       setState("idle");
       setError(e instanceof Error ? e.message : "录音启动失败");
+    } finally {
+      starting.current = false;
+      if (!runtime.current && mounted.current) setState("idle");
     }
   }
   useEffect(() => {
@@ -304,7 +361,10 @@ export function ContinuousRecorder({
       .catch(() => setError("浏览器缓存不可用，无法保证录音恢复"));
     const timer = setInterval(() => void pump.current(), 5000);
     const count = setInterval(() => {
-      if (runtime.current && !stopping.current) setSeconds((n) => n + 1);
+      if (runtime.current && !stopping.current) {
+        setSeconds((n) => n + 1);
+        if (performance.now() - lastSound.current >= 8000) setSilent(true);
+      }
     }, 1000);
     const calibration = setInterval(() => {
       const r = runtime.current;
@@ -371,13 +431,19 @@ export function ContinuousRecorder({
       aria-label="全程录音"
     >
       <div className="row">
-        <RiMicLine size={20} aria-hidden="true" />
+        {playback ? (
+          <RiVolumeUpLine size={20} aria-hidden="true" />
+        ) : (
+          <RiMicLine size={20} aria-hidden="true" />
+        )}
         <strong>全程录音</strong>
         <span role="status">
           {state === "recording"
-            ? "正在录音 · " + duration(seconds * 1000)
+            ? sourceLabel + "录音中 · " + duration(seconds * 1000)
             : state === "starting"
-              ? "正在连接麦克风"
+              ? playback
+                ? "请选择共享来源并勾选音频"
+                : "正在连接录音设备"
               : state === "finishing"
                 ? "正在保存末段"
                 : pending
@@ -386,7 +452,7 @@ export function ContinuousRecorder({
         </span>
         <div
           className="post-level"
-          aria-label={"麦克风音量 " + Math.round(level * 100) + "%"}
+          aria-label={sourceLabel + "音量 " + Math.round(level * 100) + "%"}
         >
           <i style={{ width: Math.min(100, level * 250) + "%" }} />
         </div>
@@ -397,28 +463,49 @@ export function ContinuousRecorder({
           <select
             value={source}
             disabled={state !== "idle"}
-            onChange={(e) => setSource(e.target.value)}
+            onChange={(e) => {
+              setSource(e.target.value);
+              setError("");
+            }}
           >
-            <option value="microphone">主播麦克风</option>
-            <option value="soundcard">主播声卡</option>
-            <option value="mixed">混合音轨（多人）</option>
+            <option value="tab">直播标签页声音（推荐）</option>
+            <option value="system">电脑系统声音</option>
+            <option value="microphone">本机麦克风</option>
+            <option value="soundcard">本机声卡输入</option>
+            <option value="mixed">混合音轨（输入设备）</option>
           </select>
         </label>
-        <label>
-          录音设备{" "}
-          <select
-            value={device}
-            disabled={state !== "idle"}
-            onChange={(e) => setDevice(e.target.value)}
-          >
-            <option value="">系统默认设备</option>
-            {devices.map((d) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || "音频输入"}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!playback && (
+          <label>
+            录音设备{" "}
+            <select
+              value={device}
+              disabled={state !== "idle"}
+              onChange={(e) => setDevice(e.target.value)}
+            >
+              <option value="">系统默认设备</option>
+              {devices.map((d) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || "音频输入"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {playback &&
+          session &&
+          session.mode !== "demo" &&
+          /^\d{1,25}$/.test(session.room) &&
+          state === "idle" && (
+            <a
+              href={"https://live.douyin.com/" + session.room}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="post-room-link"
+            >
+              打开直播间播放
+            </a>
+          )}
         <Button
           size="small"
           disabled={
@@ -428,7 +515,13 @@ export function ContinuousRecorder({
             state === "uploading"
           }
           onClick={() => void (state === "recording" ? stop() : start())}
-          leadingIcon={state === "recording" ? RiStopCircleLine : RiMicLine}
+          leadingIcon={
+            state === "recording"
+              ? RiStopCircleLine
+              : playback
+                ? RiVolumeUpLine
+                : RiMicLine
+          }
         >
           {state === "recording" ? "停止并保存" : "开始全程录音"}
         </Button>
@@ -442,12 +535,33 @@ export function ContinuousRecorder({
           </Button>
         )}
       </div>
-      {!session && (
-        <small>进入真实或模拟场次后开启。浏览器会请求麦克风权限。</small>
+      {!session && <small>进入场次后即可开始录音。</small>}
+      {state === "recording" ? (
+        <small>
+          切换工作台页面会继续录音，结束场次会保存末段。
+          {playback
+            ? "请保持直播有声播放，停止共享会结束本段。观众端播放可能有延迟。"
+            : "请保持设备连接。"}
+        </small>
+      ) : playback ? (
+        <small>
+          {playback === "tab"
+            ? "用同一浏览器另开直播间并播放。点击开始后选直播标签页，勾选「共享标签页音频」。采集助手的弹幕窗口默认静音。"
+            : "点击开始后选「整个屏幕」，勾选「共享系统音频」。会录入其他应用和通知声。若没有该选项，改用直播标签页声音。"}
+          仅保存音频，不上传画面。
+        </small>
+      ) : (
+        <small>
+          录制本机所选输入设备。首次授权后可选择设备，切换前请先停止本段。
+        </small>
       )}
-      <small>
-        切换工作台页面会继续录音；结束场次会保存末段。关闭页面、休眠或断开设备会产生缺口。
-      </small>
+      {silent && state === "recording" && (
+        <p role="status" className="post-silence">
+          {playback
+            ? "连续 8 秒没有检测到声音，请检查直播是否正在播放、是否静音或共享了错误的来源。"
+            : "连续 8 秒没有检测到声音，请检查输入设备和音量。"}
+        </p>
+      )}
       {error && (
         <p role="alert">
           {error}{" "}

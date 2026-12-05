@@ -62,6 +62,7 @@ try {
   });
   const session = snap.view;
   await page.reload();
+  await page.getByRole("combobox", { name: "输入来源" }).selectOption("microphone");
   await page.getByRole("button", { name: "开始全程录音", exact: true }).click();
   await page
     .getByRole("button", { name: "停止并保存", exact: true })
