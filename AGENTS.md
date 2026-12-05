@@ -29,6 +29,42 @@
 - 小步提交，示例 `feat(live): 聚合重复的预约咨询`。逐个暂存相关文件，用 `git diff --cached` 和 `git diff --cached --check` 复核。推送本人分支，提交 PR，由团队约定的维护者合并。
 - PR 写清改动范围、接口影响、服务器实测命令与结果、未测项、依赖和回退方式。禁止把内网接入资料、密码文件、私钥、Token、Cookie、真实商家数据或含敏感信息的截图放入公开仓库、Issue、PR 或日志。配置样例只保留占位符。
 
+### 分支对比和合并
+
+默认分支是 `main`。本轮工作台、后端和采集助手在 `codex/tide-workspace`。合并前可直接打开 [GitHub 对比页](https://github.com/3148044736liu-code/BalckSong/compare/main...codex/tide-workspace)，在 Files changed 按目录检查。对比同事的工作时，将 base 选为目标分支，compare 选为待审分支。
+
+在个人检出目录运行下列只读对比命令。先确认 origin 指向团队仓库并获取最新引用。下列命令以当前任务为例。
+
+```sh
+git status -sb
+git remote get-url origin
+git fetch origin
+git log --oneline origin/main..origin/codex/tide-workspace
+git diff --stat origin/main...origin/codex/tide-workspace
+git diff origin/main...origin/codex/tide-workspace -- backend/studio web/components/tide
+git diff --check origin/main...origin/codex/tide-workspace
+git merge-tree --write-tree origin/main origin/codex/tide-workspace
+```
+
+三点差异展示共同祖先到待审分支的改动。`merge-tree` 在支持该选项的 Git 上预检合并，退出码 0 表示此次预检没有发现文本冲突。仍需验证接口、数据迁移和运行兼容性。
+
+- 只评审时直接使用对比页。需要在本轮代码上继续开发时，先确认工作树干净，再用 `git switch -c feat/alex-report origin/codex/tide-workspace` 建立自己的分支，替换示例分支名。此类依赖分支先以被依赖分支为 PR 目标，基础改动进入 main 后重新核对目标及差异。
+- 已有个人分支需要同步时，在自己的干净分支执行 `git merge origin/main`。发生冲突时用 `git status` 确认文件，和模块负责人核对保留内容，逐个暂存并运行相关测试，最后执行 `git merge --continue`。要放弃本次未完成的合并可用 `git merge --abort`。
+- 推送前检查 `git branch --show-current` 和暂存差异，提交后执行 `git push -u origin HEAD`。在 GitHub 打开 PR，标明依赖分支、测试证据和未验收项。合并由维护者在核对目标、评审意见和检查结果后操作。合并后同步本地默认分支用 `git switch main` 和 `git pull --ff-only origin main`。
+- 交接时提供远端分支名、提交号、PR 和对比链接，确认远端提交与本地一致。提交源码、锁文件及构建说明。安装包、node_modules、个人配置和运行数据留在仓库外。
+
+### 本轮代码入口
+
+| 目录 | 评审重点 |
+|---|---|
+| `web/components/tide`、`web/lib` | 工作台、场次管理、真实和模拟来源标记 |
+| `backend` | 工作区鉴权、PostgreSQL、事件处理、复盘及下一场计划 |
+| `backend/studio` | 私有接收服务、设备配对、昵称字段和断线重连 |
+| `backend/studio/windows` | Windows 客户端、浏览器接收、锁文件及打包脚本 |
+| `backend/vendor/dyhub` | 已选取的 MIT 模块与版权声明 |
+
+接入步骤和回退方法见 [后端说明](backend/README.md) 及 [采集端说明](backend/studio/README.md)。Windows 专用构建步骤在 Windows x64 环境执行，服务端测试使用隔离工作区。
+
 ## 4. 代码规范
 
 先沿用仓库已有工具链。前端遵循下方 PC Web 规范，独立 AI 服务建议 Python + FastAPI，实时推送使用 WebSocket。首次确定工具链时在 README 写明运行版本、安装、检查和测试命令。
