@@ -70,6 +70,12 @@ export default function Home() {
   const [title, setTitle] = useState(sessionTitle);
   const [experiment, setExperiment] = useState(false);
   const [collapsed, collapse] = useState(true);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("view") === "forecast") {
+      setPage(0);
+      collapse(false);
+    }
+  }, []);
   const [selected, choose] = useState<number | null>(0);
   const [stage, select] = useState(2);
   function enter() {
