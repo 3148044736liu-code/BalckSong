@@ -55,6 +55,8 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 - 入口和工作台复用 AppearancePicker。BoardUI Button 的 iconOnly 变体配 Remix 月亮／太阳图标。单击切换主题，右键恢复跟随系统；圆形遮罩从按钮中心扩展，减少动态效果时即时切换。
 直播工作台以商家工作区和场次数据为准。左侧底部 WorkspaceSettings 提供直播间设置和独立演示；示例直播、复盘和策划仅在演示视图内导航。
 
+设备状态统一使用 `components/tide/connection-strip.tsx` 和工作台主题样式。绿点表示当前可用，橙点附原因及处理步骤，未启用的麦克风和转写使用灰点。鼠标悬停及键盘聚焦可读取说明。
+
 ### 知识库
 
 商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。

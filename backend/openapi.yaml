@@ -38,7 +38,7 @@ paths:
         '503': {description: 数据库不可用}
   /workspace:
     post:
-      summary: 浏览器工作区，首次 open 发放凭证，后续操作需 tide_space
+      summary: 单商家模式下，匿名 open 返回登录入口，获得采集助手授权后可读取商家数据
       parameters:
         - {in: header, name: X-Tide, required: true, schema: {type: string, const: "1"}}
         - {in: cookie, name: tide_space, schema: {type: string}}
@@ -50,8 +50,8 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
-                code: {type: string, pattern: '^[a-f0-9]{24}$', description: joinWorkspace 一次性加入码}
+                action: {enum: [open, read, desktopLogin, connectionStatus, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
+                code: {type: string, pattern: '^(?:[a-f0-9]{24}|[a-f0-9]{48})$', description: desktopLogin 使用 48 位小写十六进制字符串。兼容接口 joinWorkspace 使用 24 位。两种凭据均五分钟内限用一次}
                 enabled: {type: boolean, description: setAutoReplies 在本场启用自动回答}
                 text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
                 workspace: {type: string, format: uuid, description: 知识库动作校验当前工作区}
@@ -126,7 +126,32 @@ paths:
               schema:
                 oneOf:
                   - {type: object, required: [id, target, state], description: 整理任务及可选 sections 和 usage}
-                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失'}
+                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失。弹幕事件含 delivery、delivery_mode 和可空 delivery_reason，公屏发送状态详见 docs/DESKTOP_REPLIES.md'}
+                  - type: object
+                    required: [access, singleStore, workspace, items, sessions, events]
+                    properties:
+                      access: {const: locked}
+                      singleStore: {const: true}
+                      workspace: {const: ''}
+                      sessions: {type: array, maxItems: 0}
+                      items: {type: array, maxItems: 0}
+                      events: {type: array, maxItems: 0}
+                  - {type: object, required: [joined], properties: {joined: {const: true}}, description: desktopLogin 或 joinWorkspace 成功，响应设置 HttpOnly 凭证}
+                  - type: object
+                    required: [connection, senderReady]
+                    additionalProperties: false
+                    properties:
+                      senderReady: {type: boolean}
+                      connection:
+                        type: object
+                        required: [connected, sender, reason, roomStatus, seenAt, version]
+                        properties:
+                          connected: {type: boolean}
+                          sender: {type: boolean}
+                          reason: {type: string, description: 采集助手或网关报告的状态码，见 docs/DESKTOP_REPLIES.md}
+                          roomStatus: {type: string}
+                          seenAt: {type: [integer, 'null'], description: 上次能力心跳的 Unix 毫秒}
+                          version: {type: [string, 'null']}
                   - {type: object, required: [room, authorized]}
                   - type: object
                     required: [code, expires]
@@ -138,7 +163,7 @@ paths:
             application/pdf: {schema: {type: string, format: binary}}
             video/mp4: {schema: {type: string, format: binary}}
         '400': {description: 参数或归属错误}
-        '403': {description: 来源或请求头错误}
+        '403': {description: 来源或请求头错误，或凭证不属于已绑定的商家}
         '405': {description: 仅支持 POST}
         '413': {description: 网关大小限制}
         '503': {description: 工作区暂时不可用}
