@@ -23,6 +23,8 @@ test("selecting sunny, rainy and night hours gives different camera advice", () 
   assert.equal(advise({ ...clear, time: "2026-12-05T18:00:00+08:00" }).label, "户外看晚霞");
   assert.equal(advise({ ...clear, conditionCode: 63, rainChance: 82, precipMm: 3 }).label, "室内探店");
   assert.equal(advise({ ...clear, time: "2026-12-05T19:00:00+08:00" }).label, "夜间探店");
+  assert.equal(advise({ ...clear, time: "2026-12-05T01:00:00+08:00" },
+    { sunrise: "2026-12-05T07:00:00+08:00" }).label, "夜间探店");
   assert.equal(advise(clear, { stale: true }).label, "开播前复核");
   assert.equal(advise(clear, { severe: true }).label, "优先室内机位");
   assert.equal(advise(clear, { history: true }).label, "历史时段");

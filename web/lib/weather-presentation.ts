@@ -60,9 +60,10 @@ export function weatherTheme(hour: DisplayHour | null | undefined, source: Weath
 
 type Advice = { label: string; text: string; keywords: readonly string[] };
 
-export function cameraAdvice({ hour, event, source, stale, history, severe }: {
+export function cameraAdvice({ hour, event, sunrise, source, stale, history, severe }: {
   hour: DisplayHour | null | undefined;
   event: string | null;
+  sunrise?: string | null;
   source: WeatherSource;
   stale?: boolean;
   history?: boolean;
@@ -74,7 +75,9 @@ export function cameraAdvice({ hour, event, source, stale, history, severe }: {
   const rain = hour.rainChance;
   const visibility = hour.visibilityKm;
   const wind = hour.gustKph ?? hour.windKph;
-  const sinceSunset = Date.parse(hour.time ?? "") - Date.parse(event ?? "");
+  const stamp = Date.parse(hour.time ?? "");
+  const sinceSunset = stamp - Date.parse(event ?? "");
+  const beforeSunrise = stamp < Date.parse(sunrise ?? "");
   const indoor = { label: "室内探店", text: "镜头留在店内，开场直接介绍门店、主推内容或现场服务。", keywords: ["主推内容", "店内细节", "服务体验"] };
 
   if (severe || theme === "storm") return {
@@ -88,7 +91,7 @@ export function cameraAdvice({ hour, event, source, stale, history, severe }: {
   if (["rain", "drizzle", "snow", "fog", "cloudy"].includes(theme) ||
     (usable(rain) && rain >= 65) || (usable(visibility) && visibility < 5) || (usable(wind) && wind >= 40)) return indoor;
 
-  if (sinceSunset > 30 * 60000) return {
+  if (beforeSunrise || sinceSunset > 30 * 60000) return {
     label: "夜间探店",
     text: "从有照明的门店入口开场，再切到室内的近景和服务细节。",
     keywords: ["门店灯光", "室内近景", "到店体验"],

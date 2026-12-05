@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | BoardUI 头像 | components/base/avatar/avatar.tsx | 商家工作台右上角的账号首字母头像，使用蓝色 md 变体；点击展开 BoardUI Dropdown 的退出登录项。[官方组件](https://www.boardui.com/zh-hans/components/avatar) |
 | BoardUI 按钮 | components/base/buttons/button.tsx | 三个页面的主次操作，直接传入 variant、size、leadingIcon 或 trailingIcon |
-| 天气与晚霞卡片 | components/tide/forecast.tsx、sunset-outlook.tsx、hourly-weather-chart.tsx、styles/workspace.css | 天气示意图、日落渐变和晚霞观察区间合用一条主轨。今日昼夜显示查询地当地时间。开播时间与四级词云共用左栏，镜头建议紧随其后。右栏展示查询地点今天的天气图和日落时间轴，图样随当地当前天气变化。选中小时同步更新镜头建议、天气和关键词，延展话题关联当前工作区有效且未过期的知识库条目。词云使用 Noto Sans SC 四档字重，进入视野时缓慢显现。风速与阵风显示 m/s。 |
+| 天气与晚霞卡片 | components/tide/forecast.tsx、sunset-outlook.tsx、hourly-weather-chart.tsx、styles/workspace.css | 天气示意图、日落渐变和晚霞观察区间合用一条主轨。今日昼夜显示查询地当地时间。开播时间与四级词云共用左栏，镜头建议紧随其后。右栏展示查询地点今天的天气图和日落时间轴，图样随当地当前天气变化，重点高亮今日晚霞观察区间，结束后淡化。自动模式按当地时间更新天气、词云和镜头建议，点击小时会锁定预览，可返回自动。选中小时同步更新镜头建议、天气和关键词，延展话题关联当前工作区有效且未过期的知识库条目。词云使用 Noto Sans SC 四档字重，进入视野时缓慢显现。风速与阵风显示 m/s。 |
 | 三亚湾晚霞照片 | public/weather/sanya-bay-sunset.jpg | 960 × 720 JPEG，播前天气卡片内随前端提供。使用 Wikimedia Commons 缩略图，按容器裁切。作者 Kitabc12345，于三亚湾拍摄，图内标注为示意图。[原作《三亞灣日落4》](https://commons.wikimedia.org/wiki/File:三亞灣日落4.jpg) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | 海岸天气示意照片 | public/weather/coast-rain-11121564.webp（960×640）、coast-cloud-6510279.webp（960×640）、coast-night-10810434.webp（650×720） | 雨云为 [Alexey Demidov](https://www.pexels.com/photo/dark-rain-clouds-over-the-sea-11121564/)，阴云为 [Lachlan Ross](https://www.pexels.com/photo/stormy-sea-with-foamy-waves-against-cloudy-sky-6510279/)，入夜为 [Ronalds](https://www.pexels.com/photo/sky-over-the-sea-at-dusk-10810434/)。按 [Pexels 许可](https://www.pexels.com/license/) 作天气界面示意，照片适用其独立许可。 |
 | BoardUI 分段控件 | components/base/segmented-control/segmented-control.tsx | 直播弹幕的全部、待回答与已回答筛选 |
@@ -54,7 +54,7 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 
 - 当前 Logo 使用产品方提供的草帽直播图形和手写字标。public/brand/liao-symbol.svg 保留原图图形，liao-lettering.svg 提供字形蒙版。ProductLogo 统一渲染入口及导航，右侧两行文字由主题控制，窄屏只保留图形。
 - 入口和工作台复用 AppearancePicker。BoardUI Button 的 iconOnly 变体配 Remix 月亮／太阳图标。单击切换主题，右键恢复跟随系统；圆形遮罩从按钮中心扩展，减少动态效果时即时切换。
-直播工作台以商家工作区和场次数据为准。左下角依次为主题、设置、收起或展开三个图标，主题从视口左下角圆形展开。WorkspaceSettings 向上打开直播间设置和独立演示；示例直播、复盘和策划仅在演示视图内导航。
+直播工作台以商家工作区和场次数据为准。左下角依次为主题、设置、收起或展开三个图标，导航展开时横排，收起时从上到下竖排，主题从视口左下角圆形展开。WorkspaceSettings 向上打开直播间设置和独立演示；示例直播、复盘和策划仅在演示视图内导航。
 
 设备状态统一使用 `components/tide/connection-strip.tsx` 和工作台主题样式。绿点表示当前可用，橙点附原因及处理步骤，未启用的麦克风和转写使用灰点。鼠标悬停及键盘聚焦可读取说明。
 
@@ -63,7 +63,8 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
 
 - AI 回复建议卡的鱼多多使用 public/brand/yuduoduo-perch-rest.png 和 yuduoduo-perch-alert.png，均为 340 × 285 透明 PNG。ImageGen 依据产品方提供的鱼多多角色图生成同一姿态的两帧。两帧共用手鳍落点；任一未回答且未忽略的负面反馈会触发提醒。动效及减少动态效果适配见 styles/brand.css，图标按钮复用 BoardUI Button 与 Remix ZoomInLine / ZoomOutLine。
-- 左侧导航底部的 public/brand/yuduoduo-reading.png 为基于产品方鱼多多原图生成的透明读手记坐姿。展示尺寸按导航宽度调整，展开设置或可用高度不足时让位给操作控件。
 - 默认直播工作台在未开播时显示 LiveStandby；与正在直播和演示页面共用回复卡、鱼多多、字号按钮及弹幕筛选。未接入时流量指标以空值显示，准备开播和场次管理沿用 Rooms。
 
 - 直播工作台使用 styles/live-viewport.css 约束视口。左栏弹幕与中栏回复独立滚动，右栏依次为本场采样图、荣山寮三日天气。窄屏使用面板切换。live-weather.tsx 和播前页面共享区域预报读取与 weather-strip.tsx；采集后台 forecast.py 每次原子更新三日预报。
+
+直播结束话术由 lib/closing-lines.ts 提供十条内置口播，知识库与 components/tide/closing-cue.tsx 共用。沿用 BoardUI Button、Remix Icon、原生 dialog 及主题变量，按场次选取，收尾和归档前使用同一条。

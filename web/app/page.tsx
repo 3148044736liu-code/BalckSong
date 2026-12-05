@@ -10,7 +10,6 @@ import { Rooms, Timeline } from "@/components/tide/rooms";
 import { Library } from "@/components/tide/library";
 import { useWorkspace, modes, date } from "@/lib/workspace";
 import { RiBookOpenLine } from "@remixicon/react";
-import readingFish from "../public/brand/yuduoduo-reading.png";
 import { ProductLogo, AppearancePicker, MerchantLogin } from "@/components/tide/brand";
 import { useState, useEffect } from "react";
 import {
@@ -212,9 +211,6 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             {!collapsed && <span className="nav-label">{label}</span>}
           </button>
         ))}
-        <div className="nav-reading-fish" aria-hidden="true">
-          <img src={readingFish.src} width={readingFish.width} height={readingFish.height} alt="" draggable={false} />
-        </div>
         <div className="nav-actions" role="group" aria-label="导航工具">
           <AppearancePicker fromBottomLeft />
           <WorkspaceSettings openSettings={() => navigate("settings")} openDemo={() => navigate("demo")} />

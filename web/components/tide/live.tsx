@@ -1,3 +1,4 @@
+import { ClosingCue } from "./closing-cue";
 import { LivePrompter } from "./live-prompter";
 import { LiveWeather } from "./live-weather";
 import { LibraryHints } from "./library-hints";
@@ -183,6 +184,7 @@ export function Live({
   const { last } = feed;
   const [pane, setPane] = useState<Pane>("reply");
   const session = w?.session;
+  const [demoSeed, setDemoSeed] = useState("demo:" + title);
   const [, refresh] = useState(0);
   useEffect(() => {
     if (!active || !session) return;
@@ -286,6 +288,7 @@ export function Live({
     mark(answered.filter((i) => i < sample.length));
     filterBy("全部");
     choose(0);
+    setDemoSeed(crypto.randomUUID());
     feed.start();
   }
   function switchGroup(group: string) {
@@ -403,17 +406,6 @@ export function Live({
                 {session.step >= 6 ? "样例已推完" : "推送模拟弹幕"}
               </Button>
             )}
-            <Button
-              size="small"
-              variant="secondary"
-              disabled={w.busy}
-              onClick={async () => {
-                if (confirm("结束记录并归档本场？") && (await w.act("end")))
-                  finish();
-              }}
-            >
-              结束记录
-            </Button>
           </>
         ) : (
           <>
@@ -437,6 +429,18 @@ export function Live({
             )}
           </>
         )}
+        <ClosingCue
+          key={session?.id ?? demoSeed}
+          seed={session?.id ?? demoSeed}
+          active={active}
+          closing={stage === stages.length - 1}
+          busy={w?.busy}
+          onEnd={w && session ? async () => {
+            const ok = await w.act("end");
+            if (ok) finish();
+            return ok;
+          } : undefined}
+        />
         <label className="live-stage">环节
           <select aria-label="当前直播环节" value={stage} onChange={e => select(Number(e.target.value))}>
             {stages.map(([, name], i) => <option key={name} value={i}>{name}</option>)}
