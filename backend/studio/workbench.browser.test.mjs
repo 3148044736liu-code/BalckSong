@@ -111,17 +111,21 @@ if(process.argv[2]==="fixture") {
     console.log("PASS all three reply modes persisted across two PC views without dispatching a message");
     ws.send(JSON.stringify({run,event:{type:"chat",id:"ui-case",roomId:room,ts:Date.now(),user:{nickname:"验收观众"},data:{content:"门店地址在哪里"}}}));
     const chat=desk.locator(".message").filter({hasText:"门店地址在哪里"}).first();await chat.click();
-    const box=desk.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
-    assert.equal(await box.inputValue(),(await desk.locator(".prompt blockquote").first().innerText()).trim());
+    await desk.getByRole("button",{name:"公屏回复与详情",exact:true}).click();
+    const dialog=desk.getByRole("dialog",{name:"回复详情"});
+    const box=dialog.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
+    assert.equal(await box.inputValue(),(await dialog.locator(".dialog-spoken").innerText()).trim());
     await box.fill("长".repeat(81));assert.ok(await send.isDisabled());
     await box.fill("欢迎来荣山寮。");await send.click();
     await desk.getByText(/手动回复.*已在抖音页面提交/).waitFor();
     assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);assert.equal(dispatchCount,1);
+    await dialog.getByRole("button",{name:"关闭",exact:true}).click();
     await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
     const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
     await draft.getByRole("tooltip").waitFor();
     if (process.env.TIDE_TEST_SCREENSHOT) {
       await desk.setViewportSize({width:1440,height:900});
+      await desk.mouse.move(0,0);
       await desk.screenshot({path:process.env.TIDE_TEST_SCREENSHOT});
     }
     await desk.getByRole("navigation",{name:"主导航"}).getByRole("button",{name:"场次管理",exact:true}).click();

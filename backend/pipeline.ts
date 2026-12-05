@@ -126,6 +126,7 @@ export function parse(input: unknown, scope: Scope, captured?: ParticipantIds) {
           : undefined,
       displayNickname,
       avatarUrl: userAvatar(e.user),
+      exactReplyBody: e.data.content === content,
       nickname: displayNickname ?? "观众",
       isAnchor: flags.isAnchor as boolean | undefined,
       isSender: flags.isSender as boolean | undefined,

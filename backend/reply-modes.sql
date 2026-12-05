@@ -36,4 +36,11 @@ CREATE OR REPLACE TRIGGER tide_sync_legacy_auto_replies
   BEFORE UPDATE OF auto_replies ON sessions
   FOR EACH ROW EXECUTE FUNCTION tide_sync_auto_reply_mode('legacy');
 
+-- Newly paired public replies only. Historical tasks keep both columns NULL.
+ALTER TABLE desktop_replies ADD COLUMN IF NOT EXISTS echo_started_at timestamptz,
+  ADD COLUMN IF NOT EXISTS echo_check_at timestamptz;
+CREATE INDEX IF NOT EXISTS desktop_reply_echo_due ON desktop_replies(echo_check_at,id) WHERE echo_check_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS desktop_reply_echo_time ON desktop_replies(session_id,updated)
+  WHERE status IN ('submitted','inflight','unknown');
+
 COMMIT;

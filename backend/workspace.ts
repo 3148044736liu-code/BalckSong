@@ -29,6 +29,7 @@ import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
 import { safeAvatarUrl } from "./studio/display-user.mjs";
+import { finishReplyAttempt, scheduleReplyEcho, settleReplyEchoes } from "./reply-echo.ts";
 import { audienceChat, displayStaffRow, liveStaff, participantRoles, participantSettings, saveParticipantSettings } from "./participants.ts";
 
 export const db = new pg.Pool({
@@ -434,7 +435,7 @@ async function record(
   origin = s.mode,
 ) {
   return c.query(
-    `INSERT INTO events(session_id,event_id,source,kind,payload,occurred) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+    `INSERT INTO events(session_id,event_id,source,kind,payload,occurred,received) VALUES ($1,$2,$3,$4,$5,$6,CASE WHEN $4='staff_chat' THEN clock_timestamp() ELSE now() END) ON CONFLICT DO NOTHING`,
     [
       s.id,
       id,
@@ -459,10 +460,13 @@ async function persist(
       ? await liveStaff(c, { id: s.id, owner: s.owner, room: s.room }, event)
       : undefined;
     if (staff) {
-      await record(c, s, event_id, "staff_chat", {
+      const echo = staff.participantRole === "assistant" && staff.participantEvidence !== "configured_nickname" && event.exactReplyBody;
+      const inserted = await record(c, s, event_id, "staff_chat", {
+        ...(echo ? { replyBodyExact: true } : {}),
         ...staff, nickname: event.displayNickname ?? (staff.participantRole === "host" ? "主播" : "直播助手"),
         content: event.content, viewer: event.viewer, avatarUrl: event.avatarUrl, timing: event.timing,
       }, timestamp, origin);
+      if (echo && inserted.rowCount) await scheduleReplyEcho(c, s.id, { event: event_id });
       return;
     }
     const excludedRoles = [
@@ -1322,7 +1326,7 @@ export async function workspace(
 export async function databaseReady() {
   try {
     await db.query(
-      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_reply_mode,desktop_replies.minimum_mode,desktop_replies.proof_key,desktop_replies.failure_reason,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings LIMIT 0",
+      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_reply_mode,desktop_replies.minimum_mode,desktop_replies.proof_key,desktop_replies.failure_reason,desktop_replies.echo_started_at,desktop_replies.echo_check_at,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings LIMIT 0",
     );
     return true;
   } catch {
@@ -1399,10 +1403,8 @@ export async function startAuthorized() {
           )
             ? result.state
             : "unknown";
-          await db.query(
-            "UPDATE desktop_replies SET status=$2,failure_reason=$3,updated=now() WHERE id=$1 AND attempt_id=$4 AND status='inflight'",
-            [job.id,state,result?.reason ?? (state==="unknown"?"receipt_missing":null),job.attempt_id],
-          );
+          await transaction(c => finishReplyAttempt(c, s.id, job.id, job.attempt_id, state,
+            result?.reason ?? (state === "unknown" ? "receipt_missing" : null)));
         } catch {
           console.error("desktop: dispatch interrupted");
         } finally {
@@ -1416,6 +1418,7 @@ export async function startAuthorized() {
   const refresh = async () => {
     try {
       await tickDesktop();
+      await transaction(settleReplyEchoes);
       await db.query(
         "UPDATE desktop_replies SET status='unknown',updated=now() WHERE status='inflight' AND updated<now()-interval '15 seconds'",
       );
