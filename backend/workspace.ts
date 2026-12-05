@@ -1,3 +1,4 @@
+import { servicePolicy, policyVersion } from "./voice-policy.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
   analyze,
@@ -60,7 +61,7 @@ export async function knowledge(c: PoolClient, owner: string) {
   const {
     rows: [s],
   } = await c.query(
-    "SELECT common_enabled AS common, merchant_enabled AS merchant, ai_enabled AS ai FROM spaces WHERE id=$1",
+    'SELECT common_enabled AS common, merchant_enabled AS merchant, ai_enabled AS ai,voice_unit AS "voiceUnit" FROM spaces WHERE id=$1',
     [owner],
   );
   const allowed = bindings().has(owner);
@@ -68,6 +69,7 @@ export async function knowledge(c: PoolClient, owner: string) {
     common: s.common,
     merchant: s.merchant,
     ai: s.ai && allowed,
+    voiceUnit: s.voiceUnit,
   };
   const items = await catalog(c, owner);
   const weather = await forecast();
@@ -161,7 +163,9 @@ async function chat(
       : event.event_id;
   const duplicate = group !== event.event_id;
   const state =
-    k.options.ai && answer.priority !== "P3" && answer.priority !== "P0"
+    k.options.ai &&
+    answer.priority !== "P3" &&
+    (answer.priority !== "P0" || answer.intent === "口味反馈")
       ? "queued"
       : "rules";
   const groupStart = duplicate ? same!.payload.groupStart : Date.now();
@@ -176,6 +180,14 @@ async function chat(
     group,
     groupStart,
     state,
+    skipReason:
+      state === "queued"
+        ? null
+        : !k.options.ai
+          ? "账号未开启豆包"
+          : answer.priority === "P3"
+            ? "互动或已过滤"
+            : "敏感咨询直接转人工",
   };
 }
 
@@ -391,9 +403,13 @@ async function mutate(
       "请核对知识库配置",
     );
     check(!b.ai || bindings().has(owner), "该工作区尚未开通豆包");
+    check(
+      b.voiceUnit === undefined || ["元", "米"].includes(String(b.voiceUnit)),
+      "请选择口播价格单位",
+    );
     await c.query(
-      "UPDATE spaces SET common_enabled=$2,merchant_enabled=$3,ai_enabled=$4 WHERE id=$1",
-      [owner, b.common, b.merchant, b.ai],
+      "UPDATE spaces SET common_enabled=$2,merchant_enabled=$3,ai_enabled=$4,voice_unit=coalesce($5,voice_unit) WHERE id=$1",
+      [owner, b.common, b.merchant, b.ai, b.voiceUnit ?? null],
     );
     return;
   }
@@ -533,7 +549,8 @@ async function mutate(
         const answer = suggestion(k, row.payload.content, row.payload.context);
         check(
           k.options.ai &&
-            !["P0", "P3"].includes(answer.priority) &&
+            answer.priority !== "P3" &&
+            (answer.priority !== "P0" || answer.intent === "口味反馈") &&
             (!["queued", "running"].includes(row.payload.state) ||
               Date.now() - row.payload.groupStart > 12000),
           "请检查模型开关和问题状态",
@@ -541,6 +558,10 @@ async function mutate(
         patch = {
           ...answer,
           choice: null,
+          usage: null,
+          voiceRoute: null,
+          skipReason: null,
+          evidenceDraft: null,
           version: k.version,
           state: "queued",
           group: request,
@@ -569,17 +590,29 @@ async function mutate(
       const k = await knowledge(c, owner);
       for (const row of rows) {
         const p = row.payload;
+        const weather = p.intents?.some((t: string) =>
+          ["天气", "日出日落"].includes(t),
+        );
         const fresh =
-          p.version !== k.version ||
-          p.intents?.some((t: string) => ["天气", "日出日落"].includes(t));
-        const patch = fresh
-          ? {
-              ...suggestion(k, p.content, p.context),
-              version: k.version,
-              state: "rules",
-              choice: null,
-            }
-          : {};
+          p.version !== k.version || weather
+            ? suggestion(k, p.content, p.context)
+            : undefined;
+        const patch =
+          fresh &&
+          (p.version !== k.version ||
+            fresh.brief !== (p.evidenceDraft ?? p.brief) ||
+            fresh.status !== p.status)
+            ? {
+                ...fresh,
+                version: k.version,
+                state: "rules",
+                voiceRoute: "规则建议",
+                skipReason: "已按最新资料重新生成",
+                choice: null,
+                usage: null,
+                evidenceDraft: null,
+              }
+            : {};
         await c.query(
           `UPDATE events SET answered=$1,payload=payload||$4::jsonb||
           jsonb_build_object('answeredAt',CASE WHEN $1 THEN now() ELSE null END,'ignored',false) WHERE session_id=$2 AND event_id=$3`,
@@ -718,13 +751,23 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
         p.intents?.some((t: string) => ["天气", "日出日落"].includes(t))
       ) {
         const fresh = suggestion(k, p.content, p.context);
-        event.payload = {
-          ...p,
-          ...fresh,
-          version,
-          state: p.version === version ? p.state : "rules",
-          topic: fresh.topic,
-        };
+        if (
+          p.version !== version ||
+          fresh.brief !== (p.evidenceDraft ?? p.brief) ||
+          fresh.status !== p.status
+        )
+          event.payload = {
+            ...p,
+            ...fresh,
+            version,
+            state: "rules",
+            voiceRoute: "规则建议",
+            usage: null,
+            choice: null,
+            evidenceDraft: null,
+            skipReason: "已按最新资料重新生成",
+            topic: fresh.topic,
+          };
       }
       if (
         ["queued", "running"].includes(event.payload.state) &&
@@ -768,6 +811,8 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     options,
     allowed,
     village,
+    servicePolicy,
+    policyVersion,
     villageVersion,
     workspace: owner,
     plan:
