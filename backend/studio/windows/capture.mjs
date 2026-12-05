@@ -1,4 +1,4 @@
-import { acceptRoomSnapshot } from "./room-snapshot.mjs";
+import { acceptRoomSnapshot, captureWindowAction } from "./room-snapshot.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { submit, senderStatus } from "./sender.mjs";
@@ -25,6 +25,8 @@ const profile = join(
 );
 const handled = new Map();
 async function showRoom() {
+  if (!syncedChannel || syncedChannel !== channel) return output("access-offline");
+  if (opening) return;
   if (roomPage && !roomPage.isClosed()) {
     if (
       roomPage.url().split(/[?#]/)[0].replace(/\/$/, "") ===
@@ -52,7 +54,7 @@ async function capability(ws) {
         run: activeRun, roomId: activeRoom, sync: activeSync,
         sender: reason === "ready",
         senderReason: reason,
-        clientVersion: "1.4.2",
+        clientVersion: "1.4.3",
       }),
     );
   }
@@ -61,7 +63,7 @@ async function command(ws, frame) {
   const job = frame.command;
   const activePage = roomPage, activeRoom = roomId, activeSync = sync, revision = pageRevision;
   if (
-    channel !== ws ||
+    syncedChannel !== ws || channel !== ws ||
     run !== frame.run ||
     (frame.roomId !== undefined && frame.roomId !== activeRoom) ||
     (frame.sync !== undefined && frame.sync !== activeSync) ||
@@ -92,7 +94,8 @@ async function command(ws, frame) {
 }
 const seen = new EventDeduplicator(10000);
 const output = (line) => process.stdout.write(line + "\n");
-let channel, token, roomId, run, session, timer, retryTimer, sync, retryLive;
+let channel, syncedChannel, token, roomId, run, session, timer, retryTimer, sync;
+let opening = false;
 let clockCalibration, clockTimer;
 let lastStatus, lastRun, lastRoom;
 let pageRevision = 0;
@@ -102,7 +105,7 @@ let quitting = false;
 let jobs = Promise.resolve();
 
 function send(frame) {
-  if (!run || channel?.readyState !== WebSocket.OPEN) return;
+  if (!run || channel !== syncedChannel || channel?.readyState !== WebSocket.OPEN) return;
   if (channel.bufferedAmount > 1048576) {
     channel.terminate();
     return;
@@ -111,16 +114,8 @@ function send(frame) {
 }
 function status(value) {
   if (lastStatus === value) return;
-  clearTimeout(retryLive);
-  if (value==="closed" || value==="error") {
-    const expected=run,revision=sync;
-    retryLive=setTimeout(()=>{
-      if(!quitting && expected && run===expected && sync===revision &&
-        channel?.readyState===WebSocket.OPEN && (lastStatus==="closed" || lastStatus==="error")) change(run,true);
-    },60000);
-  }
   lastStatus = value;
-  output(value);
+  output(value === "stopped" ? "window-paused" : value);
   send({ status: value });
 }
 async function closeWindow() {
@@ -132,18 +127,16 @@ async function closeWindow() {
   roomPage = undefined;
   participants = undefined;
 }
-function change(next, force = false) {
-  if (!force && run === next) return;
+function change(next, openWindow) {
   clearInterval(timer);
-  clearTimeout(retryLive);
+  opening = Boolean(next && openWindow);
   run = next;
   // Invalidate the old page immediately, including retries with the same run ID.
   const revision = ++pageRevision;
   roomPage = undefined;
   participants = undefined;
-  const target = channel, targetRoom = roomId, targetSync = sync;
-  const current = () => !quitting && target === channel && run === next && pageRevision === revision &&
-    roomId === targetRoom && sync === targetSync;
+  const targetRoom = roomId;
+  const current = () => !quitting && run === next && pageRevision === revision && roomId === targetRoom;
   jobs = jobs
     .then(async () => {
       await closeWindow();
@@ -160,6 +153,10 @@ function change(next, force = false) {
         lastRoom = targetRoom;
       }
       output("count " + count);
+      if (!openWindow || !channel || channel !== syncedChannel) {
+        status("stopped");
+        return;
+      }
       status("connecting");
       browser = await chromium.launchPersistentContext(profile, {
         executablePath: process.env.TIDE_BROWSER,
@@ -181,7 +178,7 @@ function change(next, force = false) {
       participants = authors;
       session = new LiveSession(targetRoom, page, cdp, {
         onMessage(message, meta) {
-          if (!current() || roomPage !== page) return;
+          if (!current() || roomPage !== page || !channel || channel !== syncedChannel) return;
           if (page.url().split(/[?#]/)[0].replace(/\/$/, "") !== url) return;
           const e = normalize(message, meta, userAvatar);
           if (
@@ -221,7 +218,7 @@ function change(next, force = false) {
     .catch(async () => {
       await closeWindow();
       if (current()) status("error");
-    });
+    }).finally(() => { if (current()) opening = false; });
 }
 async function finish(reason) {
   if (quitting) return;
@@ -307,13 +304,18 @@ function attach(code) {
       attempts = 0;
       const updated = acceptRoomSnapshot(frame,roomId,sync);
       if (!updated) return;
+      const first = ws !== syncedChannel;
+      const action = captureWindowAction(run, roomId, frame.run, updated.roomId, first);
       const moved = roomId !== updated.roomId;
-      const changed = sync!==updated.sync;
+      syncedChannel = ws;
+      if (first) output("workbench-online");
       sync=updated.sync;
       roomId=updated.roomId;
       if (moved) output("credential " + roomId + " " + token);
       output("room " + roomId);
-      change(frame.run, moved || changed);
+      if (action === "keep") {
+        if (first && lastStatus) { output(lastStatus === "stopped" ? "window-paused" : lastStatus); send({status:lastStatus}); }
+      } else change(frame.run, action === "open");
       void capability(ws);
     }
   });
@@ -323,7 +325,6 @@ function attach(code) {
   ws.once("close", (code) => {
     if (channel !== ws) return;
     clearTimeout(heartbeat);
-    clearTimeout(retryLive);
     clearInterval(clockTimer);
     clearInterval(capabilities);
     clockCalibration = undefined;
@@ -331,13 +332,8 @@ function attach(code) {
     if (code === 4001) return void finish("replaced");
     attempts = Math.min(8, attempts + 1);
     if (!token) return void finish("offline");
-    clearInterval(timer);
-    run = undefined;
+    syncedChannel = undefined;
     channel = undefined;
-    pageRevision++;
-    roomPage = undefined;
-    participants = undefined;
-    jobs = jobs.then(closeWindow);
     output("reconnecting");
     retryTimer = setTimeout(
       () => attach(),
@@ -347,7 +343,10 @@ function attach(code) {
 }
 input.on("line", (line) => {
   if (line === "stop") void finish("stopped");
-  else if (line === "retry" && run) change(run, true);
+  else if (line === "retry" && run && channel && channel === syncedChannel && !opening) {
+    if (lastStatus === "live" && roomPage && !roomPage.isClosed()) void showRoom();
+    else change(run, true);
+  }
   else if (line === "sender") void showRoom();
   else if (line === "access open" || line === "access copy") {
     if (token && channel?.readyState === WebSocket.OPEN)

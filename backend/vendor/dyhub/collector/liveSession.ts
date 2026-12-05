@@ -97,7 +97,6 @@ export class LiveSession {
   }
 
   private checkTimer?: ReturnType<typeof setTimeout>;
-  private retries = 0;
   private misses = 0;
 
   // Room playback and incoming comments are independent signals.
@@ -110,25 +109,17 @@ export class LiveSession {
       )
     ).catch(() => false);
     if (this.stopped || this.pushSockets.size) return;
-    let delay = 4000;
     if (room === 2 && playing) {
       this.misses = 0;
-      this.retries = 0;
       this.status = 'live';
     } else if (++this.misses >= 3) {
       this.status = room === 4 && !playing ? 'closed' : 'error';
-      if (this.retries >= 3) return;
-      delay = [15000, 30000, 60000][this.retries++];
+      return;
     }
     this.checkTimer = setTimeout(async () => {
       if (this.stopped || this.pushSockets.size) return;
-      if (this.misses >= 3) {
-        this.misses = 0;
-        this.status = 'connecting';
-        await this.page.reload({waitUntil: 'domcontentloaded', timeout: 15000}).catch(() => null);
-      }
       await this.checkPlayback();
-    }, delay);
+    }, 4000);
   }
 
   async waitForLive(timeoutMs = 15000): Promise<boolean> {

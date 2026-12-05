@@ -394,7 +394,7 @@ export function Live({
                   : "重新回放"}
             </Button>
             {feed.state !== "未开始" && (
-              <small role="status">潮汐采集 · {feed.state}</small>
+              <small role="status">聊一寮采集 · {feed.state}</small>
             )}
           </>
         )}
@@ -739,7 +739,7 @@ export function Live({
                       {w
                         ? (record?.reference ?? "规则建议 · 请主播核实")
                         : selected !== null && selected >= sample.length
-                          ? "潮汐模拟流 · 规则建议，请核实"
+                          ? "模拟弹幕 · 规则建议，请核实"
                           : selected === 0
                             ? "预约规则 · 具体余位待核实"
                             : "演示话术 · 请核对实际情况"}

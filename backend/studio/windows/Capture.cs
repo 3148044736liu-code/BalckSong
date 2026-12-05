@@ -9,13 +9,13 @@ using System.Windows.Forms;
 using System.Reflection;
 using System.Threading;
 
-[assembly:AssemblyTitle("潮汐采集助手")]
-[assembly:AssemblyProduct("潮汐副播")]
-[assembly:AssemblyVersion("1.4.2.0")]
+[assembly:AssemblyTitle("聊一寮采集")]
+[assembly:AssemblyProduct("聊一寮采集")]
+[assembly:AssemblyVersion("1.4.3.0")]
 
 class Capture : Form {
-    readonly Color sea = Color.FromArgb(19,103,218);
-    readonly Color ink = Color.FromArgb(19,46,79);
+    readonly Color sea = Color.FromArgb(47,96,141);
+    readonly Color ink = Color.FromArgb(32,48,57);
     readonly Color gray = Color.FromArgb(77,102,131);
     readonly string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"runtime");
     TextBox code;
@@ -51,42 +51,93 @@ class Capture : Form {
         Controls.Add(button);
         return button;
     }
+    readonly Color green = Color.FromArgb(29,132,91);
+    readonly Color amber = Color.FromArgb(185,103,21);
+    Label connectionLabel;
+    Panel body;
+    Panel pairRow;
+    PictureBox light;
+    Button login, copy;
+    readonly ToolTip tips = new ToolTip();
+    bool online, needsCode, remembered;
+    Color lightColor;
+    void Connection(bool ok,string label,string explanation){
+        online=ok;
+        lightColor=ok?green:amber;
+        light.Invalidate();
+        connectionLabel.Text=label;
+        connectionLabel.ForeColor=lightColor;
+        tips.SetToolTip(connectionLabel,explanation);
+        tips.SetToolTip(light,explanation);
+        copy.Enabled=ok;
+        if(!ok){retry.Enabled=false;login.Enabled=false;}
+    }
+    void LayoutPair(){
+        bool show=needsCode || !remembered;
+        pairRow.Visible=show;
+        int margin=Math.Max(1,body.Width*8/524);
+        body.Top=show?pairRow.Bottom+margin:pairRow.Top+margin/2;
+        ClientSize=new Size(ClientSize.Width,body.Bottom+margin*2);
+        connect.Text=worker!=null?"断开连接":show?"连接工作台":"重新连接";
+        AcceptButton=show && worker==null?connect:null;
+    }
     Capture(){
-        Text="潮汐采集助手";
+        Text="聊一寮采集";
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
-        ClientSize=new Size(520,492);
+        ClientSize=new Size(524,460);
         Font=new Font("Microsoft YaHei UI",10);
         StartPosition=FormStartPosition.CenterScreen;
         BackColor=Color.White;
         FormBorderStyle=FormBorderStyle.FixedSingle;
         MaximizeBox=false;
-        ShowIcon=false;
-        Caption("潮汐副播",28,16,210,28,11,sea,true);
-        Caption("直播采集助手",26,45,265,42,20,ink,true);
-        ActionButton("打开工作台  ↗",356,34,136,false,delegate {
-            if(worker!=null){WriteLine("access open");return;}
+        using(var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("liao-symbol.ico")){
+            using(var mark=new Icon(resource,new Size(64,64))){
+                Icon=(Icon)mark.Clone();
+                Controls.Add(new PictureBox {Image=mark.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(22,18,50,50)});
+            }
+        }
+        Caption("聊一寮采集",80,18,228,49,20,ink,true);
+        ActionButton("打开工作台  ↗",360,23,136,true,delegate {
+            if(online){WriteLine("access open");return;}
             try{Process.Start("https://himice.net/tide-copilot/");}catch{hint.Text="请在浏览器打开 himice.net/tide-copilot/";}
         });
-        Caption("工作台配对码",28,106,400,26,10,gray);
-        code=new TextBox {Font=new Font("Consolas",14),Bounds=new Rectangle(30,143,312,35), MaxLength=64};
-        Controls.Add(code);
-        connect=ActionButton("配对连接",356,137,136,true,Toggle);
-        AcceptButton=connect;
-        state=Caption("等待配对",28,197,460,34,13,sea,true);
-        Caption("直播间号",28,246,200,22,10,gray);
-        Caption("本场采集弹幕",286,246,195,22,10,gray);
-        room=Caption("—",28,268,255,38,14,ink,true);
-        count=Caption("—",286,268,200,38,14,ink,true);
-        hint=Caption("在工作台「直播间管理」获取配对码，粘贴到上方。配对后按工作台指令打开独立 Chrome 窗口。",28,310,464,60,10,gray);
-        retry=ActionButton("重新打开采集窗口",28,376,182,false,delegate { WriteLine("retry"); });
-        retry.Enabled=false;
-        ActionButton("主播录音与播后复盘  ↗",28,432,260,false,delegate {
-            try{Process.Start("https://himice.net/tide-copilot/#postlive");}catch{hint.Text="请打开工作台，点击全程录音；结束本场后查看复盘。";}
-        });
-        ActionButton("复制工作台登录链接",294,432,198,false,delegate {if(worker!=null)WriteLine("access copy");else hint.Text="请先连接采集助手。";});
-        ActionButton("登录副播账号",278,376,214,false,delegate { if(worker==null){state.Text="请先连接工作台";return;} WriteLine("sender");hint.Text="在采集直播间的 Chrome 窗口登录非开播账号，收弹幕和回复都使用此窗口。"; });
-        Shown+=(s,e)=>{if(Stored().Length>0)Toggle(this,EventArgs.Empty);};
+        light=new PictureBox {Bounds=new Rectangle(29,92,14,14),AccessibleName="工作台服务连接指示灯"};
+        light.Paint+=(s,e)=>{e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using(var brush=new SolidBrush(lightColor))e.Graphics.FillEllipse(brush,2,2,10,10);};
+        Controls.Add(light);
+        connectionLabel=Caption("",50,82,294,33,11,gray,true);
+        connect=ActionButton("",360,79,136,false,Toggle);
+        pairRow=new Panel {Bounds=new Rectangle(28,130,468,56)};
+        Controls.Add(pairRow);
+        var pairTitle=Caption("首次配对码",0,2,98,31,10,gray);
+        pairRow.Controls.Add(pairTitle);
+        code=new TextBox {AccessibleName="工作台首次配对码",Font=new Font("Consolas",13),Bounds=new Rectangle(106,4,350,29),MaxLength=24};
+        pairRow.Controls.Add(code);
+        tips.SetToolTip(code,"在工作台的采集设备设置中获取 24 位配对码。");
+        body=new Panel {Left=0,Width=524,Height=282};
+        Controls.Add(body);
+        var border=new Panel{BackColor=Color.FromArgb(225,232,236),Bounds=new Rectangle(28,0,468,1)};body.Controls.Add(border);
+        state=Caption("等待连接",28,12,468,32,14,ink,true);
+        body.Controls.Add(state);
+        body.Controls.Add(Caption("直播间号",28,55,215,22,9,gray));
+        body.Controls.Add(Caption("本场采集弹幕",270,55,226,22,9,gray));
+        room=Caption("—",28,77,224,30,14,ink,true);body.Controls.Add(room);
+        count=Caption("—",270,77,226,30,14,ink,true);body.Controls.Add(count);
+        hint=Caption("",28,110,468,50,10,gray);body.Controls.Add(hint);
+        retry=ActionButton("打开采集窗口",28,175,228,false,delegate {WriteLine("retry");});
+        body.Controls.Add(retry);
+        login=ActionButton("登录副播账号",268,175,228,false,delegate {WriteLine("sender");});
+        body.Controls.Add(login);
+        var recording=ActionButton("录音与复盘  ↗",28,228,228,false,delegate {
+            try{Process.Start("https://himice.net/tide-copilot/#postlive");}catch{hint.Text="请在工作台打开录音与复盘。";}
+        });body.Controls.Add(recording);
+        copy=ActionButton("复制工作台登录链接",268,228,228,false,delegate {WriteLine("access copy");});body.Controls.Add(copy);
+        remembered=Stored().Length>0;
+        Connection(false,remembered?"工作台服务 · 待连接":"工作台服务 · 待配对","收到商家工作台的同步确认后亮绿灯。");
+        hint.Text=remembered?"将使用本机保存的配对信息连接工作台。":"在工作台获取配对码，首次连接这台电脑时填写一次。";
+        LayoutPair();
+        Shown+=(s,e)=>{if(remembered)Toggle(this,EventArgs.Empty);};
     }
     string FindChrome(){
         foreach(var root in new[]{ "ProgramW6432","ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA" }){
@@ -109,7 +160,7 @@ class Capture : Form {
             return;
         }
         var key=code.Text.Trim().ToLowerInvariant();
-        if(key.Length==0)key=Stored();
+        if(key.Length==0 && !needsCode)key=Stored();
         if(!Regex.IsMatch(key,@"^(?:[0-9a-f]{24}|resume \d{1,24} [a-f0-9]{64})$")){
             state.Text="请输入完整的 24 位配对码";
             return;
@@ -135,8 +186,9 @@ class Capture : Form {
                 connect.Enabled=true;
                 code.Enabled=true;
                 retry.Enabled=false;
-                connect.Text="配对连接";
-                if(!finished){state.Text="采集程序意外退出";hint.Text="请完整解压压缩包并重新获取配对码。";}
+                LayoutPair();
+                Connection(false,needsCode?"工作台服务 · 待配对":"工作台服务 · 未连接","当前未连接商家后台。");
+                if(!finished){state.Text="采集程序意外退出";hint.Text="请完整解压安装包，再点击连接工作台。";}
             }));
         });
         try{
@@ -146,13 +198,14 @@ class Capture : Form {
             current.BeginErrorReadLine();
             finished=false;
             code.Enabled=false;
-            connect.Text="断开连接";
+            LayoutPair();
+            Connection(false,"工作台服务 · 连接中","正在等待商家工作台确认。");
             room.Text=count.Text="—";
             state.Text="正在连接工作台…";
             WriteLine(key);
             code.Clear();
         } catch {
-            current.Dispose();worker=null;
+            current.Dispose();worker=null; LayoutPair(); code.Enabled=true;
             state.Text="启动失败，请完整解压压缩包";
         }
     }
@@ -171,10 +224,14 @@ class Capture : Form {
                 else {Clipboard.SetText(url);hint.Text="登录链接已复制。在商家的另一台电脑打开，5 分钟内有效，限用一次。";}
             } catch {hint.Text="无法打开或复制登录链接，请重试。";} return;
         }
+        if(line=="workbench-online"){
+            Connection(true,"工作台服务 · 已连接","采集电脑已与商家后台同步。");
+            return;
+        }
         if(line=="access-offline"){hint.Text="助手尚未连接商家后台，请等待重连。";return;}
         if(line=="waiting-room"){hint.Text="工作台开启本场后会打开直播间。";return;}
         if(Regex.IsMatch(line,@"^credential \d{1,24} [a-f0-9]{64}$")){
-            try {SaveCredential("resume "+line.Substring(11));}catch{hint.Text="无法记住此设备，下次需要重新配对。";} return;
+            try {SaveCredential("resume "+line.Substring(11));remembered=true;needsCode=false;LayoutPair();}catch{hint.Text="无法记住此设备，下次需要重新配对。";} return;
         }
         if(line=="sender-error"){hint.Text="副播账号窗口无法打开，请关闭旧窗口后再试。";return;}
         if(line.StartsWith("room ")){room.Text=line.Substring(5);return;}
@@ -183,16 +240,20 @@ class Capture : Form {
             if(count.Text!="0")state.Text="采集中 · 已收到弹幕";
             return;
         }
-        retry.Enabled=line=="error" || line=="closed" || line=="live";
+        retry.Enabled=online && (line=="error" || line=="closed" || line=="live" || line=="window-paused");
+        login.Enabled=retry.Enabled;
         switch(line){
-            case "ready":state.Text="配对成功 · 等待工作台";hint.Text="保持助手运行，工作台将自动接入。";break;
+            case "ready":state.Text="等待开场";hint.Text="在工作台开始新场次后，采集电脑会打开一次直播间。";break;
             case "connecting":state.Text="正在打开直播间…";hint.Text="请保持采集窗口打开，系统将自动接收新评论。";break;
             case "live":state.Text=count.Text=="0"?"直播中 · 等待新弹幕":"采集中 · 已收到弹幕";hint.Text="保持 Chrome 窗口打开。在工作台开启全程录音；弹幕与口播按同一场次归档。";break;
-            case "closed":state.Text="暂未开播或采集窗口已关闭";hint.Text="确认开播后可重新打开采集窗口。下播后请在工作台结束记录。";break;
+            case "window-paused":state.Text="等待打开采集窗口";hint.Text="工作台已有场次。点击「打开采集窗口」继续采集。";break;
+            case "closed":state.Text="暂未开播或采集窗口已关闭";hint.Text="开播后点击「打开采集窗口」。下播后可在工作台结束本场。";break;
             case "error":state.Text="暂时无法读取直播间";hint.Text="请检查网络和 Chrome 窗口后重试。";break;
-            case "reconnecting":state.Text="连接中断 · 正在重连";hint.Text="断线期间可能遗漏弹幕，请保持网络连接。";break;
+            case "reconnecting":Connection(false,"工作台服务 · 重连中","正在恢复与商家后台的连接。");state.Text="等待工作台重新连接";hint.Text="断线期间可能遗漏弹幕，请保持网络连接。";break;
             default:
                 finished=true;
+                if(line=="denied"){needsCode=true;LayoutPair();}
+                Connection(false,needsCode?"工作台服务 · 待配对":"工作台服务 · 未连接","当前未连接商家后台。");
                 state.Text=line=="denied"?"配对码失效或已使用":line=="replaced"?"已切换至另一台设备":line=="offline"?"无法连接工作台":"已断开";
                 hint.Text="已记住的设备可直接重连。若已更换设备，请重新配对。";
                 break;
@@ -210,7 +271,7 @@ class Capture : Form {
     [STAThread] static void Main(){
         bool unique;
         using(var mutex=new Mutex(true,@"Local\TideCaptureDesktop",out unique)){
-            if(!unique){MessageBox.Show("请切换到已打开的潮汐采集助手。");return;}
+            if(!unique){MessageBox.Show("请切换到已打开的聊一寮采集。");return;}
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new Capture());

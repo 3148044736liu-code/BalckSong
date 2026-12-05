@@ -1,3 +1,11 @@
+// Only a new run announced on a continuously connected workbench may open Chrome.
+// An active first snapshot may be an old session replayed after a restart.
+export function captureWindowAction(previousRun, previousRoom, nextRun, nextRoom, first) {
+  if (previousRun === nextRun && previousRoom === nextRoom) return "keep";
+  if (!nextRun) return "idle";
+  return first ? "wait" : "open";
+}
+
 export function acceptRoomSnapshot(frame, cached, sync) {
   if (
     !frame ||

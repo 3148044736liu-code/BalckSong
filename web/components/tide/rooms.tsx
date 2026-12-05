@@ -40,7 +40,7 @@ function DesktopPair({ room }: { room?: string }) {
       <summary>配置采集电脑</summary>
       <div className="stack">
         <a href={captureDownload} download>
-          下载 Windows 采集助手 {captureVersion}
+          下载聊一寮采集 {captureVersion}（Windows）
         </a>
         <small>
           新采集电脑首次配对一次。已配对的电脑直接启动助手即可，副播账号在同一个直播间窗口登录。
