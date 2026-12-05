@@ -1,4 +1,5 @@
 import { db } from "../workspace.ts";
+import { runQuestions } from "../library-qa.ts";
 import { runDrafts } from "../library-drafts.ts";
 import { chunkPath, dataRoot } from "./http.ts";
 import { randomUUID } from "node:crypto";
@@ -863,6 +864,7 @@ export async function step(adapters: Adapters = {}) {
 if (import.meta.main) {
   dataRoot();
   void runDrafts();
+  void runQuestions();
   for (;;) {
     try {
       if (!(await step())) await sleep(1500);

@@ -1,4 +1,6 @@
 import { servicePolicy, policyVersion } from "./voice-policy.ts";
+import { questionRequest } from "./library-qa.ts";
+import { sourceSnapshot } from "./library-qa-sources.ts";
 import { DraftError, destination, draftRequest, materializeDraft } from "./library-drafts.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
@@ -947,6 +949,12 @@ export async function workspace(
       ).rows[0];
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
+      if (["libraryAsk", "libraryAnswer", "libraryAskCancel"].includes(String(b.action))) {
+        check(b.workspace === owner, "请在当前工作区使用知识库问答。");
+        check(destination(b.scope) || b.scope === "all", "请选择查询范围。");
+        const snapshot = sourceSnapshot(await catalog(c, owner), b.scope);
+        return { data: await questionRequest(owner, b, snapshot) };
+      }
       if (["libraryDraft","libraryStatus","libraryCancel"].includes(String(b.action))) {
         check(b.workspace === owner, "请在当前工作区使用豆包整理。");
         const draft = await draftRequest(owner, b);
@@ -1001,7 +1009,7 @@ export async function workspace(
         .end(result.file.media);
     } else
       res
-        .writeHead(b.action === "libraryDraft" ? 202 : 200, { "Content-Type": "application/json" })
+        .writeHead(["libraryDraft", "libraryAsk"].includes(String(b.action)) ? 202 : 200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result.data));
   } catch (e) {
     const userError = e instanceof Invalid || e instanceof DraftError || e instanceof SyntaxError;

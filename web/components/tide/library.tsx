@@ -34,6 +34,7 @@ import {
 import { type Item, type Workspace } from "@/lib/workspace";
 import { libraryFor, libraries, type LibraryKey } from "@/lib/library";
 import { LibraryDialog } from "./library-dialog";
+import { LibraryQA } from "./library-qa";
 
 const icons = {
   service: RiChatQuoteLine,
@@ -122,6 +123,7 @@ function ReferenceControls({ w }: { w: Workspace }) {
 export function Library({ w }: { w: Workspace }) {
   const [active, pick] = useState<LibraryKey>("service");
   const [dialog, open] = useState<{ target: LibraryKey; item?: Item }>();
+  const [qa, openQA] = useState(false);
   const [query, search] = useState("");
   const [saved, notify] = useState("");
   const [deleting, ask] = useState("");
@@ -180,6 +182,8 @@ export function Library({ w }: { w: Workspace }) {
           <h1>商家知识库</h1>
           <p>管理直播中使用的服务话术、荣山寮资料和本店信息。</p>
         </div>
+        <div className="kb-top-actions">
+        <Button variant="secondary" leadingIcon={RiChatSmile2Line} disabled={!w.data.workspace} onClick={() => openQA(true)}>知识库问答</Button>
         <Button
           leadingIcon={RiAddLine}
           disabled={!w.data.workspace}
@@ -187,6 +191,7 @@ export function Library({ w }: { w: Workspace }) {
         >
           新增资料
         </Button>
+        </div>
       </header>
       <ReferenceControls w={w} />
       <SegmentedControl
@@ -398,6 +403,7 @@ export function Library({ w }: { w: Workspace }) {
           </>
         )}
       </section>
+      {qa && <LibraryQA workspace={w.data.workspace} target={active} close={() => openQA(false)} />}
       {dialog && (
         <LibraryDialog
           {...dialog}
