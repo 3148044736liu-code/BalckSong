@@ -70,6 +70,61 @@ export function requestedDay(q: string, now: number) {
   return localDay(now + delta * 86400000);
 }
 
+function weatherSpeech(q: string, w: Weather, index: number, dayIndex: number) {
+  const h = w.hourly;
+  const at = h.time[index],
+    temp = h.temperature_2m[index],
+    rain = h.precipitation_probability[index];
+  const uv = h.uv_index?.[index],
+    code = h.weather_code?.[index],
+    wind = h.wind_speed_10m?.[index];
+  const daylight =
+    at >= w.daily.sunrise[dayIndex] && at < w.daily.sunset[dayIndex];
+  const hasUV = typeof uv === "number" && Number.isFinite(uv) && uv >= 0;
+  const lowUV = hasUV && uv < 3;
+  const rainLikely = rain >= 50 || (typeof code === "number" && code >= 51);
+  const sheltered =
+    h.visibility[index] < 3000 ||
+    (wind ?? 0) >= 35 ||
+    code === 45 ||
+    code === 48;
+  const sunny =
+    code === 0 || code === 1 || (code == null && h.cloud_cover[index] <= 25);
+  const asksUV = /紫外线|uv/i.test(q);
+  const details: string[] = [];
+  if (/气温|温度|几度|多少度|冷不冷|热不热|凉快/.test(q))
+    details.push(
+      "气温" + temp + "℃" + (temp >= 18 && temp <= 26 ? "，比较舒适" : ""),
+    );
+  if (/雨/.test(q)) details.push("降雨概率" + rain + "%");
+  if (/风/.test(q) && Number.isFinite(wind))
+    details.push("风速" + wind + "公里/小时");
+  if (/能见度/.test(q)) details.push("能见度" + h.visibility[index] + "米");
+  if (asksUV || (/晒/.test(q) && hasUV && !lowUV))
+    details.push(
+      hasUV
+        ? "紫外线指数" + uv + (lowUV ? "，偏低" : uv >= 6 ? "，偏强" : "，中等")
+        : "暂时没查到紫外线指数",
+    );
+  let line: string;
+  if (rainLikely) line = "可能下雨，可以先在店里坐坐，等雨歇了再逛村。";
+  else if (sheltered) line = "这会儿更适合先安排室内活动。";
+  else if (!daylight)
+    line = (details.length ? "" : "气温" + temp + "℃，") + "可以先找家店坐坐。";
+  else if (sunny)
+    line =
+      "晴到少云，适合来海边看海拍照。预计" +
+      w.daily.sunset[dayIndex].slice(11) +
+      "日落。";
+  else if (lowUV)
+    line =
+      "有云遮着，太阳没那么晒" +
+      (asksUV ? "" : "，紫外线也偏低") +
+      "，适合逛村拍照。";
+  else line = "云多的时候光线柔和，适合来村里逛逛、拍拍照。";
+  return (details.length ? details.join("，") + "。" : "") + line;
+}
+
 export function conditions(q: string, w: Weather | undefined, now: number) {
   const day = requestedDay(q, now);
   if (!day) return { text: "您打算哪天来荣山寮？", status: "需追问" };
@@ -103,11 +158,27 @@ export function conditions(q: string, w: Weather | undefined, now: number) {
       /天气|雨|云|风|温|能看|看到|看得|晚霞|朝霞|火烧云|一定|适合/.test(q)
     ) {
       const h = w.hourly;
+      const period = q.match(
+        /清早|早上|上午|中午|下午|傍晚|今晚|明晚|晚上|明早/,
+      );
+      const hour =
+        period &&
+        (/早|上午/.test(period[0])
+          ? "09"
+          : period[0] === "中午"
+            ? "12"
+            : period[0] === "下午"
+              ? "15"
+              : period[0] === "傍晚"
+                ? "17"
+                : "20");
       const target = solar
         ? Date.parse(time + ":00+08:00")
-        : day === localDay(now)
-          ? now
-          : Date.parse(day + "T12:00:00+08:00");
+        : hour
+          ? Date.parse(day + "T" + hour + ":00:00+08:00")
+          : day === localDay(now)
+            ? now
+            : Date.parse(day + "T12:00:00+08:00");
       const index = h.time.findIndex(
         (t) =>
           t.startsWith(day + "T") &&
@@ -126,48 +197,20 @@ export function conditions(q: string, w: Weather | undefined, now: number) {
         vis < 0
       )
         return missing;
-      text +=
-        h.time[index].slice(11) + "预报" + temp + "℃，降雨概率" + rain + "%。";
-      const uv = h.uv_index?.[index],
-        code = h.weather_code?.[index],
-        wind = h.wind_speed_10m?.[index];
-      const sunrise = w.daily.sunrise[i],
-        sunset = w.daily.sunset[i];
-      const daylight =
-        !!sunrise &&
-        !!sunset &&
-        h.time[index] >= sunrise &&
-        h.time[index] < sunset;
       if (!solar) {
-        if (
-          daylight &&
-          typeof uv === "number" &&
-          Number.isFinite(uv) &&
-          uv >= 0
-        )
-          text += "这一时段紫外线指数" + uv + (uv < 3 ? "，偏低。" : "。");
-        if (
-          rain >= 50 ||
-          vis < 3000 ||
-          (typeof wind === "number" && wind >= 35) ||
-          (typeof code === "number" && code >= 51)
-        )
-          text += "可以先安排室内用餐，出门前再看现场天气。";
-        else if (
-          daylight &&
-          (code === 0 || code === 1 || (code == null && cloud <= 25))
-        ) {
-          text +=
-            (code == null ? "预报云量较少" : "预报晴到少云") +
-            "，适合看海拍照。预计" +
-            sunset.slice(11) +
-            "日落，晚霞要看傍晚云况。";
-        } else if (daylight && (code === 3 || cloud >= 75)) {
-          text +=
-            "这会儿预报云多，光线柔和" +
-            (temp >= 18 && temp <= 26 ? "，气温也比较舒适" : "") +
-            "，适合逛村拍照。";
-        } else if (!daylight) text += "这个时段可以安排室内用餐。";
+        const when =
+          day === localDay(now) && !hour
+            ? "这会儿"
+            : day.slice(5) + " " + h.time[index].slice(11) + "预报";
+        text = "荣山寮" + when + weatherSpeech(q, w, index, i);
+      } else {
+        text +=
+          h.time[index].slice(11) +
+          "预报" +
+          temp +
+          "℃，降雨概率" +
+          rain +
+          "%。";
       }
       if (solar)
         text +=

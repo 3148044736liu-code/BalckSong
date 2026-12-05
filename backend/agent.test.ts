@@ -298,10 +298,11 @@ test("weather advantages require matching daytime observations", () => {
     temp: number,
     rain: number,
     h = "12:00",
+    q = "今天天气怎么样",
   ) => {
     const at = day + "T" + h;
     return conditions(
-      "今天天气怎么样",
+      q,
       {
         latitude: 20.024,
         longitude: 110.15,
@@ -327,8 +328,60 @@ test("weather advantages require matching daytime observations", () => {
     ).text;
   };
   assert.match(sample(0, 6, 31, 0), /晴到少云.*预计18:00日落/);
-  assert.match(sample(3, 1, 24, 5), /偏低.*光线柔和.*舒适/);
+  assert.match(sample(3, 1, 24, 5), /太阳没那么晒.*紫外线也偏低.*逛村/);
   assert.doesNotMatch(sample(3, null, 31, 5), /紫外线|舒适/);
-  assert.match(sample(61, 1, 24, 90), /先安排室内/);
+  assert.doesNotMatch(sample(3, 6, 24, 5), /偏低|没那么晒|℃|%/);
+  assert.match(sample(2, 1, 30, 5), /有云.*紫外线也偏低/);
+  assert.match(sample(3, 6, 24, 5, "12:00", "紫外线多少"), /指数6，偏强/);
+  assert.match(sample(3, null, 24, 5, "12:00", "紫外线多少"), /暂时没查到/);
+  assert.match(sample(2, 3, 25, 5, "12:00", "晒不晒"), /指数3，中等/);
+  assert.match(sample(3, 1, 24, 5, "12:00", "气温多少度"), /24℃/);
+  assert.match(sample(61, 1, 24, 90), /可能下雨.*店里/);
   assert.doesNotMatch(sample(0, 0, 24, 0, "21:00"), /晴到少云|偏低/);
+});
+
+test("route casual weather questions and remember the topic", () => {
+  for (const q of [
+    "今天太阳晒吗",
+    "多云适合来拍照吗",
+    "UV高吗",
+    "怕晒，那边怎么样",
+  ])
+    assert.equal(ask(q).scene, "天气环境");
+  const ctx = dialogue(
+    "那明天呢？",
+    [
+      {
+        event_id: "one",
+        payload: { content: "现在紫外线高吗", intent: "天气" },
+      },
+    ],
+    [],
+  );
+  assert.equal(ctx.weather, "紫外线");
+});
+
+test("weather-only speech rejects invented low UV and unrelated sales", () => {
+  const answer = ask("今天天气怎么样");
+  const packet = {
+    ...sceneInput("阴天好拍照吗？", answer, {}, [], options),
+    场景: "天气环境",
+    答复状态: "可直接答",
+    核定事实: "这会儿云多，光线柔和，适合逛村拍照。",
+  };
+  const check = (reply: string) =>
+    readScene(
+      JSON.stringify({
+        scene: "天气环境",
+        intents: ["天气"],
+        reply,
+        sources: [],
+      }),
+      packet,
+      ["天气"],
+    ).validated;
+  assert.equal(check("云多光线柔和，正好拍照。"), true);
+  assert.equal(check("阴天紫外线比较低，正好逛村。"), false);
+  assert.equal(check("去店里看看咱们的海鲜套餐。"), false);
+  assert.equal(check("不用防晒，放心来玩。"), false);
 });
