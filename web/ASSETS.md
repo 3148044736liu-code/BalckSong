@@ -33,6 +33,8 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 
 归档复盘与下一场策划复用 components/tide/archive.tsx、AudienceChart、BoardUI Button 和既有工作台布局。图表按样本序号定位同秒内的多个事件，时间使用北京时间。历史数据和默认回放样例各有来源标识。
 
+荣山寮门店复盘样例由 `lib/review-demo.ts` 提供，`components/tide/review.tsx` 将口播、弹幕和操作排在同一时间轴。归档与模拟样例共用在线趋势、峰值标记和 `styles/review.css` 的复盘样式；模拟策划预览只保存在页面内。
+
 ## 本机语音与菜单
 
 - components/tide/speech.tsx 与 scripts/host.js 使用 AudioWorklet 采集单声道 PCM，浏览器加载 vosk-browser 0.0.8，中文模型 [vosk-model-small-cn-0.22](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip) 来自 Alpha Cephei。引擎和模型 Apache-2.0，uuid 9.0.0 为 MIT，发布时复制许可。首次使用约 48 MB。scripts/speech.mjs 只复制构建资源，模型存放在独立工作区。下载 zip 的实测 SHA-256 为 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba。

@@ -18,18 +18,22 @@ export function AudienceChart({
   minute,
   onPick,
   points,
+  peakMinute,
 }: {
   points?: ((typeof trend)[number] & { stamp?: number })[];
   minute?: number;
+  peakMinute?: number;
   onPick?: (n: number) => void;
 }) {
   const gradient = useId();
   const data = points ?? trend;
   const selected = minute === undefined ? data[data.length - 1] : data[minute];
+  const peak = peakMinute === undefined ? undefined : data[peakMinute];
   const stamps = points?.flatMap(p => p.stamp === undefined ? [] : [p.stamp]);
   const timed = !!stamps?.length && stamps.length === data.length;
   const singleTime = timed && stamps[0] === stamps.at(-1);
   const label = (value: number) => timed ? time(new Date(value).toISOString()) : data[value]?.time ?? "";
+  if (!selected) return null;
   const selection = timed ? stamps[data.indexOf(selected)] : selected.minute;
   const ticks = data.filter(
     (point) =>
@@ -90,10 +94,14 @@ export function AudienceChart({
             x={selection}
             y={selected.online}
             r={5}
-            fill="var(--ocean)"
+            fill={peak?.minute === selected.minute ? "var(--review-peak, #bb482e)" : "var(--ocean)"}
             stroke="white"
             strokeWidth={2}
           />
+          {peak && peak.minute !== selected.minute && (
+            <ReferenceDot x={timed ? stamps[data.indexOf(peak)] : peak.minute} y={peak.online} r={5}
+              fill="var(--review-peak, #bb482e)" stroke="white" strokeWidth={2} />
+          )}
         </AreaChart>
       </ResponsiveContainer>
     </div>
