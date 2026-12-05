@@ -159,6 +159,8 @@ export function normalize(msg: RawProtoMessage, meta: { roomId: string }): Danma
     roomId: meta.roomId,
     platform: 'douyin' as const,
     ts: createTime(body),
+    timestampSource: (Number(body?.common?.createTime) > 0 ? "platform" : "collector_fallback") as "platform" | "collector_fallback",
+    timestampPrecisionMs: Number(body?.common?.createTime) > 0 && Number(body.common.createTime) < 1e12 ? 1000 : 1,
     receivedAt: Date.now(),
     user: toUser(body),
     rawMethod: msg.method,

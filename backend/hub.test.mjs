@@ -7,7 +7,7 @@ import { request } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
 import { mkdtemp, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-assert.equal(process.env.TIDE_DB, "tide_copilot_test");
+assert.match(process.env.TIDE_DB ?? "", /^tide_[a-z0-9_]+_test$/, "Use an isolated Tide test database");
 const dir = await mkdtemp(tmpdir() + "/dyhub-");
 const socketPath = dir + "/hub.sock";
 const room = "123456",
@@ -152,6 +152,42 @@ try {
     ["dyhub", "ocr"],
   );
   assert.equal(chats[1].payload.nickname, "窗口识别");
+  async function question(id, content, viewer) {
+    const frame = {
+      ...chat,
+      id,
+      ts: Date.now(),
+      user: { nickname: "同名用户", viewer },
+      data: { content },
+    };
+    assert.equal(await send(frame), 202);
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await wait(35);
+      const entry = (await a("read")).events.find((e) => e.event_id === id);
+      if (entry) return entry.payload;
+    }
+    assert.fail("Missing chat " + id);
+  }
+  const first = "a".repeat(64),
+    otherViewer = "b".repeat(64);
+  await question("v1", "双人套餐多少钱", first);
+  const stranger = await question("v2", "多少钱", otherViewer);
+  assert.equal(stranger.status, "需追问");
+  assert.equal(stranger.context.previous, undefined);
+  const reply = await question("v3", "那里面有什么", first);
+  assert.equal(reply.context.previous, "v1");
+  assert.match(reply.reply, /测试资料/);
+  assert.equal(reply.viewer, undefined);
+  assert.equal(reply.hasViewer, true);
+  await question("v4", "我们三个人想吃实惠的");
+  const hint = await question("v5", "那我们比较能吃呢");
+  assert.equal(hint.status, "需追问");
+  assert.equal(hint.context.previous, undefined);
+  assert.equal(hint.context.hint, 3);
+  assert.doesNotMatch(hint.reply, /元/);
+  console.log(
+    "PASS same nickname, multiple viewers, anonymous follow-up and legacy hint",
+  );
   await a("end", { session });
   await wait(3300);
   assert.equal(await send(chat), 409);

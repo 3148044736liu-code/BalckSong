@@ -1,12 +1,22 @@
+import { servicePolicy, policyVersion } from "./voice-policy.ts";
+import { dialogue, needs } from "./dialogue.ts";
+import {
+  analyze,
+  revision,
+  type Context,
+  type Options,
+  type Choice,
+} from "./agent.ts";
+import { forecast, village, villageVersion } from "./local-guide.ts";
 import { pairDesktop, source } from "./collector.ts";
 import { bindings } from "./bindings.ts";
 import { buildReport } from "./report.ts";
 import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { pipeline, suggest, type TideEvent } from "./pipeline.ts";
+import { pipeline, type TideEvent } from "./pipeline.ts";
 
-const db = new pg.Pool({
+export const db = new pg.Pool({
   host: "/var/run/postgresql",
   user: "tide_copilot",
   database: process.env.TIDE_DB ?? "tide_copilot",
@@ -47,45 +57,146 @@ function room(input: unknown) {
 function authorized(owner: string, code: string) {
   return bindings().get(owner)?.room === code;
 }
-function evidence(rows: pg.QueryResultRow[], intent: string, content: string) {
-  const category: Record<string, string[]> = {
-    价格: ["商品", "套餐"],
-    套餐: ["套餐"],
-    预约: ["预约规则"],
-    购买意向: ["预约规则"],
-    交通: ["停车交通"],
-    优惠: ["优惠"],
-    环境: ["环境"],
-    房型: ["房型"],
-  };
-  const options = rows.filter(
-    (k) => category[intent]?.includes(k.category) && k.valid,
+export async function knowledge(c: PoolClient, owner: string) {
+  const {
+    rows: [s],
+  } = await c.query(
+    'SELECT common_enabled AS common, merchant_enabled AS merchant, ai_enabled AS ai,voice_unit AS "voiceUnit" FROM spaces WHERE id=$1',
+    [owner],
   );
-  const named = options.filter((k) => content.includes(k.name));
-  const item =
-    named.length === 1
-      ? named[0]
-      : options.length === 1 && !["价格", "套餐", "房型"].includes(intent)
-        ? options[0]
-        : null;
-  if (!item || (intent === "价格" && item.price == null)) return;
+  const allowed = bindings().has(owner);
+  const options: Options = {
+    common: s.common,
+    merchant: s.merchant,
+    ai: s.ai && allowed,
+    voiceUnit: s.voiceUnit,
+  };
+  const items = await catalog(c, owner);
+  const weather = await forecast();
   return {
-    reply:
-      item.name +
-      "：" +
-      (item.price != null ? item.price + " 元。" : "") +
-      item.detail,
-    reference:
-      item.name + " · 商家确认 · " + item.updated.toISOString().slice(0, 10),
-    material: item.mime ? item.id : null,
+    items,
+    options,
+    allowed,
+    weather,
+    version: revision(items, options, weather),
   };
 }
+type Knowledge = Awaited<ReturnType<typeof knowledge>>;
+
+export function suggestion(
+  k: Knowledge,
+  content: string,
+  context: Context,
+  choice?: Choice,
+) {
+  return analyze(content, k.items, k.options, context, choice, k.weather);
+}
+
+async function chat(
+  c: PoolClient,
+  s: pg.QueryResultRow,
+  event: Extract<TideEvent, { type: "chat" }>,
+) {
+  const { nickname, content, viewer } = event;
+  const k = await knowledge(c, s.owner);
+  const { rows: recent } = await c.query(
+    `SELECT event_id,kind,payload,received,answered FROM events
+ WHERE session_id=$1 AND received>=now()-interval '120 seconds' ORDER BY seq DESC LIMIT 250`,
+    [s.id],
+  );
+  // Session writes are serialized by the existing FOR UPDATE lock. Look up
+  // this viewer independently of the room-wide window used for grouping.
+  const turns = viewer
+    ? (
+        await c.query(
+          `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
+      AND payload->>'viewer'=$2 AND received>=now()-interval '10 minutes'
+      AND occurred<=$3 AND NOT coalesce((payload->>'ignored')::boolean,false)
+      AND coalesce(payload->>'intent','')<>'互动'
+      ORDER BY seq DESC LIMIT 6`,
+          [s.id, viewer, event.timestamp],
+        )
+      ).rows
+    : [];
+  const context: Context = {
+    ...dialogue(
+      content,
+      turns,
+      k.options.merchant ? k.items.filter((r) => r.valid) : [],
+    ),
+    stage: recent.find((r) => r.kind === "stage")?.payload.stage ?? s.stage,
+    online: recent.find((r) => r.kind === "room")?.payload.online,
+    speech: recent.find((r) => r.kind === "speech")?.event_id,
+  };
+  // A display name alone never authorizes personal memory or product lookup.
+  if (
+    !viewer &&
+    s.mode === "dyhub" &&
+    nickname !== "观众" &&
+    !/[*＊]/.test(nickname) &&
+    needs(content).hearty &&
+    !needs(content).sizes.length
+  ) {
+    const hints = recent
+      .filter(
+        (r) =>
+          r.kind === "chat" &&
+          !r.payload.viewer &&
+          r.payload.nickname === nickname &&
+          !r.payload.ignored &&
+          !r.payload.blocked,
+      )
+      .flatMap((r) => needs(r.payload.content).sizes);
+    if (hints.length && new Set(hints).size === 1) context.hint = hints[0];
+  }
+  const answer = suggestion(k, content, context);
+  const same = recent.find(
+    (r) =>
+      r.kind === "chat" &&
+      r.payload.baseKey === answer.groupKey &&
+      r.payload.version === k.version &&
+      Date.now() - r.payload.groupStart < 30000,
+  );
+  const group =
+    same && !same.answered && !same.payload.ignored
+      ? same.payload.group
+      : event.event_id;
+  const duplicate = group !== event.event_id;
+  const state =
+    k.options.ai &&
+    answer.priority !== "P3" &&
+    (answer.priority !== "P0" || answer.intent === "口味反馈")
+      ? "queued"
+      : "rules";
+  const groupStart = duplicate ? same!.payload.groupStart : Date.now();
+  return {
+    nickname,
+    content,
+    viewer,
+    context,
+    ...answer,
+    baseKey: answer.groupKey,
+    version: k.version,
+    group,
+    groupStart,
+    state,
+    skipReason:
+      state === "queued"
+        ? null
+        : !k.options.ai
+          ? "账号未开启豆包"
+          : answer.priority === "P3"
+            ? "互动或已过滤"
+            : "敏感咨询直接转人工",
+  };
+}
+
 async function catalog(c: PoolClient, owner: string) {
   return (
     await c.query(
-      `SELECT id,name,category,detail,price,updated,mime,valid_until::text AS expiry,
+      `SELECT id,name,category,detail,price,updated,spec,mime,valid_until::text AS expiry,
  (valid_until IS NULL OR valid_until >= (now() AT TIME ZONE 'Asia/Shanghai')::date) AS valid
- FROM knowledge WHERE owner=$1 AND NOT deleted ORDER BY updated DESC`,
+ FROM knowledge WHERE owner=$1 AND NOT deleted ORDER BY updated DESC,id`,
       [owner],
     )
   ).rows;
@@ -104,13 +215,31 @@ async function saveItem(c: PoolClient, owner: string, b: Body) {
       "环境",
       "优惠",
       "其他",
+      "门店信息",
+      "营业时间",
+      "门店地址",
+      "使用规则",
+      "常见问题",
     ].includes(category),
     "类型有误",
   );
   const price = field(b.price, 11, false) || null;
   check(!price || /^\d{1,8}(\.\d{1,2})?$/.test(price), "价格最多两位小数");
   const expiry = field(b.expiry, 10, false) || null;
-  check(!(price || category === "优惠") || expiry, "价格和优惠必须填写有效期");
+  const prior = b.id
+    ? (
+        await c.query(
+          "SELECT spec FROM knowledge WHERE owner=$1 AND id=$2 AND NOT deleted",
+          [owner, uuid(b.id)],
+        )
+      ).rows[0]
+    : null;
+  check(
+    !(price || category === "优惠") ||
+      expiry ||
+      (prior?.spec?.provisional && category !== "优惠"),
+    "价格和优惠必须填写有效期",
+  );
   check(
     !expiry ||
       (/^\d{4}-\d\d-\d\d$/.test(expiry) &&
@@ -147,16 +276,67 @@ async function saveItem(c: PoolClient, owner: string, b: Body) {
     "工作区上限 100 条、25 MB",
   );
   const params = [owner, name, detail, category, price, expiry, media, mime];
+  let spec = prior?.spec ?? null;
+  if (b.link !== undefined) {
+    const link = Number(b.link);
+    if (link) {
+      check(
+        Number.isInteger(link) &&
+          link >= 1 &&
+          link <= 999 &&
+          ["套餐", "商品"].includes(category),
+        "请核对链接编号和类别",
+      );
+      check(
+        !(
+          await c.query(
+            "SELECT 1 FROM knowledge WHERE owner=$1 AND NOT deleted AND spec->>'link'=$2 AND id IS DISTINCT FROM $3::uuid",
+            [owner, String(link), id],
+          )
+        ).rowCount,
+        "链接编号已占用",
+      );
+      const aliases = field(b.aliases, 200, false)
+        .split(/[,，、]/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+      const people = field(b.people, 10, false)
+        .split(/[-–至]/)
+        .filter(Boolean)
+        .map(Number);
+      check(
+        people.length <= 2 &&
+          people.every(
+            (p, i) =>
+              Number.isInteger(p) &&
+              p > 0 &&
+              p <= 100 &&
+              (!i || people[0] <= p),
+          ),
+        "请核对适用人数",
+      );
+      spec = {
+        link,
+        aliases,
+        people,
+        flavor: field(b.flavor, 50, false),
+        provisional: !expiry && Boolean(prior?.spec?.provisional),
+      };
+    } else {
+      check(!price || expiry, "请填写报价有效期");
+      spec = null;
+    }
+  }
   if (id) {
     const result = await c.query(
-      `UPDATE knowledge SET name=$2,detail=$3,category=$4,price=$5,valid_until=$6,media=CASE WHEN $10 THEN $7 ELSE media END,mime=CASE WHEN $10 THEN $8 ELSE mime END,updated=now() WHERE owner=$1 AND id=$9 AND NOT deleted`,
-      [...params, id, !!media || b.removeFile === true],
+      `UPDATE knowledge SET spec=$11,name=$2,detail=$3,category=$4,price=$5,valid_until=$6,media=CASE WHEN $10 THEN $7 ELSE media END,mime=CASE WHEN $10 THEN $8 ELSE mime END,updated=now() WHERE owner=$1 AND id=$9 AND NOT deleted`,
+      [...params, id, !!media || b.removeFile === true, spec],
     );
     check(result.rowCount, "资料不存在");
   } else
     await c.query(
-      "INSERT INTO knowledge(owner,name,detail,category,price,valid_until,media,mime) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-      params,
+      "INSERT INTO knowledge(owner,name,detail,category,price,valid_until,media,mime,spec) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [...params, spec],
     );
 }
 async function record(
@@ -190,14 +370,12 @@ async function persist(
 ) {
   const { type, event_id, timestamp } = event;
   if (type === "chat") {
-    const { nickname, content, intent, reply } = event;
-    const facts = evidence(await catalog(c, s.owner), intent, content);
     await record(
       c,
       s,
       event_id,
       type,
-      { nickname, content, intent, reply, ...facts },
+      { ...(await chat(c, s, event)), timing: event.timing },
       timestamp,
       origin,
     );
@@ -217,6 +395,24 @@ async function mutate(
     [owner, request],
   );
   if (!saved.rowCount) return;
+  if (b.action === "configure") {
+    check(
+      typeof b.common === "boolean" &&
+        typeof b.merchant === "boolean" &&
+        typeof b.ai === "boolean",
+      "请核对知识库配置",
+    );
+    check(!b.ai || bindings().has(owner), "该工作区尚未开通豆包");
+    check(
+      b.voiceUnit === undefined || ["元", "米"].includes(String(b.voiceUnit)),
+      "请选择口播价格单位",
+    );
+    await c.query(
+      "UPDATE spaces SET common_enabled=$2,merchant_enabled=$3,ai_enabled=$4,voice_unit=coalesce($5,voice_unit) WHERE id=$1",
+      [owner, b.common, b.merchant, b.ai, b.voiceUnit ?? null],
+    );
+    return;
+  }
   if (b.action === "savePlan") {
     const source = b.source === null ? null : uuid(b.source);
     let forecast;
@@ -241,7 +437,12 @@ async function mutate(
         title: field(b.basis, 100),
       };
     }
+    if (b.reportId) {
+      const report = await c.query("SELECT 1 FROM post_jobs WHERE id=$1 AND owner=$2 AND session_id=$3 AND state IN ('completed','partial')", [uuid(b.reportId), owner, source]);
+      check(report.rowCount, "参考复盘报告不可用");
+    }
     const draft = {
+      reportId: b.reportId ? uuid(b.reportId) : undefined,
       source: forecast,
       title: field(b.title, 80),
       opening: field(b.opening, 400),
@@ -337,14 +538,94 @@ async function mutate(
       ]);
       await record(c, s, request, "stage", { stage: b.stage });
       break;
+    case "ignore":
+    case "retry": {
+      const event = field(b.event, 160);
+      const row = (
+        await c.query(
+          "SELECT payload FROM events WHERE session_id=$1 AND event_id=$2 AND kind='chat' AND NOT answered FOR UPDATE",
+          [s.id, event],
+        )
+      ).rows[0];
+      check(row, "找不到待处理问题");
+      let patch: Body = { ignored: b.ignored === true };
+      if (b.action === "retry") {
+        const k = await knowledge(c, owner);
+        const answer = suggestion(k, row.payload.content, row.payload.context);
+        check(
+          k.options.ai &&
+            answer.priority !== "P3" &&
+            (answer.priority !== "P0" || answer.intent === "口味反馈") &&
+            (!["queued", "running"].includes(row.payload.state) ||
+              Date.now() - row.payload.groupStart > 12000),
+          "请检查模型开关和问题状态",
+        );
+        patch = {
+          ...answer,
+          choice: null,
+          usage: null,
+          voiceRoute: null,
+          skipReason: null,
+          evidenceDraft: null,
+          version: k.version,
+          state: "queued",
+          group: request,
+          groupStart: Date.now(),
+          baseKey: answer.groupKey,
+          job: null,
+        };
+      }
+      await c.query(
+        "UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",
+        [s.id, event, patch],
+      );
+      await record(c, s, request, b.action, { event, ignored: patch.ignored });
+      break;
+    }
     case "answer": {
       check(typeof b.answered === "boolean", "状态无效");
-      const r = await c.query(
-        "UPDATE events SET answered=$1 WHERE session_id=$2 AND kind='chat' AND event_id=$3",
-        [b.answered, s.id, field(b.event, 160)],
+      const target = field(b.event, 160);
+      const { rows } = await c.query(
+        `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
+      AND (event_id=$2 OR ($3 AND NOT answered AND NOT coalesce((payload->>'ignored')::boolean,false)
+      AND payload->>'group'=(SELECT payload->>'group' FROM events WHERE session_id=$1 AND event_id=$2 AND kind='chat'))) FOR UPDATE`,
+        [s.id, target, b.answered && b.together === true],
       );
-      check(r.rowCount, "找不到问题");
+      check(rows.length, "找不到问题");
+      const k = await knowledge(c, owner);
+      for (const row of rows) {
+        const p = row.payload;
+        const weather = p.intents?.some((t: string) =>
+          ["天气", "日出日落"].includes(t),
+        );
+        const fresh =
+          p.version !== k.version || weather
+            ? suggestion(k, p.content, p.context)
+            : undefined;
+        const patch =
+          fresh &&
+          (p.version !== k.version ||
+            fresh.brief !== (p.evidenceDraft ?? p.brief) ||
+            fresh.status !== p.status)
+            ? {
+                ...fresh,
+                version: k.version,
+                state: "rules",
+                voiceRoute: "规则建议",
+                skipReason: "已按最新资料重新生成",
+                choice: null,
+                usage: null,
+                evidenceDraft: null,
+              }
+            : {};
+        await c.query(
+          `UPDATE events SET answered=$1,payload=payload||$4::jsonb||
+          jsonb_build_object('answeredAt',CASE WHEN $1 THEN now() ELSE null END,'ignored',false) WHERE session_id=$2 AND event_id=$3`,
+          [b.answered, s.id, row.event_id, patch],
+        );
+      }
       await record(c, s, request, "answer", {
+        events: rows.map((r) => r.event_id),
         event: b.event,
         answered: b.answered,
       });
@@ -384,7 +665,19 @@ async function mutate(
           id: request,
           type: "chat",
           user: {
-            nickname: fromWindow ? "窗口识别" : "观众",
+            nickname: fromWindow
+              ? "窗口识别"
+              : s.mode === "demo"
+                ? b.person === "B"
+                  ? "模拟观众 B"
+                  : "模拟观众 A"
+                : "观众",
+            id:
+              s.mode === "demo"
+                ? b.person === "B"
+                  ? "9002"
+                  : "9001"
+                : undefined,
           },
           data: { content },
         });
@@ -451,23 +744,81 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       )
     ).rows;
   }
-  const items = await catalog(c, owner);
+  const k = await knowledge(c, owner);
+  const { items, version, options, allowed } = k;
   if (current && sessions.some((s) => s.id === current && !s.ended)) {
     // Live answers must follow corrections and expiry. Archive payloads stay historical.
     for (const event of events) {
       if (event.kind !== "chat") continue;
-      const { intent, content } = event.payload;
-      const facts = evidence(items, intent, content);
-      event.payload = {
-        ...event.payload,
-        reference: undefined,
-        material: undefined,
-        reply: suggest(content).reply,
-        ...facts,
-      };
+      const p = event.payload;
+      if (
+        p.version !== version ||
+        p.intents?.some((t: string) => ["天气", "日出日落"].includes(t))
+      ) {
+        const fresh = suggestion(k, p.content, p.context);
+        if (
+          p.version !== version ||
+          fresh.brief !== (p.evidenceDraft ?? p.brief) ||
+          fresh.status !== p.status
+        )
+          event.payload = {
+            ...p,
+            ...fresh,
+            version,
+            state: "rules",
+            voiceRoute: "规则建议",
+            usage: null,
+            choice: null,
+            evidenceDraft: null,
+            skipReason: "已按最新资料重新生成",
+            topic: fresh.topic,
+          };
+      }
+      if (
+        ["queued", "running"].includes(event.payload.state) &&
+        Date.now() - p.groupStart > 12000
+      )
+        event.payload.state = "failed";
+    }
+  }
+  const groups = new Map<string, pg.QueryResultRow[]>();
+  for (const e of events.filter((e) => e.kind === "chat")) {
+    const p = e.payload;
+    const key = JSON.stringify([
+      p.group ?? e.event_id,
+      p.baseKey,
+      e.answered,
+      !!p.ignored,
+    ]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(e);
+  }
+  for (const rows of groups.values()) {
+    const people = rows.every((r) => r.payload.viewer)
+      ? new Set(rows.map((r) => r.payload.viewer)).size
+      : null;
+    for (const row of rows) {
+      row.payload.hasViewer = !!row.payload.viewer;
+      delete row.payload.viewer;
+      row.payload.count = rows.length;
+      row.payload.people = people;
+      if (
+        current &&
+        sessions.some((s) => s.id === current && !s.ended) &&
+        !row.answered &&
+        row.payload.priority === "P2" &&
+        (rows.length >= 3 || Date.now() - row.received.getTime() > 60000)
+      )
+        row.payload.priority = "P1";
     }
   }
   return {
+    options,
+    allowed,
+    village,
+    servicePolicy,
+    policyVersion,
+    villageVersion,
     workspace: owner,
     plan:
       (
@@ -601,7 +952,9 @@ export async function workspace(
 }
 export async function databaseReady() {
   try {
-    await db.query("SELECT 1 FROM sessions, next_plans LIMIT 0");
+    await db.query(
+      "SELECT spaces.ai_enabled,knowledge.spec FROM sessions,next_plans,spaces,knowledge LIMIT 0",
+    );
     return true;
   } catch {
     return false;

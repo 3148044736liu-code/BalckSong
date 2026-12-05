@@ -33,10 +33,11 @@ export async function pairDesktop(
     typeof endpoint.managed !== "string"
   )
     throw Error("Unavailable");
+  const socketPath = endpoint.managed;
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        socketPath: endpoint.managed,
+        socketPath,
         path: "/pair/" + room,
         method: "POST",
         signal: AbortSignal.timeout(3000),

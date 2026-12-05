@@ -1,0 +1,1155 @@
+{
+  "openapi": "3.1.0",
+  "info":
+    {
+      "title": "Tide Copilot Postlive API",
+      "version": "1.0.0",
+      "description": "UTC 绝对毫秒；本场相对偏移为毫秒。所有对象检查工作区归属；接口详解见 docs/postlive.md。",
+    },
+  "servers": [{ "url": "/tide-copilot/api/postlive" }],
+  "security": [{ "workspace": [] }],
+  "paths":
+    {
+      "/clock":
+        {
+          "get":
+            {
+              "summary": "鉴权服务器时钟探测",
+              "parameters": [],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "properties":
+                                    {
+                                      "received": { "type": "integer" },
+                                      "sent": { "type": "integer" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/sessions/{id}":
+        {
+          "get":
+            {
+              "summary": "录音、块清单、版本与模型开关",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "type": "object" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/sessions/{id}/recordings":
+        {
+          "post":
+            {
+              "summary": "幂等创建活动场次录音",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "201":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "type": "object" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["id", "source"],
+                              "properties":
+                                {
+                                  "id": { "type": "string", "format": "uuid" },
+                                  "source":
+                                    {
+                                      "enum":
+                                        ["microphone", "soundcard", "mixed"],
+                                    },
+                                  "clock":
+                                    {
+                                      "type": "object",
+                                      "properties":
+                                        {
+                                          "uncertaintyMs":
+                                            {
+                                              "type": "integer",
+                                              "minimum": 0,
+                                              "maximum": 60000,
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/recordings/{id}/chunks/{seq}":
+        {
+          "put":
+            {
+              "summary": "PCM16、16kHz 单声道块上传",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "seq",
+                    "in": "path",
+                    "required": true,
+                    "schema":
+                      { "type": "integer", "minimum": 0, "maximum": 10000 },
+                  },
+                  {
+                    "name": "X-Start-Ms",
+                    "in": "header",
+                    "required": true,
+                    "schema":
+                      { "type": "integer", "minimum": 0, "maximum": 14400000 },
+                  },
+                  {
+                    "name": "X-Samples",
+                    "in": "header",
+                    "required": true,
+                    "schema":
+                      { "type": "integer", "minimum": 1, "maximum": 160000 },
+                  },
+                  {
+                    "name": "X-Uncertainty-Ms",
+                    "in": "header",
+                    "required": true,
+                    "schema":
+                      { "type": "integer", "minimum": 0, "maximum": 60000 },
+                  },
+                  {
+                    "name": "X-Sha256",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "type": "object" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/octet-stream":
+                        {
+                          "schema":
+                            {
+                              "type": "string",
+                              "format": "binary",
+                              "maxLength": 320000,
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/recordings/{id}/finalize":
+        {
+          "post":
+            {
+              "summary": "固定末序号并核对缺块",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "type": "object" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["lastSeq"],
+                              "properties":
+                                {
+                                  "lastSeq":
+                                    {
+                                      "type": "integer",
+                                      "minimum": -1,
+                                      "maximum": 10000,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/recordings/{id}/chunks/{seq}/audio":
+        {
+          "get":
+            {
+              "summary": "鉴权 WAV 回听",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "seq",
+                    "in": "path",
+                    "required": true,
+                    "schema":
+                      { "type": "integer", "minimum": 0, "maximum": 10000 },
+                  },
+                  {
+                    "name": "Range",
+                    "in": "header",
+                    "schema":
+                      { "type": "string", "description": "单一 bytes 范围" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "完整单块音频",
+                      "content":
+                        {
+                          "audio/wav":
+                            {
+                              "schema":
+                                { "type": "string", "format": "binary" },
+                            },
+                        },
+                    },
+                  "206":
+                    {
+                      "description": "单一字节范围",
+                      "headers":
+                        { "Content-Range": { "schema": { "type": "string" } } },
+                    },
+                  "416":
+                    {
+                      "description": "范围无效",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/sessions/{id}/analyses":
+        {
+          "post":
+            {
+              "summary": "持久化受理；同工作区只允许一个活动任务",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "202":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "properties":
+                                    {
+                                      "id":
+                                        { "type": "string", "format": "uuid" },
+                                      "state": { "type": "string" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["request"],
+                              "properties":
+                                {
+                                  "request":
+                                    { "type": "string", "format": "uuid" },
+                                  "config":
+                                    { "$ref": "#/components/schemas/Policy" },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/jobs/{id}":
+        {
+          "get":
+            {
+              "summary": "任务、结果与资料过期标识",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema": { "$ref": "#/components/schemas/Job" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+          "delete":
+            {
+              "summary": "请求取消后续分析",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "type": "object" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/sessions/{id}/transcripts":
+        {
+          "get":
+            {
+              "summary": "全场文字稿搜索与分页",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "q",
+                    "in": "query",
+                    "schema": { "type": "string", "maxLength": 100 },
+                  },
+                  {
+                    "name": "offset",
+                    "in": "query",
+                    "schema": { "type": "integer", "minimum": 0 },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "properties":
+                                    {
+                                      "items":
+                                        {
+                                          "type": "array",
+                                          "maxItems": 100,
+                                          "items":
+                                            {
+                                              "$ref": "#/components/schemas/Transcript",
+                                            },
+                                        },
+                                      "nextOffset":
+                                        { "type": ["integer", "null"] },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/transcripts/{id}":
+        {
+          "get":
+            {
+              "summary": "单段转写证据",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Transcript" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+          "patch":
+            {
+              "summary": "保留原文并写入人工校对审计",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Transcript" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["text", "revision"],
+                              "properties":
+                                {
+                                  "text":
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 3000,
+                                    },
+                                  "revision": { "type": "integer" },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/jobs/{id}/matches":
+        {
+          "get":
+            {
+              "summary": "版本化问答关联分页",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "offset",
+                    "in": "query",
+                    "schema": { "type": "integer", "minimum": 0 },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "properties":
+                                    {
+                                      "items":
+                                        {
+                                          "type": "array",
+                                          "maxItems": 50,
+                                          "items":
+                                            {
+                                              "$ref": "#/components/schemas/Match",
+                                            },
+                                        },
+                                      "nextOffset":
+                                        { "type": ["integer", "null"] },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/matches/{id}/candidates":
+        {
+          "get":
+            {
+              "summary": "本场时间附近的口播候选，最多100项",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            { "schema": { "type": "object" } },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/matches/{id}":
+        {
+          "patch":
+            {
+              "summary": "人工核对或改绑，保留审计",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string", "format": "uuid" },
+                  },
+                  {
+                    "name": "X-Tide",
+                    "in": "header",
+                    "required": true,
+                    "schema": { "const": "1" },
+                  },
+                ],
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "成功",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Match" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "错误，见 code 与 trace",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required":
+                                [
+                                  "revision",
+                                  "status",
+                                  "completeness",
+                                  "segmentIds",
+                                ],
+                              "properties":
+                                {
+                                  "revision": { "type": "integer" },
+                                  "status":
+                                    {
+                                      "enum":
+                                        [
+                                          "direct",
+                                          "possible",
+                                          "related",
+                                          "not_observed",
+                                          "unknown",
+                                        ],
+                                    },
+                                  "completeness":
+                                    {
+                                      "enum":
+                                        [
+                                          "full",
+                                          "partial",
+                                          "deferred",
+                                          "unknown",
+                                        ],
+                                    },
+                                  "segmentIds":
+                                    {
+                                      "type": "array",
+                                      "maxItems": 6,
+                                      "items":
+                                        { "type": "string", "format": "uuid" },
+                                    },
+                                  "reason":
+                                    { "type": "string", "maxLength": 300 },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
+  "components":
+    {
+      "securitySchemes":
+        {
+          "workspace":
+            { "type": "apiKey", "in": "cookie", "name": "tide_space" },
+        },
+      "schemas":
+        {
+          "Error":
+            {
+              "type": "object",
+              "required": ["error", "code", "trace"],
+              "properties":
+                {
+                  "error": { "type": "string" },
+                  "code": { "type": "string" },
+                  "trace": { "type": "string", "format": "uuid" },
+                },
+            },
+          "Policy":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "minSeconds":
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 299,
+                      "default": 0,
+                    },
+                  "maxSeconds":
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 300,
+                      "default": 60,
+                    },
+                  "timeBasis":
+                    {
+                      "type": "string",
+                      "enum": ["collector_arrival", "platform"],
+                      "default": "collector_arrival",
+                    },
+                  "model": { "type": "boolean", "default": false },
+                },
+            },
+          "Chunk":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "recording_id": { "type": "string", "format": "uuid" },
+                  "seq": { "type": "integer" },
+                  "start_ms":
+                    {
+                      "type": ["string", "integer"],
+                      "description": "本场开始后的毫秒",
+                    },
+                  "samples":
+                    { "type": "integer", "minimum": 1, "maximum": 160000 },
+                  "rate": { "const": 16000 },
+                  "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  "uncertainty_ms":
+                    { "type": "integer", "minimum": 0, "maximum": 60000 },
+                },
+            },
+          "Transcript":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "id": { "type": "string", "format": "uuid" },
+                  "recording_id": { "type": "string", "format": "uuid" },
+                  "start_ms": { "type": ["string", "integer"] },
+                  "end_ms": { "type": ["string", "integer"] },
+                  "text": { "type": "string", "maxLength": 3000 },
+                  "revision": { "type": "integer" },
+                  "quality": { "type": "object" },
+                },
+            },
+          "Match":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "id": { "type": "string", "format": "uuid" },
+                  "revision": { "type": "integer" },
+                  "event_seq": { "type": "string" },
+                  "question":
+                    {
+                      "type": "object",
+                      "properties":
+                        {
+                          "eventSeq": { "type": "string" },
+                          "text": { "type": "string" },
+                          "atMs": { "type": "integer" },
+                          "basis": { "type": "string" },
+                          "uncertaintyMs": { "type": ["number", "null"] },
+                          "manualAnswered": { "type": "boolean" },
+                        },
+                    },
+                  "answer":
+                    {
+                      "type": "object",
+                      "properties":
+                        {
+                          "status":
+                            {
+                              "enum":
+                                [
+                                  "direct",
+                                  "possible",
+                                  "related",
+                                  "not_observed",
+                                  "unknown",
+                                ],
+                            },
+                          "completeness":
+                            {
+                              "enum":
+                                ["full", "partial", "deferred", "unknown"],
+                            },
+                          "method": { "enum": ["rules", "model", "human"] },
+                          "latencyMs": { "type": ["number", "null"] },
+                          "windowComplete": { "type": "boolean" },
+                          "reason": { "type": "string" },
+                          "evidence":
+                            {
+                              "type": "array",
+                              "maxItems": 6,
+                              "items":
+                                {
+                                  "type": "object",
+                                  "properties":
+                                    {
+                                      "id":
+                                        { "type": "string", "format": "uuid" },
+                                      "quote": { "type": "string" },
+                                      "startMs": { "type": "integer" },
+                                      "endMs": { "type": "integer" },
+                                      "recordingId":
+                                        { "type": "string", "format": "uuid" },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+          "Job":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "id": { "type": "string", "format": "uuid" },
+                  "state":
+                    {
+                      "enum":
+                        [
+                          "queued",
+                          "running",
+                          "completed",
+                          "partial",
+                          "failed",
+                          "cancelled",
+                          "timed_out",
+                          "unknown",
+                        ],
+                    },
+                  "phase": { "type": "string" },
+                  "config": { "$ref": "#/components/schemas/Policy" },
+                  "progress": { "type": "object" },
+                  "result": { "type": ["object", "null"] },
+                  "error": { "type": ["string", "null"] },
+                  "stale": { "type": "boolean" },
+                },
+            },
+        },
+    },
+}

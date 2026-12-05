@@ -382,3 +382,19 @@
 .menu-lines button:hover {
   color: var(--ocean);
 }
+.agent-info {
+  overflow-wrap: anywhere;
+}
+.agent-info summary,
+.panel details summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+  font-size: 14px;
+}
+.agent-info details[open] {
+  max-height: 160px;
+  overflow: auto;
+}
+.agent-info .row {
+  flex-wrap: wrap;
+}

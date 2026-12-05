@@ -46,6 +46,9 @@ export interface DanmakuFansClub {
 
 /** 基础事件 */
 export interface BaseDanmakuEvent {
+  timestampSource?: "platform" | "collector_fallback";
+  timestampPrecisionMs?: number;
+  timing?: unknown;
   id: string;
   roomId: string;
   platform: Platform;

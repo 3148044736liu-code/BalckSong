@@ -1,0 +1,12 @@
+# Include inside the existing HTTPS virtual server, after reviewing the API upstream.
+# Keep the existing studio WebSocket route unchanged.
+location ^~ /tide-copilot/api/postlive/ {
+    client_max_body_size 400k;
+    proxy_read_timeout 60s;
+    proxy_pass http://TIDE_BACKEND_UPSTREAM/postlive/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    # Cookie, X-Tide, X-* audio headers and Range are forwarded by default.
+    # No alias to TIDE_POSTLIVE_DATA.
+}

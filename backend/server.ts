@@ -1,3 +1,4 @@
+import { postlive } from "./postlive/http.ts";
 import { bindings } from "./bindings.ts";
 import { startHub } from "./hub.ts";
 import { workspace, databaseReady, startAuthorized } from "./workspace.ts";
@@ -47,6 +48,10 @@ export function replay() {
 export function createApp(interval = 4000) {
   return createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
+    if (req.url?.startsWith("/postlive/")) {
+      void postlive(req, res);
+      return;
+    }
     if (req.url === "/workspace") {
       void workspace(req, res, replay);
       return;

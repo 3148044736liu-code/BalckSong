@@ -14,7 +14,12 @@ import { AudienceChart } from "./audience-chart";
 
 type Comment = { at: number; text: string; intent: string; answered: boolean };
 type Count = { name: string; count: number };
-type Speech = { at: number; text: string; method: string };
+type Speech = {
+  at: number;
+  text: string;
+  method: string;
+  transcriptId?: string;
+};
 type Report = {
   host: {
     segments: number;
@@ -70,7 +75,9 @@ function nextPlan(source: Session, r: Report): NextPlan {
         scene +
         "」放进前十分钟，在相同时间点记录在线人数，和上一场对比。"
       : topic
-        ? "开播前三分钟先讲" + topic + "，对比两场相同主题的未答咨询占比。"
+        ? "开播前三分钟先讲" +
+          topic +
+          "，对比两场相同主题的未标记已答咨询占比。"
         : "开场邀请观众二选一，每五分钟记录在线人数和咨询量，建立对照。",
     check: r.pending.length
       ? "提前准备" + r.pending[0].intent + "答复，核对有效期和适用条件。"
@@ -80,8 +87,12 @@ function nextPlan(source: Session, r: Report): NextPlan {
 export function Archive({
   session,
   plan,
+  revision,
+  onEvidence,
 }: {
   session: Session;
+  revision?: string;
+  onEvidence?: (id: string) => void;
   plan: (draft: NextPlan) => void;
 }) {
   const [report, set] = useState<Report>();
@@ -102,7 +113,7 @@ export function Archive({
     return () => {
       active = false;
     };
-  }, [session.id, retry]);
+  }, [session.id, retry, revision]);
   if (error)
     return (
       <div className="notice" role="alert">
@@ -138,7 +149,7 @@ export function Archive({
     ["在线低谷", low?.online ?? "—"],
     ["弹幕总数", r.comments],
     ["咨询条数", r.questions],
-    ["未答咨询", unanswered],
+    ["未标记已答咨询", unanswered],
   ];
   return (
     <div className="archive">
@@ -215,15 +226,25 @@ export function Archive({
                   </h2>
                   <p>
                     {point.speech
-                      ? (point.speech.method === "vosk"
-                          ? "本机转写"
-                          : "手动讲解") +
+                      ? (point.speech.method === "postlive"
+                          ? "全程录音转写"
+                          : point.speech.method === "vosk"
+                            ? "本机转写"
+                            : "手动讲解") +
                         " · " +
                         clock(point.speech.at) +
                         "　" +
                         point.speech.text
                       : "此前 90 秒没有主播讲解记录"}
                   </p>
+                  {point.speech?.transcriptId && (
+                    <button
+                      className="post-link"
+                      onClick={() => onEvidence?.(point.speech!.transcriptId!)}
+                    >
+                      回听同期口播
+                    </button>
+                  )}
                   <p>
                     {point.comment
                       ? "最近弹幕 · " +
@@ -232,6 +253,7 @@ export function Archive({
                         point.comment.text
                       : "前后 60 秒内没有弹幕记录"}
                   </p>
+
                   <p>
                     {point.comment && point.stage !== null
                       ? "推测 · 置信度低　该环节与「" +
@@ -259,9 +281,21 @@ export function Archive({
                   <p key={i}>
                     <small>
                       {clock(s.at)} ·{" "}
-                      {s.method === "vosk" ? "本机转写" : "手动记录"}
+                      {s.method === "postlive"
+                        ? "全程录音转写"
+                        : s.method === "vosk"
+                          ? "本机转写"
+                          : "手动记录"}
                     </small>
                     　{s.text}
+                    {s.transcriptId && (
+                      <button
+                        className="post-link"
+                        onClick={() => onEvidence?.(s.transcriptId!)}
+                      >
+                        回听口播
+                      </button>
+                    )}
                   </p>
                 ))}
               </>
@@ -343,7 +377,7 @@ export function Archive({
             <small>按整场记录生成 · 规则分析</small>
           </section>
           <section className="panel">
-            <h2>未答咨询 · {unanswered}</h2>
+            <h2>未标记已答咨询 · {unanswered}</h2>
             {!unanswered && (
               <p>
                 {r.questions ? "已标记全部咨询为已答。" : "暂无待处理问题。"}
