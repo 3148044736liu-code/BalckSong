@@ -1,356 +1,357 @@
-import { MenuReader } from "./menu-reader";
 import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { RiBookOpenLine, RiAddLine, RiFileList3Line } from "@remixicon/react";
-import { type Workspace, type Item, date } from "@/lib/workspace";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control";
+import {
+  RiAddLine,
+  RiArrowRightSLine,
+  RiBookOpenLine,
+  RiChatQuoteLine,
+  RiCheckLine,
+  RiCompass3Line,
+  RiStore2Line,
+  RiFileTextLine,
+  RiSparklingLine,
+  RiDownloadLine,
+  RiEditLine,
+  RiDeleteBinLine,
+  RiLockLine,
+  RiMapPinLine,
+  RiSunLine,
+  RiCustomerService2Line,
+  RiMoneyCnyCircleLine,
+  RiTimeLine,
+  RiRestaurantLine,
+  RiCarLine,
+  RiInformationLine,
+  RiChatSmile2Line,
+  RiShoppingBag3Line,
+} from "@remixicon/react";
+import { type Item, type Workspace } from "@/lib/workspace";
+import { libraryFor, libraries, type LibraryKey } from "@/lib/library";
+import { LibraryDialog } from "./library-dialog";
 
-function readFile(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
+const icons = {
+  service: RiChatQuoteLine,
+  village: RiCompass3Line,
+  merchant: RiStore2Line,
+};
+function iconFor(title: string) {
+  if (/口味/.test(title)) return RiRestaurantLine;
+  if (/价格|报价/.test(title)) return RiMoneyCnyCircleLine;
+  if (/订单/.test(title)) return RiShoppingBag3Line;
+  if (/天气|观景/.test(title)) return RiSunLine;
+  if (/进度|时间/.test(title)) return RiTimeLine;
+  if (/问候/.test(title)) return RiChatSmile2Line;
+  if (/停车/.test(title)) return RiCarLine;
+  if (/地址|公厕/.test(title)) return RiMapPinLine;
+  if (/介绍|村名/.test(title)) return RiInformationLine;
+  if (/服务|反馈/.test(title)) return RiCustomerService2Line;
+  return RiFileTextLine;
+}
+function ReferenceControls({ w }: { w: Workspace }) {
+  const o = w.data.options;
+  if (!o) return null;
+  return (
+    <section className="kb-options" aria-label="直播引用设置">
+      <strong>直播引用</strong>
+      {(
+        [
+          ["common", "荣山寮村公共库"],
+          ["merchant", "本店知识库"],
+          ["ai", "豆包实时副播"],
+        ] as const
+      ).map(([id, name]) => {
+        const locked = id === "ai" && !w.data.allowed;
+        return (
+          <button
+            type="button"
+            role="switch"
+            key={id}
+            aria-label={name}
+            aria-checked={o[id]}
+            disabled={w.busy || locked}
+            onClick={() => void w.act("configure", { ...o, [id]: !o[id] })}
+            title={
+              locked
+                ? "仅绑定账号可用"
+                : id === "ai"
+                  ? "开启后，豆包会按调用量计费"
+                  : undefined
+            }
+          >
+            <i aria-hidden="true" />
+            {name}
+            {locked ? (
+              <small>
+                <RiLockLine size={13} />
+                限绑定账号
+              </small>
+            ) : id === "ai" ? (
+              <small>按量计费</small>
+            ) : null}
+          </button>
+        );
+      })}
+      <div className="kb-unit">
+        <span>口播价格单位</span>
+        <SegmentedControl
+          aria-label="口播价格单位"
+          selectedKeys={[o.voiceUnit ?? "元"]}
+          isDisabled={w.busy}
+          onSelectionChange={(keys) => {
+            const unit = Array.from(keys)[0];
+            if (unit === "元" || unit === "米")
+              void w.act("configure", { ...o, voiceUnit: unit });
+          }}
+        >
+          {["元", "米"].map((unit) => (
+            <SegmentedControlItem id={unit} key={unit}>
+              {unit}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+    </section>
+  );
 }
 export function Library({ w }: { w: Workspace }) {
-  const [editing, edit] = useState<Item>();
-  const [query, search] = useState("");
+  const [active, pick] = useState<LibraryKey>("service");
+  const [dialog, open] = useState<{ target: LibraryKey; item?: Item }>();
   const [saved, notify] = useState("");
-  const [revision, reset] = useState(0);
-  const items = w.data.items.filter((x) =>
-    (x.name + x.category + x.detail).includes(query.trim()),
-  );
-  function clear() {
-    edit(undefined);
-    reset((i) => i + 1);
-  }
+  const [deleting, ask] = useState("");
+  const base = {
+    service: Object.entries(w.data.servicePolicy ?? {}),
+    village: Object.entries(w.data.village ?? {}),
+    merchant: [],
+  };
+  const items = (key: LibraryKey) =>
+    w.data.items.filter((x) => libraryFor(x.category) === key);
+  const mine = items(active);
+  const version = {
+    service: w.data.policyVersion?.match(/v[\d.]+/)?.[0],
+    village: w.data.villageVersion?.match(/\d{4}-\d\d-\d\d/)?.[0],
+    merchant: undefined,
+  };
+  const labels = {
+    service: "服务话术",
+    village: "公共资料",
+    merchant: "本店资料",
+  };
+  const start = (item?: Item) => {
+    ask("");
+    notify("");
+    open({ target: active, item });
+  };
   return (
-    <>
-      <div className="heading">
-        <h1>商家知识库</h1>
-        <span>{w.data.items.length} 条资料</span>
+    <section className="kb" aria-label="商家知识库">
+      <header className="kb-top">
+        <div>
+          <h1>商家知识库</h1>
+          <p>管理直播中使用的服务话术、荣山寮资料和本店信息。</p>
+        </div>
         <Button
-          className="ml-auto"
-          variant="secondary"
           leadingIcon={RiAddLine}
-          onClick={() => {
-            clear();
-            notify("");
-          }}
+          disabled={!w.data.workspace}
+          onClick={() => start()}
         >
           新增资料
         </Button>
-      </div>
-      {w.data.options && (
-        <section className="panel">
-          <div className="row">
-            {(
-              [
-                ["common", "荣山寮村公共库"],
-                ["merchant", "本店知识库"],
-                ["ai", "豆包实时副播"],
-              ] as const
-            ).map(([key, label]) => (
-              <Button
-                key={key}
-                size="small"
-                aria-pressed={w.data.options?.[key]}
-                variant={w.data.options?.[key] ? "primary" : "secondary"}
-                disabled={w.busy || (key === "ai" && !w.data.allowed)}
-                onClick={() =>
-                  w.act("configure", {
-                    ...w.data.options,
-                    [key]: !w.data.options?.[key],
-                  })
-                }
-              >
-                {label} ·{" "}
-                {key === "ai" && !w.data.allowed
-                  ? "限绑定账号"
-                  : w.data.options?.[key]
-                    ? "已开启"
-                    : "已关闭"}
-              </Button>
-            ))}
-          </div>
-          <Button
-            size="small"
-            variant="secondary"
-            disabled={w.busy}
-            onClick={() =>
-              w.act("configure", {
-                ...w.data.options,
-                voiceUnit: w.data.options?.voiceUnit === "米" ? "元" : "米",
-              })
-            }
-          >
-            口播价格单位 · {w.data.options?.voiceUnit ?? "元"}
-          </Button>
-          <details>
-            <summary>{w.data.policyVersion} · 查看公共话术</summary>
-            {Object.entries(w.data.servicePolicy ?? {}).map(
-              ([name, detail]) => (
-                <p key={name}>
-                  <b>{name}　</b>
-                  {detail}
-                </p>
-              ),
-            )}
-          </details>
-          <details>
-            <summary>{w.data.villageVersion} · 查看公共资料</summary>
-            {Object.entries(w.data.village ?? {}).map(([name, detail]) => (
-              <p key={name}>
-                <b>{name}　</b>
-                {detail}
-              </p>
-            ))}
-          </details>
-          {w.data.allowed && (
-            <small>
-              开启后，豆包将处理本场新咨询及匹配的口播建议，按调用计费。天气读荣山寮预报。
-            </small>
-          )}
-        </section>
-      )}
-      <div className="manager">
-        <section className="panel">
-          <h2>
-            <RiBookOpenLine />
-            {editing ? "编辑资料" : "新增商家资料"}
-          </h2>
-          <form
-            className="stack"
-            key={editing?.id ?? revision}
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const data = new FormData(e.currentTarget);
-              const file = data.get("media") as File;
-              if (file.size > 5 * 1024 * 1024) {
-                w.fail("单份素材最大 5 MB");
-                return;
-              }
-              data.delete("media");
-              try {
-                const ok = await w.act("save", {
-                  ...Object.fromEntries(data),
-                  id: editing?.id,
-                  file: file.size ? await readFile(file) : null,
-                  removeFile: data.has("removeFile"),
-                });
-                if (ok) {
-                  clear();
-                  notify("已保存，新咨询将使用最新资料。");
-                  search("");
-                }
-              } catch {
-                w.fail("素材读取失败，请重新选择");
-              }
-            }}
-          >
-            <div className="fields">
-              <label>
-                类别
-                <select
-                  name="category"
-                  defaultValue={editing?.category ?? "套餐"}
-                >
-                  {[
-                    "商品",
-                    "套餐",
-                    "房型",
-                    "预约规则",
-                    "停车交通",
-                    "环境",
-                    "优惠",
-                    "其他",
-                    "门店信息",
-                    "营业时间",
-                    "门店地址",
-                    "使用规则",
-                    "常见问题",
-                  ].map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                资料名称
-                <input
-                  name="name"
-                  required
-                  maxLength={60}
-                  defaultValue={editing?.name}
-                  placeholder="例如 双人套餐"
-                />
-              </label>
-            </div>
-            <div className="fields">
-              <label>
-                价格（元）
-                <input
-                  name="price"
-                  type="number"
-                  min={0}
-                  max={99999999.99}
-                  step="0.01"
-                  defaultValue={editing?.price ?? ""}
-                  placeholder="可选"
-                />
-              </label>
-              <label>
-                有效期至
-                <input
-                  name="expiry"
-                  type="date"
-                  defaultValue={editing?.expiry ?? ""}
-                />
-              </label>
-            </div>
-            <small>
-              {editing?.spec?.provisional
-                ? "暂定报价沿用至更新，填写日期可设置自动停用。"
-                : "价格、优惠需填写有效期，到期自动退出匹配。"}
-            </small>
-            <details open={!!editing?.spec}>
-              <summary>商品链接、别名和人数</summary>
-              <div className="fields">
-                <label>
-                  链接号
-                  <input
-                    name="link"
-                    type="number"
-                    min={1}
-                    max={999}
-                    defaultValue={editing?.spec?.link}
-                  />
-                </label>
-                <label>
-                  适用人数
-                  <input
-                    name="people"
-                    placeholder="例如 3-4"
-                    defaultValue={editing?.spec?.people.join("-")}
-                  />
-                </label>
-                <label>
-                  口味
-                  <input
-                    name="flavor"
-                    maxLength={50}
-                    defaultValue={editing?.spec?.flavor}
-                  />
-                </label>
-                <label>
-                  别名（逗号分隔）
-                  <input
-                    name="aliases"
-                    maxLength={200}
-                    defaultValue={editing?.spec?.aliases.join("，")}
-                  />
-                </label>
-              </div>
-            </details>
-            <label>
-              内容与使用规则
-              <textarea
-                name="detail"
-                required
-                rows={4}
-                maxLength={1000}
-                defaultValue={editing?.detail}
-                placeholder="可直接用于主播口播的套餐内容、预约条件或到店指引。"
-              />
-            </label>
-            <MenuReader />
-            <small>
-              PNG、JPG、PDF 或 MP4，单份最大 5 MB，工作区总计 25 MB。
-            </small>
-            {editing?.mime && (
-              <label className="row">
-                <input type="checkbox" name="removeFile" />
-                移除原素材
-              </label>
-            )}
-            <Button type="submit" disabled={w.busy || !w.data.workspace}>
-              确认并保存
-            </Button>
-            {saved && <p role="status">{saved}</p>}
-          </form>
-        </section>
-        <section className="panel">
-          <h2>
-            <RiFileList3Line />
-            资料与素材
-          </h2>
-          <input
-            className="search"
-            aria-label="搜索资料"
-            placeholder="搜索商品、类别或规则"
-            value={query}
-            onChange={(e) => search(e.target.value)}
-          />
-          {!items.length && (
-            <div className="empty">
-              {query
-                ? "没有匹配的资料"
-                : "添加资料后，可在直播工作台输入“双人套餐多少钱？”测试匹配。"}
-            </div>
-          )}
-          {items.map((item) => (
-            <article className="entry" key={item.id}>
-              <div className="row">
-                <em>{item.category}</em>
-                <b>{item.name}</b>
-                {item.price && <strong>¥{item.price}</strong>}
-                {item.spec?.provisional && <small>暂定报价</small>}
-                {!item.valid && <small>已过期</small>}
-              </div>
-              <p>{item.detail}</p>
-              <small>
-                商家确认 · {date(item.updated)}{" "}
-                {item.expiry && " · 有效期至 " + item.expiry}
-              </small>
-              <div className="row">
-                <Button
-                  size="small"
-                  variant="secondary"
-                  onClick={() => {
-                    edit(item);
-                    notify("");
-                  }}
-                >
-                  编辑
-                </Button>
-                {item.mime && (
-                  <Button
-                    size="small"
-                    variant="secondary"
-                    onClick={() => w.act("file", { id: item.id })}
-                  >
-                    下载素材
-                  </Button>
+      </header>
+      <ReferenceControls w={w} />
+      <SegmentedControl
+        aria-label="选择知识库"
+        variant="plain"
+        className="kb-choices"
+        selectedKeys={[active]}
+        onSelectionChange={(keys) => {
+          const key = Array.from(keys)[0] as LibraryKey;
+          if (key && libraries[key]) {
+            pick(key);
+            notify("");
+            ask("");
+          }
+        }}
+      >
+        {(Object.keys(libraries) as LibraryKey[]).map((key) => {
+          const Icon = icons[key],
+            n = items(key).length;
+          return (
+            <SegmentedControlItem className="kb-choice" id={key} key={key}>
+              <span className="kb-symbol">
+                <Icon size={25} />
+              </span>
+              <span className="kb-choice-name">
+                <b>{libraries[key]}</b>
+                <small>
+                  {base[key].length + n} 条{key === "service" ? "话术" : "资料"}
+                  {version[key] ? "　·　" + version[key] : ""}
+                </small>
+              </span>
+              <span className="kb-indicator">
+                {active === key ? (
+                  <RiCheckLine size={17} />
+                ) : (
+                  <RiArrowRightSLine size={19} />
                 )}
+              </span>
+            </SegmentedControlItem>
+          );
+        })}
+      </SegmentedControl>
+      {saved && (
+        <div className="kb-saved" role="status">
+          <RiCheckLine size={19} />
+          {saved}
+          <button onClick={() => notify("")}>知道了</button>
+        </div>
+      )}
+      <section className="kb-sheet" aria-label={libraries[active]}>
+        <div className="kb-section-head">
+          <h2>
+            {labels[active]}
+            <small>{mine.length + base[active].length}</small>
+          </h2>
+          <span>
+            {active === "merchant"
+              ? "仅当前工作区可见"
+              : "内置内容只读，新增内容仅本工作区可见"}
+          </span>
+        </div>
+        {!w.data.workspace ? (
+          <p role="status" className="kb-empty">
+            正在读取工作区…
+          </p>
+        ) : (
+          <>
+            {mine.map((item) => (
+              <article className="kb-entry" key={item.id}>
+                <h3>
+                  <RiBookOpenLine size={19} />
+                  <span>{item.name}</span>
+                </h3>
+                <div>
+                  <div className="kb-meta">
+                    <span>
+                      {active === "merchant" ? item.category : "本工作区"}
+                    </span>
+                    {item.spec?.link && <span>{item.spec.link} 号链接</span>}
+                    {item.price && <b>¥{Number(item.price)}</b>}
+                    {item.expiry && (
+                      <span>
+                        {item.valid
+                          ? "有效期至 " + item.expiry
+                          : "已过期 · 暂停引用"}
+                      </span>
+                    )}
+                  </div>
+                  <p>{item.detail}</p>
+                </div>
+                <div className="kb-actions">
+                  {deleting === item.id ? (
+                    <>
+                      <span>移除这条资料？</span>
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        onClick={() => ask("")}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={w.busy}
+                        onClick={async () => {
+                          if (await w.act("remove", { id: item.id })) {
+                            ask("");
+                            notify("已移除该条资料。");
+                          }
+                        }}
+                      >
+                        确认移除
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {item.mime && (
+                        <Button
+                          size="small"
+                          variant="ghost"
+                          onClick={() => void w.act("file", { id: item.id })}
+                          leadingIcon={RiDownloadLine}
+                        >
+                          附件
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="small"
+                        leadingIcon={RiEditLine}
+                        onClick={() => start(item)}
+                      >
+                        编辑
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="small"
+                        iconOnly
+                        leadingIcon={RiDeleteBinLine}
+                        aria-label={"移除" + item.name}
+                        onClick={() => ask(item.id)}
+                      />
+                    </>
+                  )}
+                </div>
+              </article>
+            ))}
+            {base[active].map(([name, detail]) => {
+              const Icon = iconFor(name);
+              return (
+                <article className="kb-entry" key={name}>
+                  <h3>
+                    <Icon size={19} />
+                    {name}
+                  </h3>
+                  <p>{detail}</p>
+                </article>
+              );
+            })}
+            {!mine.length && !base[active].length && (
+              <div className="kb-empty">
+                <RiSparklingLine size={30} />
+                <h3>还没有本店资料</h3>
+                <p>粘贴菜单、套餐说明或营业时间，整理后可逐条确认。</p>
                 <Button
-                  size="small"
-                  variant="ghost"
-                  onClick={async () => {
-                    if (
-                      confirm("确认移除这条资料和关联素材？") &&
-                      (await w.act("remove", { id: item.id }))
-                    ) {
-                      if (editing?.id === item.id) clear();
-                      notify("已移除");
-                    }
-                  }}
+                  variant="secondary"
+                  leadingIcon={RiAddLine}
+                  onClick={() => start()}
                 >
-                  移除
+                  新增本店资料
                 </Button>
               </div>
-            </article>
-          ))}
-        </section>
-      </div>
-    </>
+            )}
+          </>
+        )}
+      </section>
+      {dialog && (
+        <LibraryDialog
+          {...dialog}
+          w={w}
+          close={() => open(undefined)}
+          saved={(n) => {
+            notify(
+              (dialog.item ? "已更新 " : "已新增 ") +
+                n +
+                " 条资料，保存至「" +
+                libraries[dialog.target] +
+                "」。",
+            );
+            open(undefined);
+          }}
+        />
+      )}
+    </section>
   );
 }

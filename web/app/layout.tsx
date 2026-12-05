@@ -4,6 +4,7 @@ import "@/styles/globals.css";
 import "@/styles/tide.css";
 import "@/styles/workspace.css";
 import "@/styles/postlive.css";
+import "@/styles/library.css";
 
 export const metadata: Metadata = {
   title: "潮汐副播 · 荣山寮",

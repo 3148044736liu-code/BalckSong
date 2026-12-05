@@ -37,3 +37,7 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 ### 播后复盘录音
 
 `public/postlive/recorder.js`：本项目原创 AudioWorklet 源码，沿用仓库 Apache-2.0。16 kHz 单声道 PCM16 采集与音量反馈；由全程录音控件加载，不含第三方音频素材。中文验收音频不提交仓库，模型说明见 `services/postlive-worker/vosk-model-lock.json`。
+
+### 知识库
+
+商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
