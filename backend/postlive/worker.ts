@@ -23,8 +23,8 @@ import {
   type Match,
   type Question,
 } from "./domain.ts";
+import { completeReviewJSON, reviewModel } from "./review-model.ts";
 import {
-  completeJSON,
   matchInstruction,
   summaryInstruction,
   synthesisInstruction,
@@ -127,7 +127,7 @@ export async function transcribe(
 }
 type Adapters = {
   transcribe?: typeof transcribe;
-  complete?: typeof completeJSON;
+  complete?: typeof completeReviewJSON;
 };
 export async function step(adapters: Adapters = {}) {
   // A lost network request may have been charged. Never silently replay it.
@@ -189,9 +189,9 @@ export async function step(adapters: Adapters = {}) {
   };
   const invoke = async (instruction: string, input: unknown) => {
     ensure(calls < maxCalls, "MODEL_BUDGET", "本场模型调用额度已用完", 429);
-    await progress({ inFlight: true, modelCalls: ++calls });
+    await progress({ inFlight: true, modelCalls: ++calls, modelName: reviewModel });
     try {
-      const out = await (adapters.complete ?? completeJSON)(
+      const out = await (adapters.complete ?? completeReviewJSON)(
         instruction,
         input,
         fetch,
@@ -593,7 +593,7 @@ export async function step(adapters: Adapters = {}) {
       ensure(
         calls + batches.length <= maxCalls,
         "MODEL_BUDGET",
-        "整场内容超过本次豆包调用上限，已保留完整转写",
+        "整场内容超过本次DeepSeek 调用上限，已保留完整转写",
         429,
       );
       const chapters = [];
@@ -673,7 +673,7 @@ export async function step(adapters: Adapters = {}) {
         if (actions.length) summary.recommendations = actions;
       }
     } else if (p.model) {
-      summary.limitations.push("没有可分析的转写或提问，本次未调用豆包。");
+      summary.limitations.push("没有可分析的转写或提问，本次未调用 DeepSeek。");
     }
     phase = "validating";
     await progress({ inFlight: false });
