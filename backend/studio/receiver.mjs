@@ -17,7 +17,7 @@ import { once } from "node:events";
 import { WebSocketServer, WebSocket } from "ws";
 
 function supportsRoomSync(version) {
-  return version === "1.4.0" || version === "1.4.1";
+  return version === "1.4.0" || version === "1.4.1" || version === "1.4.2";
 }
 
 export async function receiver(listener, roomId, digest, bus, deviceFile) {

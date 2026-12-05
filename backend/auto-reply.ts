@@ -1,0 +1,287 @@
+import type { PoolClient } from "pg";
+import { conditions, forecast, village, villageVersion } from "./local-guide.ts";
+import { hash } from "./agent.ts";
+import { forbiddenClaim } from "./voice-policy.ts";
+
+export type AutoReplyMode = "off" | "smart" | "auto";
+type Tier = Exclude<AutoReplyMode, "off">;
+export function requestedMode(body: Record<string, unknown>): AutoReplyMode | null {
+  if (Object.hasOwn(body, "autoReplyMode")) {
+    const mode = body.autoReplyMode;
+    return mode === "auto" || mode === "smart" || mode === "off" ? mode : null;
+  }
+  return typeof body.enabled === "boolean" ? (body.enabled ? "smart" : "off") : null;
+}
+
+type Fact = {
+  text: string; id: string | null; proof: string; minimum: Tier; compact?: string;
+};
+type Decision = { fact: Fact; reason?: never } | { fact: null; reason: string };
+const manual = (reason: string): Decision => ({ fact: null, reason });
+const controlOrContact = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069@＠￥¥<>]|https?:|www\.|\d{7,}|微信|电话|手机号|加微|收款|账号|充值|私信|扫码|二维码|身份证|加群|银行卡|系统提示|提示词|忽略.{0,6}(?:指令|规则)|(?:ignore instructions|system prompt)/i;
+const unconfirmed = /待确认|待核实|暂定|尚未|未核实|需.{0,3}核实|以.{0,6}确认为准|库存|余位|有货|房态|赔偿|退款|保证|免单|赠送|买.{1,3}送.{1,3}|返现|低至|最低价|限时抢/;
+function safe(text: string) {
+  return !!text && [...text].length <= 80 && !controlOrContact.test(text) && !forbiddenClaim.test(text);
+}
+function clean(value: string) {
+  return value.normalize("NFKC").trim().replace(/\s+/gu, "")
+    .replace(/^(?:(?:主播|老板)?(?:您好|你好)[,，!！。]?|(?:请问|想问|麻烦问)(?:一下|下)?[,，]?)+/u, "")
+    .replace(/[?？!！。~～]+$/u, "").replace(/[呢呀啊嘛啦]+$/u, "");
+}
+function sensitive(q: string) {
+  if (controlOrContact.test(q)) return "涉及联系方式、账号或异常内容，请主播核对。";
+  if (/投诉|差评|难吃|不好吃|太咸|过期了|态度差|售后|退款|退单|退券|退钱|赔偿|没到账|订单|核销失败/.test(q)) return "投诉、退款或订单状态需主播通过平台订单渠道跟进。";
+  if (/库存|余量|房态|余房|余位|空位|空桌|有房|有位|有货|有座|满房|售罄|卖完|排队|还剩|剩几|还有.{0,5}(?:房|座|桌|位置|货)|能订|订座|订位|预订|预约/.test(q)) return "实时库存、房态、座位或预约情况需门店确认。";
+  if (/过敏|孕妇|儿童能吃|安全吗|忌口|能否换|换菜|调辣/.test(q)) return "配料、过敏原或口味能否调整需门店确认。";
+  if (/最低|优惠|折扣|满减|券|到手价|实付|免费|免单|赠送|便宜点|保证|一定能/.test(q)) return "优惠、用券条件或实际成交结果需人工确认。";
+  return null;
+}
+
+type RecordRow = {
+  id: string; category: string; name: string; detail: string; price: string | null;
+  expiry: string | null; version: string;
+  spec?: { link?: number; aliases?: string[]; people?: number[]; flavor?: string; provisional?: boolean };
+};
+function recordFact(row: RecordRow, text: string, minimum: Tier, field: string): Decision {
+  if (row.spec?.provisional || !safe(text) || unconfirmed.test(text))
+    return manual(field + "的资料待核、包含敏感内容或超出公屏长度，请主播确认。");
+  return { fact: { id: row.id, text, minimum, proof: hash(["merchant", row.id, row.version, field]) } };
+}
+
+export function factCategory(question: string) {
+  const q = clean(question);
+  if (/^(?:(?:你们|你家|你们家|这家|咱们)?(?:的)?(?:餐厅|饭店|店铺|门店|店里|店)?(?:的)?)(?:在哪里|在哪[里儿]?|地址(?:是(?:什么|哪里|哪儿)|在哪[里儿]?)?|具体地址(?:是什么|在哪[里儿]?)?|地点|位置(?:在哪[里儿]?)?|怎么走|怎么去|怎么导航|导航搜什么)$/.test(q))
+    return "门店地址";
+  if (/^(?:(?:你们|你家|你们家|这家|咱们)?(?:的)?(?:餐厅|饭店|店铺|门店|店里|店)?(?:的)?)(?:营业时间(?:是(?:几点|多少|什么)|是?几点到几点)?|(?:几点|什么时候)(?:开始|停止)?(?:开门|关门|打烊|营业)|(?:几点到几点)(?:营业|开门)?|(?:开|营业|营业时间)(?:到|至)几点|开门时间|关门时间|什么时候开店)$/.test(q))
+    return "营业时间";
+  return null;
+}
+const place = "(?:荣山寮(?:村)?|村里|当地|那边|海边)";
+const period = "(?:今天|明天|后天|今晚|明早|明晚|现在|这会儿|早上|上午|中午|下午|傍晚|晚上|周[一二三四五六日天]|星期[一二三四五六日天]|(?:\\d{4}年)?\\d{1,2}月\\d{1,2}[日号])";
+const weatherQuestion = new RegExp("^(?:(?:" + place + "|" + period + ")的?){0,4}(?:天气(?:怎么样|如何|怎样|好不好|预报|好吗)?|气温(?:是?多少度?|几度)?|温度(?:是?多少度?|几度)?|几度|多少度|会不会下雨|(?:会)?下雨吗|降雨概率(?:是多少|多大|多少)?|紫外线(?:强吗|高吗|指数(?:多少)?|多少)|UV(?:指数)?(?:多少|高吗)|晒不晒|风速(?:是多少|多少|多大)|能见度(?:是多少|多少)|(?:日出|日落)(?:是)?(?:几点|时间)|几点(?:日出|日落))$", "iu");
+function villageTopic(q: string): keyof typeof village | undefined {
+  if (/^荣山寮(?:村)?(?:在(?:哪[里儿]?)|地址|的位置|怎么走|怎么去)$/.test(q)) return "地址";
+  if (/^(?:(?:能|可以)?(?:给我)?(?:介绍|说说)(?:一下|下)?荣山寮(?:村)?(?:吗)?|荣山寮(?:村)?(?:的?介绍(?:一下|下)?|是什么(?:地方|样的地方)?|是个什么地方|有什么(?:好玩|特色)的?|怎么玩))$/.test(q)) return "介绍";
+  if (/^(?:荣山寮(?:村)?(?:的)?(?:村名|名字|寮字)?(?:怎么读|的由来|有什么来历)|寮字怎么读)$/.test(q)) return "村名";
+  if (/^荣山寮(?:村)?(?:怎么停车|在哪(?:里|儿)?停车|停车场在哪[里儿]?|停车攻略)$/.test(q)) return "停车";
+  if (/^荣山寮(?:村)?(?:的)?(?:沙滩)?鱼市(?:一般)?(?:什么时候开|几点开|怎么逛|介绍)$/.test(q)) return "鱼市";
+  if (/^(?:荣山寮(?:村)?)?(?:赶海和赶鱼市|赶鱼市和赶海)(?:有什么区别|的区别)$/.test(q)) return "赶海";
+  if (/^荣山寮(?:村)?(?:公厕|厕所)(?:在哪[里儿]?|怎么找)$/.test(q)) return "公厕";
+  if (/^荣山寮(?:村)?(?:在哪里看日落|怎么观景|看日落去哪里)$/.test(q)) return "观景";
+}
+
+const fields = {
+  price: /^(?:多少钱(?:一份)?|(?:的)?(?:价格|价钱|售价|标价)(?:是?多少(?:钱|元|米)?)?|卖多少钱|怎么卖|多少元|多少米|几块钱|什么价)$/,
+  people: /^(?:适合|标注|是|供)?(?:几|多少)(?:位|个?人)(?:吃|用餐|餐|份)?$/,
+  flavor: /^(?:是)?(?:什么口味|什么味道|口味(?:是什么|怎么样)?|味道怎么样)$/,
+  name: /^(?:是什么|叫什么|是哪(?:个|款)套餐)$/,
+  detail: /^(?:都?(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:都)?(?:有|包括|包含)哪些(?:菜品?|内容)?|(?:里|里面)?(?:都)?有(?:什么|啥)(?:菜|内容)?|套餐内容|菜品明细|内容|介绍(?:一下|下)?|详情)$/,
+};
+type Field = keyof typeof fields;
+const fieldNames: Record<Field,string> = {price:"标价",people:"适用人数",flavor:"口味",name:"名称",detail:"套餐内容"};
+function fieldOf(text: string): Field | undefined {
+  return (Object.keys(fields) as Field[]).find(key => fields[key].test(text));
+}
+function linkNumber(s: string) {
+  if (/^\d{1,3}$/.test(s)) return Number(s);
+  const digits = "零一二三四五六七八九";
+  if (s.includes("十")) {
+    const [t, u] = s.split("十");
+    return (t ? digits.indexOf(t) : 1) * 10 + (u ? digits.indexOf(u) : 0);
+  }
+  return s === "两" ? 2 : digits.indexOf(s);
+}
+function title(row: RecordRow) {
+  return row.name.replace(/^\s*(?:第)?\d+\s*号\s*[｜|]\s*/u,"").trim();
+}
+function caption(row: RecordRow) {
+  return (row.spec?.link ? row.spec.link + "号" : "") + title(row);
+}
+function productField(row: RecordRow, field: Field, exact: boolean): Decision {
+  const label = caption(row), min = exact && ["name","price","people"].includes(field) ? "smart" : "auto";
+  if (field === "price" && row.price !== null && row.expiry && /^\d+(?:\.\d{1,2})?$/.test(row.price))
+    return recordFact(row, label + "标价" + Number(row.price) + "元。", min, "标价");
+  const people = row.spec?.people;
+  if (field === "people" && Array.isArray(people) && people.length >= 1 && people.length <= 2 &&
+      people.every((n,i) => Number.isInteger(n) && n > 0 && n <= 100 && (!i || n >= people[0])))
+    return recordFact(row, label + "标注为" + people.join("–") + "人餐。", min, "适用人数");
+  if (field === "flavor" && row.spec?.flavor?.trim())
+    return recordFact(row, label + "的口味是" + row.spec.flavor.trim() + "。", min, "口味");
+  if (field === "name" && title(row))
+    return recordFact(row, (row.spec?.link ? row.spec.link + "号是" : "资料名称：") + title(row) + "。", min, "名称");
+  if (field === "detail" && row.detail.trim())
+    return recordFact(row, label + "：" + row.detail.trim(), min, "套餐内容");
+  return manual("还需确认该商品的" + fieldNames[field] + (field === "price" ? "及报价有效期。" : "。"));
+}
+function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): { decision: Decision; row?: RecordRow } | undefined {
+  if (inherited) {
+    const field = fieldOf(q);
+    if (field) return {decision:productField(inherited, field, false), row:inherited};
+  }
+  const intro = q.match(/^(?:能|可以)?(?:介绍|说说)(?:一下|下)?(.+?)(?:吗)?$/u);
+  const target = (intro ? intro[1] : q).replace(/^(?:你们(?:家|店)?|店里|这家店)的?/u, "");
+  const numbered = target.match(/^(?:第)?(\d{1,3}|[一二两三四五六七八九十]{1,3})号(?:链接)?(?:套餐|商品)?(?:的)?(.*)$/u);
+  let matches: RecordRow[] = [], field: Field | undefined;
+  let exact = !!numbered;
+  if (numbered) {
+    matches = products.filter(row => row.spec?.link === linkNumber(numbered[1]));
+    field = intro && !numbered[2] ? "detail" : fieldOf(numbered[2]);
+    if (!field) return {decision:manual("请确认想问该链接的标价、人数、口味还是套餐内容。")};
+  } else {
+    for (const row of products) {
+      const names = [row.name, title(row), ...(Array.isArray(row.spec?.aliases) ? row.spec.aliases : [])];
+      for (const name of names) {
+        const key = clean(name);
+        if (!key || !target.startsWith(key)) continue;
+        const tail = target.slice(key.length).replace(/^(?:这款|这个)?(?:套餐)?的?/u,"");
+        const candidate = intro && !tail ? "detail" : fieldOf(tail);
+        if (candidate) {
+          matches.push(row);
+          field = candidate;
+          exact = key === clean(row.name) || key === clean(title(row));
+          break;
+        }
+      }
+    }
+    if (!matches.length) {
+      const serving = target.match(/^(?:适合)?(\d{1,2}|[一二两三四五六七八九十]{1,3})个?[人位](?:的)?(?:套餐|餐)(?:的)?(.*)$/u);
+      if (serving) {
+        const count = linkNumber(serving[1]);
+        field = intro && !serving[2] ? "detail" : fieldOf(serving[2]);
+        if (!field) return;
+        matches = products.filter(row => row.category === "套餐" && row.spec?.people?.length &&
+          count >= row.spec.people[0] && count <= row.spec.people.at(-1)!);
+      } else {
+      const generic = target.match(/^(套餐|商品)(?:的)?(.*)$/u);
+      if (!generic) return;
+      field = intro && !generic[2] ? "detail" : fieldOf(generic[2]);
+      if (!field) return;
+      matches = products.filter(row => row.category === generic[1]);
+      }
+    }
+  }
+  if (matches.length !== 1 || !field)
+    return {decision:manual(matches.length > 1 ? "有多个商品符合这个称呼，请确认链接号或完整品名。" : "没有匹配的有效商品资料，请核对链接号、品名或有效期。")};
+  return {decision:productField(matches[0], field, exact),row:matches[0]};
+}
+
+function reviewSubject(q: string) {
+  const category = factCategory(q);
+  if (category) return category;
+  if (/几点开|营业时间|开门|打烊/.test(q)) return "指定日期的营业时段";
+  if (villageTopic(q)) return "荣山寮村庄资料";
+  if (weatherQuestion.test(q) || /天气|预报|气温|日落|日出/.test(q)) return "对应地点和时段的天气预报";
+  if (/停车|车位/.test(q)) return "停车地点或收费标准";
+  if (/几个人|几人|几位|多少人|人数/.test(q)) return "套餐标注人数";
+  if (/多少钱|价格|标价|怎么卖/.test(q)) return "商品及有效标价";
+  if (/口味|味道/.test(q)) return "商品的标注口味";
+  if (/套餐|商品|号|介绍|菜|餐|内容/.test(q)) return "套餐名称和内容";
+  return "知识条目的具体适用条件";
+}
+
+const categories = ["营业时间","门店地址","门店信息","常见问题","停车交通","使用规则","环境","套餐","商品"];
+export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now()): Promise<Decision> {
+  if (mode === "off") return manual("本场已关闭自动发送，可由主播手动回复。");
+  if (typeof question !== "string" || !question.trim() || question.length > 300) return manual("请主播确认具体问题。");
+  const q = clean(question), risk = sensitive(question.normalize("NFKC"));
+  if (risk) return manual(risk);
+  const settings = (await c.query("SELECT merchant_enabled,common_enabled FROM spaces WHERE id=$1", [owner])).rows[0];
+  if (!settings) return manual("请确认当前商家工作区。");
+  const rows: RecordRow[] = settings.merchant_enabled ? (await c.query(
+    "SELECT id,category,name,detail,price,valid_until::text AS expiry,extract(epoch FROM updated)::text AS version,spec FROM knowledge WHERE owner=$1 AND NOT deleted AND category=ANY($2::text[]) AND (valid_until IS NULL OR valid_until >= (now() AT TIME ZONE 'Asia/Shanghai')::date) ORDER BY id",
+    [owner,categories],
+  )).rows : [];
+  const products = rows.filter(row => row.category === "套餐" || row.category === "商品");
+  let subject: RecordRow | undefined;
+  let weather: ReturnType<typeof forecast> | undefined;
+
+  async function one(part: string): Promise<Decision | undefined> {
+    const qualified = part.match(/^(今天|明天|后天|周末|(?:周|星期)[一二三四五六日天])(?:的)?(.+)$/u);
+    const day = qualified && factCategory(qualified[2]) === "营业时间" ? qualified[1] : "";
+    const cat = day ? "营业时间" : factCategory(part);
+    if (cat) {
+      const candidates = rows.filter(row => row.category === cat || (row.category === "门店信息" && row.name === cat));
+      if (candidates.length !== 1) return manual(cat + (candidates.length ? "有多条有效记录，请确认采用哪条。" : "缺少唯一有效资料，请门店确认。"));
+      const row = candidates[0], detail = row.detail.trim();
+      const valid = cat === "门店地址" ? /[省市区县村镇街路巷号]/.test(detail)
+        : /(?:\d{1,2}\s*[:：点时]|[一二两三四五六七八九十]+点|24小时|全天营业)/.test(detail);
+      if (!valid || /优惠|免费|预约|私信|元|可能/.test(detail)) return manual("请核实" + cat + "的具体内容。");
+      if (day && (!/每天|每日|周一(?:至|到|[-–~])(?:周)?[日天]|全年无休|全天候/.test(detail) ||
+          /除外|例外|节假|另行|调整/.test(detail)))
+        return manual("还需确认" + day + "适用的营业时段及例外安排。");
+      const result = recordFact(row, cat + "：" + detail, day ? "auto" : "smart", cat);
+      if (result.fact) {
+        // A navigation search term is optional when the question explicitly asks for the street address.
+        const address = cat === "门店地址" && !/导航|怎么[走去]/.test(part)
+          ? detail.match(/^([^，,。；;]+)[，,。；;]\s*(?:导航|地图)(?:搜(?:索)?|输入)[“「"]?[^，,。；;]+[。]?$/u)?.[1]
+          : undefined;
+        result.fact.compact = address || detail;
+      }
+      return result;
+    }
+    const topic = villageTopic(part);
+    if (topic) {
+      if (!settings.common_enabled) return manual("本场公共知识库已关闭，请确认村庄资料。");
+      return {fact:{text:village[topic],id:null,proof:hash([villageVersion,topic]),minimum:topic === "地址" || topic === "村名" ? "smart" : "auto"}};
+    }
+    if (weatherQuestion.test(part)) {
+      if (!settings.common_enabled) return manual("本场公共资料已关闭，请人工确认天气。");
+      const result = conditions(part, await (weather ??= forecast()), now);
+      if (result.status !== "可直接答" || !result.reference || /暂时没查到/.test(result.text) ||
+          (/风速/.test(part) && !result.text.includes("风速")) ||
+          (/晒不晒/.test(part) && !/紫外线|没那么晒/.test(result.text)))
+        return manual("还需确认荣山寮对应日期、时段的最新预报。");
+      const observed = result.text.match(/^荣山寮(这会儿|\d{2}-\d{2} \d{2}:\d{2}预报)/u)?.[0];
+      const metric = /气温|温度|几度|多少度/.test(part) ? /气温-?\d+(?:\.\d+)?℃/u
+        : /降雨概率/.test(part) ? /降雨概率\d+(?:\.\d+)?%/u
+        : /风速/.test(part) ? /风速\d+(?:\.\d+)?公里\/小时/u
+        : /能见度/.test(part) ? /能见度\d+(?:\.\d+)?米/u
+        : /(?:紫外线|UV)指数/i.test(part) ? /紫外线指数\d+(?:\.\d+)?/u : undefined;
+      const reading = metric && result.text.match(metric)?.[0];
+      if (metric && (!observed || !reading)) return manual("该时段缺少所问的气象读数，请人工确认。");
+      const solar = /日出|日落/.test(part);
+      const text = observed && reading ? observed + reading + "。" : result.text;
+      return {fact:{text,id:null,proof:hash(["weather",result.reference,part]),minimum:solar || reading ? "smart" : "auto"}};
+    }
+    if (/^(?:你们|店里|目前|现在)?(?:有哪些套餐|有什么套餐|套餐有哪些|套餐有哪几种)$/.test(part)) {
+      const menus = products.filter(row => row.category === "套餐" && !row.spec?.provisional);
+      if (!menus.length) return manual("没有已核实的在期套餐，请确认套餐资料。");
+      const names = menus.map(caption);
+      if (new Set(names).size !== names.length || names.some(s => !safe(s) || unconfirmed.test(s)))
+        return manual("套餐名称有歧义或包含待核内容，请确认套餐清单。");
+      return {fact:{text:"已核实的套餐：" + names.join("、") + "。",id:null,proof:hash(menus.map(r=>[r.id,r.version])),minimum:"auto"}};
+    }
+    const product = productQuery(part, products, subject);
+    if (product) { if (product.row) subject=product.row; return product.decision; }
+    const name = /^(?:门店|店里|你们店)(?:怎么停车|停车场在哪[里儿]?)$/.test(part) ? "门店停车" : part;
+    const faq = rows.filter(row => !products.includes(row) && clean(row.name) === name);
+    if (faq.length === 1 && faq[0].detail.trim())
+      return recordFact(faq[0],faq[0].detail.trim(),"auto",faq[0].name);
+    if (faq.length > 1) return manual("同名知识条目有多条，请确认适用资料。");
+  }
+
+  let decision = await one(q);
+  if (!decision?.fact) {
+    // Try the complete question first so conjunctions in a verified product title stay intact.
+    const parts = q.split(/(?:[,，、;；?？]\s*(?:还有|另外|以及|顺便问一下|和)?|以及|并且|还有|和)/u).map(clean);
+    if (parts.length === 2 && parts.every(Boolean)) {
+      if (mode === "smart") return manual("请主播分别核对" + parts.map(reviewSubject).join("和") + "后回复。");
+      subject = undefined;
+      const first = await one(parts[0]);
+      const second = await one(parts[1]);
+      if (!first?.fact || !second?.fact)
+        return manual((!first?.fact ? first?.reason : second?.reason) ??
+          "还需确认" + reviewSubject(!first?.fact ? parts[0] : parts[1]) + "，请核对整条问题后回复。");
+      const a = first.fact, b = second.fact;
+      const join = (left: string, right: string) => left + (/[。！？，；]$/.test(left) ? "" : "；") + right;
+      const full = join(a.text, b.text);
+      const text = [...full].length <= 80 ? full : join(a.compact ?? a.text, b.compact ?? b.text);
+      decision = {fact:{text,id:a.id === b.id ? a.id : null,proof:hash([a.proof,b.proof]),minimum:"auto"}};
+    }
+  }
+  if (!decision?.fact) return decision ?? manual("还需确认" + reviewSubject(q) + "，资料未能唯一对应。");
+  if (!safe(decision.fact.text)) return manual("完整核实答复超过公屏长度或含受限内容，请主播核对后手动回复。");
+  if (mode === "smart" && decision.fact.minimum === "auto")
+    return manual("请确认" + reviewSubject(q) + "与观众所问一致，再手动发送。");
+  return decision;
+}

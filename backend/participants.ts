@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { safeAvatarUrl } from "./studio/display-user.mjs";
 
 export type StaffRole = "host" | "assistant";
 export type ParticipantRole = StaffRole | "viewer" | "unknown";
@@ -80,8 +81,9 @@ export function participantRole(event: { kind: string; payload?: { participantRo
 // Only display fields leave the workspace. Old AI/customer attributes cannot leak into the staff feed.
 export function displayStaffRow(row: Record<string, any>, role: StaffRole) {
   const { nickname, content, timing } = row.payload;
+  const avatarUrl = safeAvatarUrl(row.payload.avatarUrl);
   return { ...row, kind: "staff_chat", answered: false, delivery: null, delivery_mode: null, delivery_reason: null,
-    payload: { nickname, content, timing, participantRole: role } };
+    payload: { nickname, content, timing, participantRole: role, ...(avatarUrl ? { avatarUrl } : {}) } };
 }
 
 // null means the session does not belong to the authenticated workspace.

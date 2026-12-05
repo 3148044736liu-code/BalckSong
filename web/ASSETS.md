@@ -74,3 +74,5 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 直播结束话术由 lib/closing-lines.ts 提供十条内置口播，知识库与 components/tide/closing-cue.tsx 共用。沿用 BoardUI Button、Remix Icon、原生 dialog 及主题变量，按场次选取，收尾和归档前使用同一条。
 
 房间同步使用现有 BoardUI Button 和 @remixicon/react 的 RiRefreshLine、RiCheckboxCircleLine，无新增外部资源。
+
+直播页的三档回复配置复用 BoardUI SegmentedControl。公屏和选中问题使用同一个 ChatAvatar，底层复用 BoardUI Avatar。问题类别、回复状态点和工作人员身份分别渲染。

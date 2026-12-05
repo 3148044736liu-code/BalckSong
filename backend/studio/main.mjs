@@ -1,4 +1,4 @@
-import { displayUser, publicChatText } from "./display-user.mjs";
+import { displayUser, publicChatText, userAvatar } from "./display-user.mjs";
 import { randomUUID } from "node:crypto";
 import { EventBus } from "./dist/pipeline/eventBus.js";
 import { EventDeduplicator } from "./dist/pipeline/dedupe.js";
@@ -30,10 +30,10 @@ const collector = new Collector({
   browser,
   onMessage(msg, meta) {
     if (!rooms.has(meta.roomId)) return;
-    const event = normalize(msg, meta);
+    const event = normalize(msg, meta, userAvatar);
     if (!event || !["room", "chat"].includes(event.type)) return;
     if (seen.isDuplicate(meta.roomId + ":" + event.id)) return;
-    // Exclude avatars, account identifiers and profile metadata.
+    // Forward the approved display fields from this event only.
     const { id, type, roomId, ts, platform } = event;
     const data =
       type === "chat"

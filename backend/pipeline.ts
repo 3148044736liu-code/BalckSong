@@ -1,4 +1,4 @@
-import { participantFlags } from "./studio/display-user.mjs";
+import { participantFlags, userAvatar } from "./studio/display-user.mjs";
 import type { ParticipantIds } from "./bindings.ts";
 import { eventTiming } from "./event-time.ts";
 import { createHmac, randomBytes } from "node:crypto";
@@ -125,6 +125,7 @@ export function parse(input: unknown, scope: Scope, captured?: ParticipantIds) {
               .digest("hex")
           : undefined,
       displayNickname,
+      avatarUrl: userAvatar(e.user),
       nickname: displayNickname ?? "观众",
       isAnchor: flags.isAnchor as boolean | undefined,
       isSender: flags.isSender as boolean | undefined,

@@ -12,12 +12,14 @@ import { claim } from "./desktop.ts";
 import { liveStaff } from "./participants.ts";
 import { EventBus } from "./vendor/dyhub/pipeline/eventBus.ts";
 import { receiver } from "./studio/receiver.mjs";
+import { displayUser, publicChatText } from "./studio/display-user.mjs";
+import { avatarDecoder, fixtureAvatar } from "./tests/avatar-frames.mjs";
 import { acceptRoomSnapshot } from "./studio/windows/room-snapshot.mjs";
 import { serve } from "./studio/gateway.mjs";
 
 const socket = process.env.TIDE_PARTICIPANT_TEST_SOCKET;
 assert.equal(process.env.TIDE_DB, "tide_participants_test");
-assert.match(socket ?? "", /^\/tmp\/field14-participants-pg\.[a-zA-Z0-9]+$/);
+assert.match(socket ?? "", /^\/tmp\/(?:field14-participants|field15-avatars)-pg\.[a-zA-Z0-9]+$/);
 db.options.host = socket;
 db.options.port = Number(process.env.PGPORT);
 async function until(get, label) {
@@ -111,7 +113,7 @@ test("authorized capture, historical roles and staff re-entry", async t => {
   ws.on("message",raw => {
     const f = JSON.parse(raw);
     if (f.command) {
-      if (version === "1.4.1") {
+      if (version !== "1.3.0") {
         assert.deepEqual({roomId:f.roomId,run:f.run,sync:f.sync},snapshot);
       }
       if (f.command.id === heldId) { heldCommand=f; return; }
@@ -224,8 +226,8 @@ test("authorized capture, historical roles and staff re-entry", async t => {
     async function add(id,seconds,payload,kind="chat",source="dyhub") {
       await db.query("INSERT INTO events(session_id,event_id,occurred,received,kind,source,payload) VALUES($1,$2,$3,$3,$4,$5,$6)",[archived,id,new Date(time+seconds*1000),kind,source,payload]);
     }
-    await add("old-author",0,{viewer:actor,nickname:"旧名",content:"合成历史"});
-    await add("old-proof",1,{viewer:actor,nickname:"新名",content:"合成历史",participantRole:"host",participantEvidence:"collector"},"staff_chat");
+    await add("old-author",0,{viewer:actor,nickname:"旧名",content:"合成历史",avatarUrl:fixtureAvatar("historical")});
+    await add("old-proof",1,{viewer:actor,nickname:"新名",content:"合成历史",participantRole:"host",participantEvidence:"collector",avatarUrl:"https://outside.invalid/a"},"staff_chat");
     async function receipt(index,seconds,status,body) {
       const id="source-"+index;
       await add(id,seconds-30,{content:"原始提问",nickname:"测试观众"});
@@ -243,7 +245,7 @@ test("authorized capture, historical roles and staff re-entry", async t => {
     await add("ambiguous-b",41,msg("重叠文本","不同观众"));
     await receipt(3,80,"unknown","未知回执"); await add("unknown",80,msg("未知回执"));
     await receipt(4,100,"submitted","同文观众"); await add("other",100,msg("同文观众","观众乙"));
-    await add("name-only",150,msg("仅同名")); await add("ocr",10,msg("唯一回执"),"chat","ocr");
+    await add("name-only",150,{...msg("仅同名"),avatarUrl:"https://outside.invalid/b"}); await add("ocr",10,msg("唯一回执"),"chat","ocr");
     await add("cross-run",180,{viewer:"f".repeat(64),content:"不同匿名账号",nickname:"旧名"});
     await add("voice",200,{content:"测试口播"},"speech","host");
     const ids=["old-author","old-proof","host-over-echo","old-echo","too-late","ambiguous-a","ambiguous-b","unknown","other","name-only","ocr","cross-run","voice"];
@@ -252,6 +254,12 @@ test("authorized capture, historical roles and staff re-entry", async t => {
     for (const id of ids) assert.equal(roles[id],["old-author","old-proof","host-over-echo","voice"].includes(id)?"host":id==="old-echo"?"assistant":"unknown",id);
     const history=await a("read",{view:archived});
     assert.equal(history.events.filter(e=>e.kind==="staff_chat").length,4);
+    const projected = history.events.find(e => e.event_id === "old-author");
+    assert.equal(projected.kind, "staff_chat");
+    assert.equal(projected.payload.avatarUrl, fixtureAvatar("historical"));
+    for (const id of ["old-proof","name-only","old-echo"]) {
+      assert.equal(Object.hasOwn(history.events.find(e => e.event_id === id).payload, "avatarUrl"), false);
+    }
     assert.equal(history.sessions.find(s=>s.id===archived).chats,before.filter(e=>e.kind==="chat").length-3);
     assert.deepEqual((await db.query("SELECT kind,payload FROM events WHERE session_id=$1 ORDER BY seq",[archived])).rows,before);
     await db.query(`INSERT INTO events(session_id,event_id,source,occurred,kind,payload)
@@ -303,5 +311,55 @@ test("authorized capture, historical roles and staff re-entry", async t => {
       sendFrame({ack});
       assert.equal((await receipt).state,"submitted");
     } finally { heartbeat=setInterval(beat,800); }
+  });
+
+  await t.test("1.4.2 signed author avatars survive capture, storage and the authorized workspace", async t => {
+    version = "1.4.2";
+    beat();
+    await until(async () => {
+      const { connection } = await a("read");
+      return connection.version === version && connection.synced && connection.sender;
+    }, "1.4.2 scoped heartbeat");
+    const decode = await avatarDecoder(t);
+    const ids = { hostUserId: "79002", assistantUserId: "79003" };
+    const cases = [
+      {id: 78001, actor: "79001", role: "viewer", field: "thumb"},
+      {id: 78002, actor: ids.hostUserId, role: "host", field: "medium"},
+      {id: 78003, actor: ids.assistantUserId, role: "assistant", field: "large"},
+    ];
+    const count = (await a("read")).sessions.find(s => s.id === session).chats;
+    for (const { id, actor, role, field } of cases) {
+      const event = decode({ id, roomId: snapshot.roomId, emoji: role === "host",
+        author: { id: actor, name: "同名合成用户", privateId: "synthetic-only", [field]: { urls: [fixtureAvatar(role)] } } });
+      const { type, roomId, ts } = event;
+      const frame = { id: event.id, type, roomId, ts, user: displayUser(event, run, ids), data: { content: publicChatText(event) } };
+      sendFrame({ event: { ...frame, id: "old-avatar-frame" }, sync: "stale-revision" });
+      sendFrame({ event: frame });
+    }
+    say("bad-avatar", "合成观众", "5".repeat(64), "合成对话", {avatarUrl:"https://cdn.invalid/a",isAnchor:false,isSender:false});
+    await until(() => row("bad-avatar"), "1.4.2 avatar rows persisted");
+    const snap = await a("read");
+    assert.equal(snap.sessions.find(s => s.id === session).chats, count + 2);
+    for (const { id, role } of cases) {
+      const key = String(id);
+      const stored = await row(key), visible = snap.events.find(e => e.event_id === key);
+      assert.equal(stored.kind, role === "viewer" ? "chat" : "staff_chat");
+      assert.equal(visible.kind, stored.kind);
+      for (const payload of [stored.payload, visible.payload]) {
+        assert.equal(payload.participantRole, role);
+        assert.equal(payload.avatarUrl, fixtureAvatar(role));
+        assert.equal(payload.privateId, undefined);
+        assert.equal(payload.id, undefined);
+      }
+      assert.equal(visible.payload.viewer, undefined);
+    }
+    assert.equal(await row("old-avatar-frame"), undefined);
+    for (const key of ["bad-avatar","fresh-viewer","fresh-staff"]) {
+      assert.equal(Object.hasOwn((await row(key)).payload, "avatarUrl"), false);
+      assert.equal(Object.hasOwn(snap.events.find(e => e.event_id === key).payload, "avatarUrl"), false);
+    }
+    const locked = await guest("read", { view: session });
+    assert.equal(locked.access, "locked");
+    assert.ok(!locked.events?.length);
   });
 });

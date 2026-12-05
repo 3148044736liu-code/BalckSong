@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
+import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Button } from "@/components/base/buttons/button";
 import { type Entry, type Workspace } from "@/lib/workspace";
 
@@ -46,6 +47,9 @@ export function DesktopReply({
             : "";
   return (
     <div className="reply-compose">
+      {editable && !event.answered && w.session?.autoReplyMode !== "off" && event.payload.autoReplyHint && (
+        <small className="send-hint">需主播确认 · {event.payload.autoReplyHint}</small>
+      )}
       {event.delivery && (
         <p role="status">
           {event.delivery_mode === "auto" ? "自动回复" : "手动回复"} ·{" "}
@@ -99,19 +103,37 @@ export function DesktopReply({
     </div>
   );
 }
+const replyModes = [
+  { id: "auto", label: "完全自动", hint: "常见问题有依据就直接发送，含已核实的套餐和组合问答。资料不足时提醒主播。" },
+  { id: "smart", label: "智能模式", hint: "明确的单项问题直接发送。涉及多项条件时，先由主播确认。" },
+  { id: "off", label: "仅提示", hint: "自动回复已关闭。可编辑建议，再手动发送。" },
+] as const;
+
 export function AutoReply({ w }: { w: Workspace }) {
+  const id = useId();
+  const mode = w.session?.autoReplyMode ?? (w.session?.auto_replies ? "smart" : "off");
   return (
-    <label
-      className="reply-auto"
-      title="仅对有唯一有效商家资料的门店地址、营业时间问题生效。"
-    >
-      <input
-        type="checkbox"
-        checked={!!w.session?.auto_replies}
-        disabled={w.busy}
-        onChange={(e) => w.act("setAutoReplies", { enabled: e.target.checked })}
-      />
-      自动回答地址与营业时间
-    </label>
+    <section className="reply-mode-settings" aria-labelledby={id}>
+      <div className="reply-mode-row">
+        <span className="reply-mode-label" id={id}>本场自动回复</span>
+        <SegmentedControl
+          aria-labelledby={id}
+          aria-describedby={id + "-hint"}
+          selectedKeys={[mode]}
+          isDisabled={w.busy}
+          onSelectionChange={keys => {
+            const next = replyModes.find(item => keys.has(item.id));
+            if (next && next.id !== mode) {
+              void w.act("setAutoReplies", { session: w.session?.id, autoReplyMode: next.id });
+            }
+          }}
+        >
+          {replyModes.map(item => (
+            <SegmentedControlItem key={item.id} id={item.id}>{item.label}</SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+      </div>
+      <small id={id + "-hint"} aria-live="polite">{replyModes.find(item => item.id === mode)?.hint}</small>
+    </section>
   );
 }

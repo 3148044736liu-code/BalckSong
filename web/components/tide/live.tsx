@@ -1,6 +1,7 @@
 import { ClosingCue } from "./closing-cue";
 import { LivePrompter } from "./live-prompter";
-import { LiveChatFeed, isStaffChat } from "./live-chat-feed";
+import { AnswerDot, ChatAvatar, LiveChatFeed, chatClock, isStaffChat } from "./live-chat-feed";
+import chatStyles from "./live-chat-feed.module.css";
 import { LiveWeather } from "./live-weather";
 import { LibraryHints } from "./library-hints";
 import { diagnose } from "@/lib/diagnose";
@@ -15,7 +16,6 @@ import {
   RiSparkling2Fill,
   RiCheckLine,
   RiArrowRightLine,
-  RiChatQuoteLine,
   RiArrowGoBackLine,
 } from "@remixicon/react";
 import perchRest from "../../public/brand/yuduoduo-perch-rest.png";
@@ -72,7 +72,7 @@ function ChatFilter({ value, onChange, pending, priority }: {
   );
 }
 
-function ReplyPanel({ alert, replyKey, children, openAssistant }: { openAssistant: () => void; alert: boolean; replyKey?: string | number | null; children: ReactNode }) {
+function ReplyPanel({ alert, replyKey, children, controls, openAssistant }: { openAssistant: () => void; alert: boolean; replyKey?: string | number | null; children: ReactNode; controls?: ReactNode }) {
   const [large, zoom] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [replyKey]);
@@ -103,6 +103,7 @@ function ReplyPanel({ alert, replyKey, children, openAssistant }: { openAssistan
           onClick={() => zoom(previous => !previous)}
         />
       </div>
+      {controls}
       <div className="reply-scroll" ref={body} role="region" tabIndex={0} aria-label="回复内容">{children}</div>
     </section>
   );
@@ -197,7 +198,7 @@ export function Live({
         e.payload.nickname,
         e.payload.content,
         e.payload.intent,
-        time(e.occurred),
+        chatClock(e),
         e.payload.reply,
       ])
     : feed.questions;
@@ -229,10 +230,24 @@ export function Live({
   }
   const record = selected !== null ? w?.messages[selected]?.payload : undefined;
   const [filter, filterBy] = useState("全部");
+  const [category, setCategory] = useState("");
+  const categoryTags = questions.map((question, i) => {
+    const payload = w?.messages[i].payload;
+    const intents = Array.isArray(payload?.intents) ? payload.intents : [];
+    return [payload?.scene, question[2], ...intents]
+      .flatMap(tag => typeof tag === "string" && tag.trim() ? [tag.trim()] : []);
+  });
+  const categories = [...new Set(categoryTags.flat().concat(category ? [category] : []))]
+    .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  function isQuestion(i: number) {
+    const primary = [w?.messages[i].payload.scene, questions[i][2]];
+    return categoryTags[i].length > 0 && !primary.includes("互动") && !primary.includes("问候");
+  }
   const [demoAnswered, mark] = useState<number[]>([]);
   const answered = w
     ? w.messages.flatMap((m, i) => (m.answered ? [i] : []))
     : demoAnswered;
+  const answeredQuestions = answered.filter(isQuestion);
   const alertPerch = !!w?.messages.some(message =>
     message.payload.scene === "负面反馈" && !message.answered && !message.payload.ignored
   );
@@ -248,8 +263,7 @@ export function Live({
     .map((_, i) => i)
     .filter(
       (i) =>
-        questions[i][2] !== "互动" &&
-        w?.messages[i].payload.scene !== "问候" &&
+        isQuestion(i) &&
         !answered.includes(i) &&
         !w?.messages[i].payload.ignored &&
         first(i),
@@ -266,19 +280,14 @@ export function Live({
       ),
     );
   const all = questions.map((_, i) => i);
-  function visible(group: string) {
-    if (group === "优先") return priority;
-    if (group === "全部") return all;
-    return group === "待回答" ? pending : answered;
+  function visible(group: string, selectedCategory = category) {
+    const indices = group === "全部" ? all : group === "优先" ? priority :
+      group === "待回答" ? pending : answeredQuestions;
+    return indices.filter(i => !selectedCategory || categoryTags[i].includes(selectedCategory));
   }
-  const ids = visible(filter)
-    .slice()
-    .sort((a, b) =>
-      filter === "优先"
-        ? 0
-        : Math.max(b - sample.length + 1, 0) -
-          Math.max(a - sample.length + 1, 0),
-    );
+  const ids = visible(filter);
+  // The standalone replay carries a Shanghai clock string, but no workspace event or seq.
+  if (!w) ids.sort((a, b) => questions[a][3].localeCompare(questions[b][3]) || a - b);
   function play() {
     if (feed.running) {
       feed.stop();
@@ -286,13 +295,16 @@ export function Live({
     }
     mark(answered.filter((i) => i < sample.length));
     filterBy("全部");
+    setCategory("");
     choose(0);
     setDemoSeed(crypto.randomUUID());
     feed.start();
   }
-  function switchGroup(group: string) {
+  function switchGroup(group: string, selectedCategory = category) {
     filterBy(group);
-    choose(visible(group)[0] ?? null);
+    setCategory(selectedCategory);
+    const options = visible(group, selectedCategory);
+    if (selected === null || !options.includes(selected)) choose(options[0] ?? null);
   }
   const question = selected === null ? null : questions[selected];
   const done = selected !== null && answered.includes(selected);
@@ -464,6 +476,7 @@ export function Live({
                 w={w}
                 added={() => {
                   filterBy("全部");
+                  setCategory("");
                   choose(questions.length);
                 }}
               />
@@ -471,8 +484,16 @@ export function Live({
               <small>观众弹幕 {questions.length} 条</small>
             )}
           </div>
-          <ChatFilter value={filter} onChange={switchGroup} pending={pending.length}
-            priority={w ? priority.length : undefined} />
+          <div className={chatStyles.filters}>
+            <ChatFilter value={filter} onChange={switchGroup} pending={visible("待回答").length}
+              priority={w ? visible("优先").length : undefined} />
+            <label className={chatStyles.category}>问题分类
+              <select value={category} onChange={e => switchGroup(filter, e.target.value)}>
+                <option value="">全部分类</option>
+                {categories.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+              </select>
+            </label>
+          </div>
           {w && session?.mode === "demo" && (
             <form
               className="row"
@@ -490,6 +511,7 @@ export function Live({
                     form.elements.namedItem("content") as HTMLInputElement
                   ).value = "";
                   filterBy("全部");
+                  setCategory("");
                   choose(Math.min(w.messages.length, 499));
                 }
               }}
@@ -511,28 +533,28 @@ export function Live({
               </Button>
             </form>
           )}
-          <LiveChatFeed key={session?.id} w={w} showAll={filter === "全部"} indices={ids}
-            empty={session?.mode === "dyhub" && filter === "全部"
+          <LiveChatFeed key={session?.id} w={w} showAll={filter === "全部" && !category}
+            byPriority={filter === "优先"} indices={ids}
+            empty={category ? `暂无「${category}」分类下的${filter === "全部" ? "消息" : filter + "消息"}`
+              : session?.mode === "dyhub" && filter === "全部"
               ? "等待新弹幕。可用「识别弹幕」补录本机窗口中已显示的评论。"
               : `暂无${filter}的消息`}>
             {(i) => {
               const [name, text, kind, time] = questions[i];
-              const scene = w?.messages[i].payload.scene;
+              const payload = w?.messages[i].payload;
+              const scene = payload?.scene;
               const negative = scene === "负面反馈";
+              const isAnswered = answered.includes(i);
               return (
                 <button
                   type="button"
                   className="message"
                   data-negative={negative || undefined}
-                  data-handled={
-                    answered.includes(i) ||
-                    w?.messages[i].payload.ignored ||
-                    undefined
-                  }
+                  data-handled={isAnswered || payload?.ignored || undefined}
                   aria-pressed={selected === i}
                   onClick={() => {choose(i);setManualPick(n=>n+1);setPane("reply");}}
                 >
-                  <span className={"avatar color" + (i % 7)}>{name[0]}</span>
+                  <ChatAvatar nickname={name || ""} avatarUrl={payload?.avatarUrl} />
                   <span className="content">
                     <span className="row">
                       <b>{name}</b>
@@ -540,33 +562,25 @@ export function Live({
                         data-kind={kind}
                         data-negative={negative || undefined}
                       >
-                        {answered.includes(i)
-                          ? "已回答"
-                          : w?.messages[i].payload.ignored
-                            ? "已忽略"
-                            : [
-                                w?.messages[i].payload.priority,
-                                scene ?? kind,
-                              ].join(" ")}
-                        {(w?.messages[i].payload.count ?? 0) > 1
-                          ? " ×" + w?.messages[i].payload.count
-                          : ""}
+                        {[payload?.priority, scene || kind].filter(Boolean).join(" ")}
+                        {(payload?.count ?? 0) > 1 ? " ×" + payload?.count : ""}
                       </em>
                       <time>{time}</time>
                     </span>
                     <span>{text}</span>
                   </span>
+                  {isQuestion(i) && <AnswerDot answered={isAnswered} delivery={w?.messages[i].delivery}
+                    ignored={payload?.ignored} />}
                 </button>
               );
             }}
           </LiveChatFeed>
         </section>
         <div className="focus-stack">
-          <ReplyPanel openAssistant={openAssistant} alert={active && alertPerch} replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>
+          <ReplyPanel openAssistant={openAssistant} alert={active && alertPerch}
+            controls={w && session?.mode === "dyhub" && !session.ended ? <AutoReply w={w} /> : null}
+            replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>
           <LivePrompter w={w} active={active} select={choose} manualPick={manualPick} hasCurrentReply={!!question && !done}>
-            {w && session?.mode === "dyhub" && !session.ended && (
-              <AutoReply w={w} />
-            )}
             {question ? (
               <>
                 <div
@@ -574,7 +588,7 @@ export function Live({
                   data-negative={record?.scene === "负面反馈" || undefined}
                 >
                   <div className="row">
-                    <RiChatQuoteLine size={17} />
+                    <ChatAvatar nickname={question[0]} avatarUrl={record?.avatarUrl} />
                     {question[0]}
                     <em
                       data-kind={question[2]}
@@ -808,7 +822,7 @@ export function Live({
           </ReplyPanel>
         </div>
         <aside className="tools">
-          <TrafficCard points={points} answered={answered.length} pending={pending.length}>
+          <TrafficCard points={points} answered={answeredQuestions.length} pending={pending.length}>
             {advice && <details className="traffic-details"><summary>流量诊断</summary>
               <p>{advice.action}</p><small>{advice.fact} · {advice.queue}</small>
               <p>规则分析 · 低置信度　{advice.guess}</p>

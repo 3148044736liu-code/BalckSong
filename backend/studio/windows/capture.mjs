@@ -9,7 +9,7 @@ import { chromium } from "playwright-core";
 import { LiveSession } from "./dist/collector/liveSession.js";
 import { EventDeduplicator } from "./dist/pipeline/dedupe.js";
 import { normalize } from "./dist/pipeline/normalizer.js";
-import { displayUser, publicChatText } from "./display-user.mjs";
+import { displayUser, publicChatText, userAvatar } from "./display-user.mjs";
 import { observeParticipants } from "./participant-identities.mjs";
 
 const input = createInterface({ input: process.stdin });
@@ -52,7 +52,7 @@ async function capability(ws) {
         run: activeRun, roomId: activeRoom, sync: activeSync,
         sender: reason === "ready",
         senderReason: reason,
-        clientVersion: "1.4.1",
+        clientVersion: "1.4.2",
       }),
     );
   }
@@ -183,7 +183,7 @@ function change(next, force = false) {
         onMessage(message, meta) {
           if (!current() || roomPage !== page) return;
           if (page.url().split(/[?#]/)[0].replace(/\/$/, "") !== url) return;
-          const e = normalize(message, meta);
+          const e = normalize(message, meta, userAvatar);
           if (
             !e ||
             !["chat", "room"].includes(e.type) ||

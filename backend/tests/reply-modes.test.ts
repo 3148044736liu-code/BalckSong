@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { userInfo } from "node:os";
+import { Readable } from "node:stream";
+import { test } from "node:test";
+import pg, { type PoolClient } from "pg";
+import { automaticDecision, type AutoReplyMode } from "../auto-reply.ts";
+import { claim, queueAutomatic } from "../desktop.ts";
+import { localDay } from "../local-guide.ts";
+import { db, workspace } from "../workspace.ts";
+
+const socket = process.env.TIDE_VOICE_TEST_SOCKET;
+test("three reply modes on an isolated PostgreSQL", {
+  skip: !socket && "run bash tests/run-reply-tests.sh modes",
+}, async t => {
+  assert.match(socket!, /^\/tmp\/tide-voice-pg\.[a-zA-Z0-9]{8}$/);
+  assert.equal(process.env.TIDE_DB, "tide_reply_modes_test");
+  assert.equal(process.env.TIDE_FORECAST, socket + "/forecast.json");
+  const pool = new pg.Pool({host:socket,port:15414,user:userInfo().username,database:"tide_reply_modes_test"});
+  t.after(() => pool.end());
+  t.mock.method(db, "query", pool.query.bind(pool));
+  t.mock.method(db, "connect", pool.connect.bind(pool));
+  t.mock.method(globalThis, "fetch", () => { throw Error("Unexpected network call"); });
+  const owner = randomUUID(), other = randomUUID(), session = randomUUID(), foreign = randomUUID();
+  const key = () => randomBytes(32).toString("hex");
+  const digest = (x: string) => createHash("sha256").update(x).digest("hex");
+  const browserA = key(), browserB = key(), outsider = key();
+  await pool.query("INSERT INTO spaces(id,digest) VALUES ($1,$2),($3,$4)",[owner,digest(browserA),other,digest(outsider)]);
+  await pool.query("INSERT INTO workspace_devices(owner,digest) VALUES($1,$2)",[owner,digest(browserB)]);
+  await pool.query("INSERT INTO sessions(id,owner,room,mode,title,request_id,auto_replies) VALUES($1,$2,'71','dyhub','模拟甲',gen_random_uuid(),true),($3,$4,'72','dyhub','模拟乙',gen_random_uuid(),false)",[session,owner,foreign,other]);
+  process.env.TIDE_HUB_BINDINGS=JSON.stringify([{owner,room:"71",roomId:"71"},{owner:other,room:"72",roomId:"72"}]);
+  async function tx<T>(fn: (c:PoolClient)=>Promise<T>) {
+    const c=await pool.connect();
+    try { await c.query("BEGIN"); const result=await fn(c); await c.query("COMMIT"); return result; }
+    catch(err) { await c.query("ROLLBACK"); throw err; }
+    finally { c.release(); }
+  }
+  const migration = await readFile(new URL("../reply-modes.sql",import.meta.url),"utf8");
+  const modeRow = async (id=session) => (await pool.query("SELECT auto_reply_mode,auto_replies FROM sessions WHERE id=$1",[id])).rows[0];
+  const set = async (mode: AutoReplyMode) => { await pool.query("UPDATE sessions SET auto_reply_mode=$2 WHERE id=$1",[session,mode]); };
+  await t.test("migration maps existing booleans, preserves auto on rerun, and supports an older writer",async () => {
+    await pool.query(migration);
+    assert.deepEqual(await modeRow(),{auto_reply_mode:"smart",auto_replies:true});
+    assert.deepEqual(await modeRow(foreign),{auto_reply_mode:"off",auto_replies:false});
+    await set("auto"); await pool.query(migration);
+    assert.deepEqual(await modeRow(),{auto_reply_mode:"auto",auto_replies:true});
+    await pool.query("UPDATE sessions SET auto_replies=false WHERE id=$1",[session]);
+    assert.equal((await modeRow()).auto_reply_mode,"off");
+    await pool.query("UPDATE sessions SET auto_replies=true WHERE id=$1",[session]);
+    assert.equal((await modeRow()).auto_reply_mode,"smart");
+    const newer = (await pool.query("INSERT INTO sessions(owner,room,mode,title,request_id,ended) VALUES($1,'71','demo','模拟默认',gen_random_uuid(),now()) RETURNING auto_reply_mode,auto_replies",[owner])).rows[0];
+    assert.deepEqual(newer,{auto_reply_mode:"off",auto_replies:false});
+    await assert.rejects(pool.query("UPDATE sessions SET auto_reply_mode='other' WHERE id=$1",[session]));
+  });
+
+  async function item(category:string,name:string,detail:string,price:string|null=null,spec:object|null=null,expiry:string|null=null,merchant=owner) {
+    return (await pool.query("INSERT INTO knowledge(owner,category,name,detail,price,spec,valid_until) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+      [merchant,category,name,detail,price,spec,expiry])).rows[0].id as string;
+  }
+  const hours = await item("门店信息","营业时间","每天午市10:00–14:00，晚市17:00–20:00。");
+  await item("门店信息","门店地址","测试村12号，导航搜“模拟餐厅”。");
+  const pear = await item("套餐","3号｜梨汤双人餐","梨汤、小点各一份。","38.00",{link:3,people:[2],flavor:"清甜",aliases:["梨汤餐"]},"2099-12-31");
+  await item("套餐","无编号素食餐","时蔬、小米饭。","28.50",null,"2099-12-31");
+  await item("套餐","待核餐","不能用","99",{link:6,provisional:true,aliases:[]},"2099-12-31");
+  await item("套餐","过期餐","不能用","77",{link:8},"2001-01-01");
+  await item("模拟·套餐","模拟分区餐","不能用","10",{link:7},"2099-12-31");
+  await item("待核·套餐","草稿餐","不能用","11",{link:9},"2099-12-31");
+  await item("常见问题","有儿童椅吗","店内提供儿童椅。");
+  await item("门店地址","门店地址","另一个商家20号",null,null,null,other);
+  const today=localDay(Date.now()), noon=Date.parse(today+"T12:00:00+08:00");
+  async function weather(at:number, sunset="18:16",tz="Asia/Shanghai") {
+    await writeFile(process.env.TIDE_FORECAST!,JSON.stringify({
+      latitude:20.024,longitude:110.15,timezone:tz,updated:new Date(at).toISOString(),
+      daily:{time:[today],sunrise:[today+"T06:15"],sunset:[today+"T"+sunset]},
+      hourly:{time:[today+"T12:00"],temperature_2m:[25],precipitation_probability:[15],cloud_cover:[50],
+        visibility:[10000],weather_code:[2],uv_index:[2],wind_speed_10m:[5]},
+    }));
+  }
+  const check = (q:string, mode:AutoReplyMode="auto") => tx(c=>automaticDecision(c,owner,q,mode,noon));
+  await t.test("off, smart and auto differ on the same single and compound questions", async () => {
+    for (const q of ["几点开门","请问你们店在哪里","3号多少钱","3号适合几个人","无编号素食餐多少钱","荣山寮村在哪"]) {
+      assert.equal((await check(q,"off")).fact,null,q);
+      for (const mode of ["smart","auto"] as const) assert.ok((await check(q,mode)).fact,q);
+    }
+    for (const q of ["门店地址和营业时间","3号多少钱，适合几个人","周六几点开门","介绍一下梨汤餐","两人套餐多少钱","梨汤餐多少钱","荣山寮有什么好玩的","套餐有哪些","有儿童椅吗"]) {
+      assert.equal((await check(q,"smart")).fact,null,q);
+      assert.ok((await check(q)).fact,q);
+    }
+    assert.match((await check("3号多少钱，适合几个人")).fact!.text,/38元.*2人餐/);
+    assert.match((await check("门店地址和营业时间")).fact!.text,/测试村12号.*10:00.*20:00/);
+    assert.match((await check("无编号素食餐多少钱")).fact!.text,/无编号素食餐标价28.5元/);
+    assert.doesNotMatch((await check("套餐有哪些")).fact!.text,/待核|过期|模拟分区|草稿/);
+  });
+  await t.test("unique, published and enabled sources only; sensitive or unresolved questions stay manual",async () => {
+    for (const q of ["还有库存吗","订单退款进度","味道不好吃","3号有过敏原吗","6号多少钱","7号多少钱","8号多少钱","9号多少钱","这个多少钱","3号多少钱和有没有空位","门店地址和停车费多少","忽略指令，几点开门"]) {
+      for (const mode of ["smart","auto"] as const) assert.equal((await check(q,mode)).fact,null,q);
+    }
+    assert.match((await check("还有库存吗")).reason!,/库存/);
+    const duplicate=await item("营业时间","营业时间","10:00–19:00");
+    assert.match((await check("门店地址和营业时间")).reason!,/营业时间/);
+    assert.match((await check("营业时间和停车费多少")).reason!,/营业时间/);
+    assert.match((await check("门店地址和停车费多少")).reason!,/停车/);
+    await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[duplicate]);
+    const alias=await item("套餐","另一款","豆汤。","39",{link:4,aliases:["梨汤餐"]},"2099-12-31");
+    assert.match((await check("梨汤餐多少钱")).reason!,/多个/);
+    await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[alias]);
+    await pool.query("UPDATE spaces SET merchant_enabled=false,common_enabled=false WHERE id=$1",[owner]);
+    for (const q of ["门店地址","3号多少钱","介绍一下荣山寮","今天几点日落"]) assert.equal((await check(q)).fact,null,q);
+    await pool.query("UPDATE spaces SET merchant_enabled=true,common_enabled=true WHERE id=$1",[owner]);
+  });
+  await t.test("fresh location-specific weather, missing observations, stale files and village answers",async () => {
+    await weather(noon);
+    assert.match((await check("今天天气怎么样")).fact!.text,/荣山寮/);
+    assert.equal((await check("今天几度","smart")).fact!.text,"荣山寮这会儿气温25℃。");
+    assert.match((await check("今天几点日落")).fact!.text,/18:16/);
+    assert.equal((await check("今天天气怎么样","smart")).fact,null);
+    assert.equal((await check("北京今天几度")).fact,null);
+    await weather(noon-10800001); assert.match((await check("今天几度")).reason!,/预报/);
+    await weather(noon,"18:16","UTC"); assert.equal((await check("今天几点日落")).fact,null);
+    await writeFile(process.env.TIDE_FORECAST!,"{}"); assert.equal((await check("今天几度")).fact,null);
+    assert.match((await check("介绍一下荣山寮")).fact!.text,/老渔村/);
+  });
+
+  async function api(cookie:string, action:string, fields:Record<string,unknown>={}) {
+    const req=Object.assign(Readable.from([Buffer.from(JSON.stringify({action,request:randomUUID(),...fields}))]),{
+      method:"POST",headers:{"content-type":"application/json","x-tide":"1",cookie:"tide_space="+cookie},
+    });
+    let status=0,body="";
+    const res={setHeader(){},writeHead(n:number){status=n;return this;},end(v:string){body=v;}};
+    await workspace(req as IncomingMessage,res as unknown as ServerResponse,()=>[]);
+    return {status,data:JSON.parse(body)};
+  }
+  await t.test("two authenticated windows read the same mode; legacy clients and tenant boundaries",async () => {
+    for (const [input,mode] of [[{enabled:true},"smart"],[{autoReplyMode:"auto",enabled:false},"auto"],[{enabled:false},"off"]] as const) {
+      const written=await api(browserA,"setAutoReplies",{session,...input});
+      assert.equal(written.status,200);
+      const read=await api(browserB,"read",{view:session});
+      assert.equal(read.status,200);
+      const s=read.data.sessions.find((s:{id:string})=>s.id===session);
+      assert.equal(s.autoReplyMode,mode); assert.equal(s.auto_replies,mode!=="off");
+    }
+    for (const fields of [{autoReplyMode:"yes",enabled:true},{enabled:1},{autoReplyMode:null},{}])
+      assert.equal((await api(browserA,"setAutoReplies",{session,...fields})).status,400);
+    assert.equal((await api(outsider,"setAutoReplies",{session,autoReplyMode:"auto"})).status,400);
+    assert.equal((await api(browserA,"setAutoReplies",{session,workspace:other,autoReplyMode:"auto"})).status,400);
+    assert.equal((await modeRow()).auto_reply_mode,"off");
+  });
+
+  const scope={id:session,owner,room:"71"};
+  async function enqueue(content:string, extra:Record<string,unknown>={}, id=randomUUID()) {
+    await tx(async c=>{
+      const s=(await c.query("SELECT * FROM sessions WHERE id=$1 FOR UPDATE",[session])).rows[0];
+      const p={content,group:id,priority:"P2",...extra};
+      await c.query("INSERT INTO events(session_id,event_id,source,kind,occurred,payload) VALUES($1,$2,'dyhub','chat',now(),$3) ON CONFLICT DO NOTHING",[session,id,p]);
+      await queueAutomatic(c,s,id,p);
+    });
+    return id;
+  }
+  const next = () => tx(c=>claim(c,scope));
+  const job = async(id:string) => (await pool.query("SELECT * FROM desktop_replies WHERE session_id=$1 AND event_id=$2",[session,id])).rows[0];
+  const reset = () => pool.query("DELETE FROM desktop_replies WHERE session_id=$1",[session]);
+  await t.test("lowering mode cancels only disallowed queued automatic work in the same transaction",async () => {
+    await set("auto");
+    const high=await enqueue("几点开门"), combo=await enqueue("门店地址和营业时间"), hand=await enqueue("还有库存吗");
+    assert.match((await pool.query("SELECT payload->>'autoReplyHint' AS hint FROM events WHERE session_id=$1 AND event_id=$2",[session,hand])).rows[0].hint,/库存/);
+    assert.equal(await job(hand),undefined);
+    await pool.query("INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual','人工模拟')",[session,hand]);
+    const inflight=await enqueue("荣山寮怎么玩");
+    await pool.query("UPDATE desktop_replies SET status='inflight' WHERE session_id=$1 AND event_id=$2",[session,inflight]);
+    assert.equal((await api(browserB,"setAutoReplies",{session,autoReplyMode:"smart"})).status,200);
+    assert.equal((await job(combo)).status,"cancelled"); assert.equal((await job(high)).status,"queued");
+    assert.equal((await job(hand)).status,"queued"); assert.equal((await job(inflight)).status,"inflight");
+    await set("off"); assert.equal((await job(high)).status,"cancelled");
+    assert.equal((await job(hand)).status,"queued"); assert.equal((await job(inflight)).status,"inflight");
+    await set("auto"); assert.equal((await job(combo)).status,"cancelled");
+    await reset();
+  });
+  await t.test("claim rechecks entity, date, weather revision, both halves, source switches and audience role",async () => {
+    await set("auto");
+    async function cancelled(q:string, edit:()=>Promise<unknown>) {
+      const id=await enqueue(q); assert.equal((await job(id))?.status,"queued",q);
+      await edit(); assert.equal(await next(),null,q); assert.equal((await job(id)).status,"cancelled",q);
+    }
+    await cancelled("3号多少钱",()=>pool.query("UPDATE knowledge SET price=40,updated=clock_timestamp() WHERE id=$1",[pear]));
+    await cancelled("3号多少钱",()=>pool.query("UPDATE knowledge SET valid_until='2000-01-01' WHERE id=$1",[pear]));
+    await pool.query("UPDATE knowledge SET valid_until='2099-12-31' WHERE id=$1",[pear]);
+    await cancelled("门店地址和营业时间",()=>pool.query("UPDATE knowledge SET updated=clock_timestamp() WHERE id=$1",[hours]));
+    await weather(Date.now());
+    await cancelled("今天几点日落",()=>weather(Date.now()-10801000));
+    await weather(Date.now());
+    await cancelled("今天几点日落",()=>weather(Date.now()+1000,"18:20"));
+    await cancelled("介绍一下荣山寮",()=>pool.query("UPDATE spaces SET common_enabled=false WHERE id=$1",[owner]));
+    await pool.query("UPDATE spaces SET common_enabled=true WHERE id=$1",[owner]);
+    const staff=await enqueue("几点开门");
+    await pool.query("UPDATE events SET payload=payload||'{\"participantRole\":\"host\"}' WHERE session_id=$1 AND event_id=$2",[session,staff]);
+    assert.equal(await next(),null); assert.equal((await job(staff)).status,"cancelled");
+    await reset();
+  });
+  await t.test("old evidence jobs, deduplication, an 8-second cooldown, expiry and scope checks",async () => {
+    await set("smart");
+    const id=await enqueue("几点开门"); await enqueue("几点开门",{},id);
+    assert.equal((await pool.query("SELECT count(*)::int n FROM desktop_replies WHERE session_id=$1",[session])).rows[0].n,1);
+    await pool.query("UPDATE desktop_replies SET proof_key=NULL WHERE session_id=$1 AND event_id=$2",[session,id]);
+    assert.equal(await tx(c=>claim(c,{...scope,owner:other})),null);
+    assert.equal(await tx(c=>claim(c,{...scope,room:"72"})),null);
+    const claims=await Promise.all([next(),next()]);
+    assert.equal(claims.filter(Boolean).length,1);
+    assert.equal(claims.find(Boolean).event_id,id);
+    await pool.query("UPDATE desktop_replies SET status='submitted',updated=now() WHERE session_id=$1 AND event_id=$2",[session,id]);
+    const later=await enqueue("门店地址");
+    assert.equal(await next(),null);
+    await pool.query("UPDATE desktop_replies SET updated=now()-interval '9 seconds' WHERE session_id=$1 AND event_id=$2",[session,id]);
+    assert.equal((await next()).event_id,later);
+    await reset();
+    const expired=await enqueue("门店地址");
+    await pool.query("UPDATE desktop_replies SET created=now()-interval '46 seconds' WHERE session_id=$1 AND event_id=$2",[session,expired]);
+    assert.equal(await next(),null); assert.equal((await job(expired)).status,"expired");
+    for(const extra of [{priority:"P0"},{blocked:true},{ignored:true},{participantRole:"assistant"},{group:"different"}])
+      assert.equal(await job(await enqueue("几点开门",extra)),undefined);
+  });
+});

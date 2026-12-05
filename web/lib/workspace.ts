@@ -11,6 +11,7 @@ export type Session = {
   stage: number;
   chats: number;
   auto_replies?: boolean;
+  autoReplyMode?: "auto" | "smart" | "off";
 };
 export type Item = {
   simulated?: boolean;
@@ -50,6 +51,8 @@ export type Entry = {
     online: number;
     nickname: string;
     participantRole?: ParticipantRole;
+    avatarUrl?: string;
+    autoReplyHint?: string;
     method?: "manual" | "vosk";
     intent: string;
     scene?: string;

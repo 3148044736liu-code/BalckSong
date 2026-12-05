@@ -1,4 +1,5 @@
 import { roomChoices, preferredRoom, parseLiveRoom } from "./room-sync.ts";
+import { requestedMode } from "./auto-reply.ts";
 import {
   ownerByDigest,
   deviceRequest,
@@ -27,6 +28,7 @@ import pg, { type PoolClient } from "pg";
 import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
+import { safeAvatarUrl } from "./studio/display-user.mjs";
 import { audienceChat, displayStaffRow, liveStaff, participantRoles, participantSettings, saveParticipantSettings } from "./participants.ts";
 
 export const db = new pg.Pool({
@@ -459,7 +461,7 @@ async function persist(
     if (staff) {
       await record(c, s, event_id, "staff_chat", {
         ...staff, nickname: event.displayNickname ?? (staff.participantRole === "host" ? "主播" : "直播助手"),
-        content: event.content, viewer: event.viewer, timing: event.timing,
+        content: event.content, viewer: event.viewer, avatarUrl: event.avatarUrl, timing: event.timing,
       }, timestamp, origin);
       return;
     }
@@ -467,12 +469,12 @@ async function persist(
       ...(event.isAnchor === false ? ["host"] : []),
       ...(event.isSender === false ? ["assistant"] : []),
     ];
-    const payload = { ...(await chat(c, s, event)), participantRole: "viewer",
+    const payload = { ...(await chat(c, s, event)), participantRole: "viewer", avatarUrl: event.avatarUrl,
       ...(excludedRoles.length ? { excludedParticipantRoles: excludedRoles } : {}), timing: event.timing };
     const inserted = await record(c, s, event_id, type, payload, timestamp, origin);
     if (!inserted.rowCount) return;
     if (
-      origin === "dyhub" &&
+      origin === "dyhub" && !event.simulated &&
       desktop?.sender &&
       desktop.roomId === s.room &&
       Date.now() - deviceSeen < 8000 &&
@@ -643,7 +645,7 @@ async function mutate(
       check(!(await c.query("SELECT 1 FROM desktop_replies WHERE session_id=$1 AND status='inflight'",[previous.id])).rowCount,
         "有正在发送的回复，请稍后再切换。");
       await c.query("UPDATE desktop_replies SET status='cancelled',updated=now() WHERE session_id=$1 AND status='queued'",[previous.id]);
-      await c.query("UPDATE sessions SET ended=now(),auto_replies=false WHERE id=$1",[previous.id]);
+      await c.query("UPDATE sessions SET ended=now(),auto_reply_mode='off' WHERE id=$1",[previous.id]);
       await record(c,previous,request,"end",{method:"switchRoom"});
     }
     check(
@@ -679,16 +681,10 @@ async function mutate(
         "仅支持本工作台绑定的采集场次",
       );
       if (b.action === "setAutoReplies") {
-        check(typeof b.enabled === "boolean", "请选择自动回复状态");
-        await c.query("UPDATE sessions SET auto_replies=$2 WHERE id=$1", [
-          s.id,
-          b.enabled,
-        ]);
-        if (!b.enabled)
-          await c.query(
-            "UPDATE desktop_replies SET status='cancelled',updated=now() WHERE session_id=$1 AND mode='auto' AND status='queued'",
-            [s.id],
-          );
+        check(b.workspace === undefined || b.workspace === owner, "工作区已改变，请刷新。");
+        const mode = requestedMode(b);
+        check(mode, "请选择 off、smart 或 auto 自动回复模式");
+        await c.query("UPDATE sessions SET auto_reply_mode=$2 WHERE id=$1", [s.id, mode]);
         return;
       }
       check(
@@ -713,7 +709,7 @@ async function mutate(
         "请选择本场真实弹幕",
       );
       await c.query(
-        "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,created=clock_timestamp(),updated=clock_timestamp(),failure_reason=NULL,attempt_id=NULL WHERE desktop_replies.status IN ('failed','expired','cancelled')",
+        "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,proof_key=NULL,minimum_mode='smart',created=clock_timestamp(),updated=clock_timestamp(),failure_reason=NULL,attempt_id=NULL WHERE desktop_replies.status IN ('failed','expired','cancelled')",
         [s.id, id, text],
       );
       return;
@@ -943,7 +939,7 @@ async function transaction<T>(fn: (c: PoolClient) => Promise<T>) {
 async function snapshot(c: PoolClient, owner: string, b: Body) {
   const sessions = (
     await c.query(
-      `SELECT s.id,room,title,mode,stage,step,started,ended,auto_replies,
+      `SELECT s.id,room,title,mode,stage,step,started,ended,auto_replies,s.auto_reply_mode AS "autoReplyMode",
  ((SELECT count(*) FROM events WHERE session_id=s.id AND kind='chat') -
   (SELECT count(*) FROM tide_legacy_staff(s.id)))::int AS chats
  FROM sessions s WHERE owner=$1 ORDER BY started DESC LIMIT 100`,
@@ -1084,6 +1080,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
           !!row.payload.context?.previous,
         );
       }
+      if (row.payload.avatarUrl !== undefined && !safeAvatarUrl(row.payload.avatarUrl)) delete row.payload.avatarUrl;
       row.payload.hasViewer = !!row.payload.viewer;
       delete row.payload.viewer;
       if (row.payload.context) delete row.payload.context.turns;
@@ -1325,7 +1322,7 @@ export async function workspace(
 export async function databaseReady() {
   try {
     await db.query(
-      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_replies,desktop_replies.failure_reason,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings LIMIT 0",
+      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_reply_mode,desktop_replies.minimum_mode,desktop_replies.proof_key,desktop_replies.failure_reason,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings LIMIT 0",
     );
     return true;
   } catch {

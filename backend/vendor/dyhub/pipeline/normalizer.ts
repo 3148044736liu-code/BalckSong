@@ -15,15 +15,18 @@ import type {
 } from '../types/events.js';
 import { decodeMessageBody, longToStr, type RawProtoMessage } from '../proto/douyin.proto.js';
 
-function toUser(body: any): DanmakuUser | undefined {
+type AvatarSelector = (user: unknown) => string | undefined;
+
+function toUser(body: any, selectAvatar: AvatarSelector): DanmakuUser | undefined {
   const u = body?.user;
   if (!u) return undefined;
   const id = u.idStr || longToStr(u.id);
-  if (!id) return undefined;
+  const avatar = selectAvatar(u);
+  if (!id && !avatar) return undefined;
   return {
     id,
     nickname: u.nickName || '',
-    avatar: extractAvatar(u),
+    avatar,
     secUid: u.secUid || undefined,
     payLevel: u.payGrade ? Number(longToStr(u.payGrade.level) || 0) : undefined,
     fansClub: toFansClub(u.fansClub?.data),
@@ -137,7 +140,7 @@ function createTime(body: any): number {
  * 把一条抖音原始消息标准化为统一事件。
  * @returns 标准化事件；无法识别的消息返回 unknown 事件（透传），解析失败返回 null
  */
-export function normalize(msg: RawProtoMessage, meta: { roomId: string }): DanmakuEvent | null {
+export function normalize(msg: RawProtoMessage, meta: { roomId: string }, selectAvatar: AvatarSelector = extractAvatar): DanmakuEvent | null {
   const decoded = decodeMessageBody(msg);
   if (!decoded) {
     // 未声明的消息类型：透传为 unknown，保留原始载荷供调试
@@ -162,7 +165,7 @@ export function normalize(msg: RawProtoMessage, meta: { roomId: string }): Danma
     timestampSource: (Number(body?.common?.createTime) > 0 ? "platform" : "collector_fallback") as "platform" | "collector_fallback",
     timestampPrecisionMs: Number(body?.common?.createTime) > 0 && Number(body.common.createTime) < 1e12 ? 1000 : 1,
     receivedAt: Date.now(),
-    user: toUser(body),
+    user: toUser(body, selectAvatar),
     rawMethod: msg.method,
   };
 
