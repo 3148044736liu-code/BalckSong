@@ -131,7 +131,10 @@ export function useWorkspace() {
           "tide-" + params.id + "." + (blob.type.split("/")[1] || "bin");
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-      } else set(await r.json());
+      } else {
+        set(await r.json());
+        setProbe(undefined);
+      }
       return true;
     } catch (err) {
       fail(err instanceof Error ? err.message : "操作失败");

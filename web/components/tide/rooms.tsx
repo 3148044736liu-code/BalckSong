@@ -37,14 +37,20 @@ export function Rooms({
   prepared?: { room: string; title: string };
 }) {
   const { act, busy, data, active, session, probe } = w;
-  const [room, setRoom] = useState(prepared?.room ?? "");
+  const [input, setRoom] = useState(prepared?.room);
+  const room = input ?? data.configured ?? "";
   const [selection, setMode] = useState("");
   const [title, setTitle] = useState(prepared?.title ?? "荣山寮直播");
   const [show, setShow] = useState(false);
   const latest = data.sessions.find((s) => s.ended);
   const code = roomNumber(room);
-  const checked = probe?.room === code ? probe : null;
-  const mode = selection || (checked?.authorized ? "dyhub" : "manual");
+  const bound =
+    probe?.room === code ? probe.authorized : data.configured === code;
+  const valid = Boolean(data.workspace && code && /[1-9]/.test(code));
+  const mode =
+    selection === "dyhub" && !bound
+      ? "manual"
+      : selection || (bound ? "dyhub" : "manual");
   async function open(id: string, historical: boolean) {
     if (await act("read", { view: id })) {
       setShow(historical);
@@ -110,15 +116,15 @@ export function Rooms({
                   检查接入
                 </Button>
               </div>
-              {checked && (
-                <div className="notice">
-                  {checked.authorized
-                    ? "已绑定房间，开始后可查看连接状态和首条弹幕。"
-                    : "房间号格式有效，尚未绑定 DyHub 数据源。可选「窗口识别」，再点「开始记录」。"}{" "}
+              {valid && (
+                <div className="notice" role="status">
+                  {bound
+                    ? "已绑定房间，点击「连接直播间」后等待首条弹幕。"
+                    : "当前工作区尚未绑定 DyHub 数据源。换电脑后请将页面底部的工作区 ID 提供给管理员。"}{" "}
                   <a
                     target="_blank"
                     rel="noreferrer"
-                    href={"https://live.douyin.com/" + checked.room}
+                    href={"https://live.douyin.com/" + code}
                   >
                     打开抖音房间 ↗
                   </a>
@@ -138,13 +144,13 @@ export function Rooms({
                 <select value={mode} onChange={(e) => setMode(e.target.value)}>
                   <option value="manual">窗口识别</option>
                   <option value="demo">模拟验收</option>
-                  <option value="dyhub" disabled={!checked?.authorized}>
-                    DyHub 授权直播流
-                    {checked?.authorized
+                  <option value="dyhub" disabled={!bound}>
+                    DyHub 直播流
+                    {bound
                       ? ""
-                      : checked
-                        ? "（未绑定）"
-                        : "（请先检查接入）"}
+                      : valid
+                        ? "（当前工作区未绑定）"
+                        : "（请输入房间号）"}
                   </option>
                 </select>
               </label>
@@ -153,10 +159,10 @@ export function Rooms({
                   ? "模拟弹幕与在线人数会独立保存。"
                   : mode === "manual"
                     ? "开始记录后，在「实时弹幕」旁点击「识别弹幕」。请在能看到弹幕的电脑上操作。"
-                    : "由服务器接入本场授权数据源，结束记录后自动停止订阅。"}
+                    : "结束记录后，服务器自动停止订阅本场弹幕。"}
               </small>
               <Button
-                disabled={busy || !data.workspace}
+                disabled={busy || !valid}
                 type="submit"
                 trailingIcon={RiArrowRightLine}
               >
