@@ -222,7 +222,7 @@ export default function Home() {
             />
           </div>
           <div hidden={page !== 4}>
-            <Library w={w} />
+            <Library key={w.data.workspace} w={w} />
           </div>
           <div hidden={page !== 0}>
             {page === 0 && (
