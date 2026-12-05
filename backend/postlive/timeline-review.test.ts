@@ -138,6 +138,23 @@ test("uncertain windows, evidence isolation and cross-boundary context", () => {
     p,
   );
   assert.equal(a.status, "unknown");
+  assert.equal(a.interaction, "unknown");
+  assert.match(a.reason, /无法确认/);
+  const result = readChapter(
+    {
+      matches: [{ id: "Q1", kind: "none", speech: [], reason: "无回应" }],
+      overview: "保留可证实的内容。Q1完全无回应。主播漏答。",
+      findings: [{ text: "这条提问未回复。", evidence: ["Q1"] }],
+      recommendations: [],
+    },
+    [{ ...batch[0], incomplete: true }, ...batch.slice(1)],
+    tl,
+    p,
+  );
+  assert.match(result.chapter.overview, /保留可证实的内容。部分提问/);
+  assert.doesNotMatch(result.chapter.overview, /Q1|无回应|漏答/);
+  assert.match(result.chapter.findings[0].text, /无法判断/);
+  assert.equal(result.fallback, 0);
   assert.throws(() =>
     judge(
       { kind: "solved", speech: ["T3"], reason: "越界" },

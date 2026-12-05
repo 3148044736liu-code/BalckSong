@@ -4,7 +4,7 @@ import { evidenceAliases } from "./model.ts";
 // Dedicated to post-live matching, chapter summaries and synthesis.
 // Live speech and knowledge imports continue to use their own transport.
 export const reviewModel = "deepseek-v4-1-flash-economy-261017";
-const promptVersion = "postlive-timeline-v1";
+const promptVersion = "postlive-timeline-v2";
 export async function completeReviewJSON(
   instruction: string,
   input: unknown,
