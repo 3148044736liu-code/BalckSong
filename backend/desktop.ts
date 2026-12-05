@@ -59,7 +59,7 @@ async function manualHint(c: PoolClient, session: string, event: string, reason:
 
 export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) {
   const mode = s.auto_reply_mode ?? (s.auto_replies ? "smart" : "off");
-  if (mode === "off" || s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
+  if ((mode !== "auto" && mode !== "smart") || s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
       p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant" ||
       p.group !== id || p.priority === "P3") return;
   const decision = await automaticDecision(c, s.owner, p.content, mode);
@@ -106,7 +106,7 @@ export async function claim(c: PoolClient, s: any) {
   }
   if (next.mode === "auto") {
     const p = next.payload;
-    const eligible = live.auto_reply_mode !== "off" && !next.answered && !p.ignored && !p.blocked &&
+    const eligible = (live.auto_reply_mode === "auto" || live.auto_reply_mode === "smart") && !next.answered && !p.ignored && !p.blocked &&
       p.group === next.event_id && p.priority !== "P0" && p.priority !== "P3" &&
       p.participantRole !== "host" && p.participantRole !== "assistant" &&
       !(live.auto_reply_mode === "smart" && next.minimum_mode === "auto");

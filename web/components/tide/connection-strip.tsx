@@ -4,6 +4,8 @@ import type { Connection } from "@/lib/workspace";
 import { RiPulseLine } from "@remixicon/react";
 
 const reasons: Record<string, string> = {
+  auto_mode_changed: "本场已切换回复模式，这条回复已从自动发送队列撤下。",
+  evidence_changed: "发送前复核时条件已有变化，请重新核对资料和回复内容。",
   device_offline: "请在采集电脑启动助手，确认它已连接商家后台。",
   device_stale: "采集助手心跳中断，请检查采集电脑的网络。",
   window_closed: "在采集助手点击「登录副播账号」打开直播间窗口。",

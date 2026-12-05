@@ -30,7 +30,7 @@ function clean(value: string) {
 }
 function sensitive(q: string) {
   if (controlOrContact.test(q)) return "涉及联系方式、账号或异常内容，请主播核对。";
-  if (/投诉|差评|难吃|不好吃|太咸|过期了|态度差|售后|退款|退单|退券|退钱|赔偿|没到账|订单|核销失败/.test(q)) return "投诉、退款或订单状态需主播通过平台订单渠道跟进。";
+  if (/投诉|差评|难吃|不好吃|太咸|过期了|态度差|售后|退款|退单|退券|退钱|退货|退订|能退|可以退|怎么退|退吗|赔偿|没到账|订单|核销失败/.test(q)) return "投诉、退款或订单状态需主播通过平台订单渠道跟进。";
   if (/库存|余量|房态|余房|余位|空位|空桌|有房|有位|有货|有座|满房|售罄|卖完|排队|还剩|剩几|还有.{0,5}(?:房|座|桌|位置|货)|能订|订座|订位|预订|预约/.test(q)) return "实时库存、房态、座位或预约情况需门店确认。";
   if (/过敏|孕妇|儿童能吃|安全吗|忌口|能否换|换菜|调辣/.test(q)) return "配料、过敏原或口味能否调整需门店确认。";
   if (/最低|优惠|折扣|满减|券|到手价|实付|免费|免单|赠送|便宜点|保证|一定能/.test(q)) return "优惠、用券条件或实际成交结果需人工确认。";
@@ -75,7 +75,7 @@ const fields = {
   people: /^(?:适合|标注|是|供)?(?:几|多少)(?:位|个?人)(?:吃|用餐|餐|份)?$/,
   flavor: /^(?:是)?(?:什么口味|什么味道|口味(?:是什么|怎么样)?|味道怎么样)$/,
   name: /^(?:是什么|叫什么|是哪(?:个|款)套餐)$/,
-  detail: /^(?:都?(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:都)?(?:有|包括|包含)哪些(?:菜品?|内容)?|(?:里|里面)?(?:都)?有(?:什么|啥)(?:菜|内容)?|套餐内容|菜品明细|内容|介绍(?:一下|下)?|详情)$/,
+  detail: /^(?:(?:都)?(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:都)?(?:有|包括|包含)哪些(?:菜品?|内容)?|(?:里|里面)?(?:都)?有(?:什么|啥)(?:菜|内容)?|套餐内容|菜品明细|内容|介绍(?:一下|下)?|详情)$/,
 };
 type Field = keyof typeof fields;
 const fieldNames: Record<Field,string> = {price:"标价",people:"适用人数",flavor:"口味",name:"名称",detail:"套餐内容"};
@@ -105,7 +105,7 @@ function productField(row: RecordRow, field: Field, exact: boolean): Decision {
   if (field === "people" && Array.isArray(people) && people.length >= 1 && people.length <= 2 &&
       people.every((n,i) => Number.isInteger(n) && n > 0 && n <= 100 && (!i || n >= people[0])))
     return recordFact(row, label + "标注为" + people.join("–") + "人餐。", min, "适用人数");
-  if (field === "flavor" && row.spec?.flavor?.trim())
+  if (field === "flavor" && typeof row.spec?.flavor === "string" && row.spec.flavor.trim())
     return recordFact(row, label + "的口味是" + row.spec.flavor.trim() + "。", min, "口味");
   if (field === "name" && title(row))
     return recordFact(row, (row.spec?.link ? row.spec.link + "号是" : "资料名称：") + title(row) + "。", min, "名称");
@@ -118,19 +118,25 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
     const field = fieldOf(q);
     if (field) return {decision:productField(inherited, field, false), row:inherited};
   }
-  const intro = q.match(/^(?:能|可以)?(?:介绍|说说)(?:一下|下)?(.+?)(?:吗)?$/u);
+  const intro = q.match(/^(?:能|可以)?(?:给我)?(?:介绍|说说)(?:一下|下)?(.+?)(?:吗)?$/u);
   const target = (intro ? intro[1] : q).replace(/^(?:你们(?:家|店)?|店里|这家店)的?/u, "");
   const numbered = target.match(/^(?:第)?(\d{1,3}|[一二两三四五六七八九十]{1,3})号(?:链接)?(?:套餐|商品)?(?:的)?(.*)$/u);
   let matches: RecordRow[] = [], field: Field | undefined;
   let exact = !!numbered;
   if (numbered) {
     matches = products.filter(row => row.spec?.link === linkNumber(numbered[1]));
-    field = intro && !numbered[2] ? "detail" : fieldOf(numbered[2]);
+    let tail = numbered[2].replace(/^[|｜：:]/u, "");
+    if (matches.length === 1) {
+      const name = clean(title(matches[0]));
+      if (name && tail.startsWith(name)) tail = tail.slice(name.length).replace(/^的/u, "");
+    }
+    field = intro && !tail ? "detail" : fieldOf(tail);
     if (!field) return {decision:manual("请确认想问该链接的标价、人数、口味还是套餐内容。")};
   } else {
     for (const row of products) {
       const names = [row.name, title(row), ...(Array.isArray(row.spec?.aliases) ? row.spec.aliases : [])];
       for (const name of names) {
+        if (typeof name !== "string") continue;
         const key = clean(name);
         if (!key || !target.startsWith(key)) continue;
         const tail = target.slice(key.length).replace(/^(?:这款|这个)?(?:套餐)?的?/u,"");
@@ -149,14 +155,15 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
         const count = linkNumber(serving[1]);
         field = intro && !serving[2] ? "detail" : fieldOf(serving[2]);
         if (!field) return;
-        matches = products.filter(row => row.category === "套餐" && row.spec?.people?.length &&
+        matches = products.filter(row => row.category === "套餐" && !row.spec?.provisional &&
+          Array.isArray(row.spec?.people) && row.spec.people.length > 0 &&
           count >= row.spec.people[0] && count <= row.spec.people.at(-1)!);
       } else {
-      const generic = target.match(/^(套餐|商品)(?:的)?(.*)$/u);
-      if (!generic) return;
-      field = intro && !generic[2] ? "detail" : fieldOf(generic[2]);
-      if (!field) return;
-      matches = products.filter(row => row.category === generic[1]);
+        const generic = target.match(/^(套餐|商品)(?:的)?(.*)$/u);
+        if (!generic) return;
+        field = intro && !generic[2] ? "detail" : fieldOf(generic[2]);
+        if (!field) return;
+        matches = products.filter(row => row.category === generic[1] && !row.spec?.provisional);
       }
     }
   }
@@ -181,7 +188,7 @@ function reviewSubject(q: string) {
 
 const categories = ["营业时间","门店地址","门店信息","常见问题","停车交通","使用规则","环境","套餐","商品"];
 export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now()): Promise<Decision> {
-  if (mode === "off") return manual("本场已关闭自动发送，可由主播手动回复。");
+  if (mode !== "auto" && mode !== "smart") return manual("本场已关闭自动发送，可由主播手动回复。");
   if (typeof question !== "string" || !question.trim() || question.length > 300) return manual("请主播确认具体问题。");
   const q = clean(question), risk = sensitive(question.normalize("NFKC"));
   if (risk) return manual(risk);
@@ -196,6 +203,8 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
   let weather: ReturnType<typeof forecast> | undefined;
 
   async function one(part: string): Promise<Decision | undefined> {
+    const priorProduct = subject;
+    subject = undefined;
     const qualified = part.match(/^(今天|明天|后天|周末|(?:周|星期)[一二三四五六日天])(?:的)?(.+)$/u);
     const day = qualified && factCategory(qualified[2]) === "营业时间" ? qualified[1] : "";
     const cat = day ? "营业时间" : factCategory(part);
@@ -226,6 +235,9 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
     }
     if (weatherQuestion.test(part)) {
       if (!settings.common_enabled) return manual("本场公共资料已关闭，请人工确认天气。");
+      const dates = part.match(/今天|明天|后天|今晚|明早|明晚|(?:周|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]/gu) ?? [];
+      const slots = part.match(/今晚|明早|明晚|现在|这会儿|早上|上午|中午|下午|傍晚|晚上/gu) ?? [];
+      if (dates.length > 1 || slots.length > 1) return manual("请确认要查询的一个日期和时段。");
       const result = conditions(part, await (weather ??= forecast()), now);
       if (result.status !== "可直接答" || !result.reference || /暂时没查到/.test(result.text) ||
           (/风速/.test(part) && !result.text.includes("风速")) ||
@@ -251,10 +263,10 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
         return manual("套餐名称有歧义或包含待核内容，请确认套餐清单。");
       return {fact:{text:"已核实的套餐：" + names.join("、") + "。",id:null,proof:hash(menus.map(r=>[r.id,r.version])),minimum:"auto"}};
     }
-    const product = productQuery(part, products, subject);
+    const product = productQuery(part, products, priorProduct);
     if (product) { if (product.row) subject=product.row; return product.decision; }
     const name = /^(?:门店|店里|你们店)(?:怎么停车|停车场在哪[里儿]?)$/.test(part) ? "门店停车" : part;
-    const faq = rows.filter(row => !products.includes(row) && clean(row.name) === name);
+    const faq = rows.filter(row => row.category !== "套餐" && row.category !== "商品" && clean(row.name) === name);
     if (faq.length === 1 && faq[0].detail.trim())
       return recordFact(faq[0],faq[0].detail.trim(),"auto",faq[0].name);
     if (faq.length > 1) return manual("同名知识条目有多条，请确认适用资料。");
@@ -264,19 +276,24 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
   if (!decision?.fact) {
     // Try the complete question first so conjunctions in a verified product title stay intact.
     const parts = q.split(/(?:[,，、;；?？]\s*(?:还有|另外|以及|顺便问一下|和)?|以及|并且|还有|和)/u).map(clean);
-    if (parts.length === 2 && parts.every(Boolean)) {
-      if (mode === "smart") return manual("请主播分别核对" + parts.map(reviewSubject).join("和") + "后回复。");
+    if (parts.length > 1 && parts.every(Boolean)) {
+      if (mode === "smart") return manual("请主播分别核对" + [...new Set(parts.map(reviewSubject))].join("和") + "后回复。");
       subject = undefined;
-      const first = await one(parts[0]);
-      const second = await one(parts[1]);
-      if (!first?.fact || !second?.fact)
-        return manual((!first?.fact ? first?.reason : second?.reason) ??
-          "还需确认" + reviewSubject(!first?.fact ? parts[0] : parts[1]) + "，请核对整条问题后回复。");
-      const a = first.fact, b = second.fact;
-      const join = (left: string, right: string) => left + (/[。！？，；]$/.test(left) ? "" : "；") + right;
-      const full = join(a.text, b.text);
-      const text = [...full].length <= 80 ? full : join(a.compact ?? a.text, b.compact ?? b.text);
-      decision = {fact:{text,id:a.id === b.id ? a.id : null,proof:hash([a.proof,b.proof]),minimum:"auto"}};
+      const facts: Fact[] = [];
+      for (const part of parts) {
+        const answer = await one(part);
+        if (!answer?.fact) return manual(answer?.reason ??
+          "还需确认" + reviewSubject(part) + "，请核对整条问题后回复。");
+        if (!facts.some(f => f.proof === answer.fact.proof)) facts.push(answer.fact);
+      }
+      const join = (lines: string[]) => lines.reduce((left, right) =>
+        left + (/[。！？，；]$/.test(left) ? "" : "；") + right);
+      const full = join(facts.map(f => f.text));
+      const text = [...full].length <= 80 ? full : join(facts.map(f => f.compact ?? f.text));
+      decision = {fact:{
+        text, id: facts.every(f => f.id === facts[0].id) ? facts[0].id : null,
+        proof: hash(facts.map(f => f.proof)), minimum: "auto",
+      }};
     }
   }
   if (!decision?.fact) return decision ?? manual("还需确认" + reviewSubject(q) + "，资料未能唯一对应。");

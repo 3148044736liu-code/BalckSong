@@ -49,6 +49,13 @@ paths:
             schema:
               type: object
               required: [action]
+              allOf:
+                - if: {properties: {action: {const: setAutoReplies}}}
+                  then:
+                    required: [session, request]
+                    anyOf:
+                      - {required: [autoReplyMode]}
+                      - {required: [enabled]}
               properties:
                 action: {enum: [open, read, desktopLogin, connectionStatus, participantSettings, saveParticipantSettings, participantRoles, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, switchRoom, note, speech, step, answer, stage, end]}
                 code: {type: string, pattern: '^(?:[a-f0-9]{24}|[a-f0-9]{48})$', description: desktopLogin 使用 48 位小写十六进制字符串。兼容接口 joinWorkspace 使用 24 位。两种凭据均五分钟内限用一次}
@@ -56,7 +63,8 @@ paths:
                 assistantNickname: {type: string, maxLength: 64, description: 副播公屏显示昵称，空串关闭回退}
                 eventIds: {type: array, minItems: 1, maxItems: 500, items: {type: string, minLength: 1, maxLength: 160}, description: participantRoles 所查场次的事件标识}
                 confirmSwitch: {type: boolean, description: switchRoom 须确认归档当前 session 并提供 workspace、mode dyhub、room 和 title}
-                enabled: {type: boolean, description: setAutoReplies 在本场启用自动回答}
+                autoReplyMode: {type: string, enum: ['off', smart, auto], description: setAutoReplies 设置本场公屏回复模式；两个字段同时提供时以此字段为准}
+                enabled: {type: boolean, deprecated: true, description: 旧 setAutoReplies 字段；true 映射 smart，false 映射 off}
                 text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
                 workspace: {type: string, format: uuid, description: 知识库及房间切换动作校验当前工作区}
                 target: {enum: [service, village, merchant]}
@@ -132,7 +140,27 @@ paths:
               schema:
                 oneOf:
                   - {type: object, required: [id, target, state], description: 整理任务及可选 sections 和 usage}
-                  - {type: object, required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion], description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失。弹幕事件含 delivery、delivery_mode 和可空 delivery_reason，公屏发送状态详见 docs/DESKTOP_REPLIES.md'}
+                  - type: object
+                    required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion]
+                    description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失。弹幕事件含 delivery、delivery_mode 和可空 delivery_reason，公屏发送状态详见 docs/DESKTOP_REPLIES.md'
+                    properties:
+                      sessions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            autoReplyMode: {type: string, enum: ['off', smart, auto], default: 'off', description: 所有有权窗口共享的本场模式}
+                            auto_replies: {type: boolean, description: 兼容旧客户端；smart 和 auto 均为 true}
+                      events:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            payload:
+                              type: object
+                              properties:
+                                autoReplyHint: {type: string, description: 本条自动判定转人工时的具体核实事项，仅展示给主播}
+                            delivery_reason: {type: [string, 'null'], description: 降档撤队为 auto_mode_changed，派发前重验失败可为 evidence_changed}
                   - type: object
                     required: [access, singleStore, workspace, items, sessions, events]
                     properties:

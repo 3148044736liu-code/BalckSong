@@ -46,6 +46,8 @@ test("three reply modes on an isolated PostgreSQL", {
     assert.deepEqual(await modeRow(foreign),{auto_reply_mode:"off",auto_replies:false});
     await set("auto"); await pool.query(migration);
     assert.deepEqual(await modeRow(),{auto_reply_mode:"auto",auto_replies:true});
+    await pool.query("UPDATE sessions SET auto_replies=true WHERE id=$1",[session]);
+    assert.equal((await modeRow()).auto_reply_mode,"smart");
     await pool.query("UPDATE sessions SET auto_replies=false WHERE id=$1",[session]);
     assert.equal((await modeRow()).auto_reply_mode,"off");
     await pool.query("UPDATE sessions SET auto_replies=true WHERE id=$1",[session]);
@@ -80,7 +82,7 @@ test("three reply modes on an isolated PostgreSQL", {
   }
   const check = (q:string, mode:AutoReplyMode="auto") => tx(c=>automaticDecision(c,owner,q,mode,noon));
   await t.test("off, smart and auto differ on the same single and compound questions", async () => {
-    for (const q of ["几点开门","请问你们店在哪里","3号多少钱","3号适合几个人","无编号素食餐多少钱","荣山寮村在哪"]) {
+    for (const q of ["几点开门","请问你们店在哪里","3号多少钱","3号适合几个人","3号梨汤双人餐多少钱","无编号素食餐多少钱","荣山寮村在哪"]) {
       assert.equal((await check(q,"off")).fact,null,q);
       for (const mode of ["smart","auto"] as const) assert.ok((await check(q,mode)).fact,q);
     }
@@ -89,6 +91,8 @@ test("three reply modes on an isolated PostgreSQL", {
       assert.ok((await check(q)).fact,q);
     }
     assert.match((await check("3号多少钱，适合几个人")).fact!.text,/38元.*2人餐/);
+    assert.match((await check("3号多少钱，适合几个人，还有什么口味")).fact!.text,/38元.*2人餐.*清甜/);
+    assert.equal((await check("3号不相符的商品多少钱")).fact,null);
     assert.match((await check("门店地址和营业时间")).fact!.text,/测试村12号.*10:00.*20:00/);
     assert.match((await check("无编号素食餐多少钱")).fact!.text,/无编号素食餐标价28.5元/);
     assert.doesNotMatch((await check("套餐有哪些")).fact!.text,/待核|过期|模拟分区|草稿/);
@@ -110,6 +114,24 @@ test("three reply modes on an isolated PostgreSQL", {
     for (const q of ["门店地址","3号多少钱","介绍一下荣山寮","今天几点日落"]) assert.equal((await check(q)).fact,null,q);
     await pool.query("UPDATE spaces SET merchant_enabled=true,common_enabled=true WHERE id=$1",[owner]);
   });
+  await t.test("compound replies keep schedule qualifications within 80 characters; one verified menu can be described",async () => {
+    const original = (await pool.query("SELECT id,name,detail FROM knowledge WHERE owner=$1 AND name IN ('营业时间','门店地址')",[owner])).rows;
+    const street = "海南省示例市示例区南湾镇测试村海景路十二号";
+    const times = "周一至周日午市10:00–14:00，晚市17:00–20:00。下午三点两市之间休息，晚餐五点开放。";
+    await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='营业时间'",[owner,times]);
+    await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='门店地址'",[owner,street+"，导航搜索“专属模拟餐厅海景路分店”。"]);
+    const both=(await check("门店地址和营业时间")).fact!.text;
+    assert.ok([...both].length<=80);
+    assert.ok(both.includes(street) && both.includes(times));
+    await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='门店地址'",[owner,"模拟街道".repeat(17)+"号"]);
+    assert.match((await check("门店地址和营业时间")).reason!,/长度/);
+    for (const row of original) await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,row.detail]);
+    assert.equal((await check("介绍一下套餐")).fact,null);
+    await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[pear]);
+    assert.match((await check("介绍一下套餐")).fact!.text,/无编号素食餐.*时蔬/);
+    assert.equal((await check("介绍一下套餐","smart")).fact,null);
+    await pool.query("UPDATE knowledge SET deleted=false WHERE id=$1",[pear]);
+  });
   await t.test("fresh location-specific weather, missing observations, stale files and village answers",async () => {
     await weather(noon);
     assert.match((await check("今天天气怎么样")).fact!.text,/荣山寮/);
@@ -117,6 +139,8 @@ test("three reply modes on an isolated PostgreSQL", {
     assert.match((await check("今天几点日落")).fact!.text,/18:16/);
     assert.equal((await check("今天天气怎么样","smart")).fact,null);
     assert.equal((await check("北京今天几度")).fact,null);
+    assert.equal((await check("今天明天天气怎么样")).fact,null);
+    assert.equal((await check("今天上午下午几度")).fact,null);
     await weather(noon-10800001); assert.match((await check("今天几度")).reason!,/预报/);
     await weather(noon,"18:16","UTC"); assert.equal((await check("今天几点日落")).fact,null);
     await writeFile(process.env.TIDE_FORECAST!,"{}"); assert.equal((await check("今天几度")).fact,null);
@@ -196,6 +220,20 @@ test("three reply modes on an isolated PostgreSQL", {
     const staff=await enqueue("几点开门");
     await pool.query("UPDATE events SET payload=payload||'{\"participantRole\":\"host\"}' WHERE session_id=$1 AND event_id=$2",[session,staff]);
     assert.equal(await next(),null); assert.equal((await job(staff)).status,"cancelled");
+    await reset();
+  });
+  await t.test("dispatch waiting on a concurrent downgrade observes the committed lower mode",async () => {
+    await set("auto");
+    const id=await enqueue("3号多少钱，适合几个人");
+    const c=await pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("UPDATE sessions SET auto_reply_mode='smart' WHERE id=$1",[session]);
+      const attempt=next();
+      await c.query("COMMIT");
+      assert.equal(await attempt,null);
+    } finally { c.release(); }
+    assert.equal((await job(id)).failure_reason,"auto_mode_changed");
     await reset();
   });
   await t.test("old evidence jobs, deduplication, an 8-second cooldown, expiry and scope checks",async () => {

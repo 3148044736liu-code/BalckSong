@@ -4,6 +4,7 @@ cd -- "$(dirname -- "$0")/.."
 case "${1:-modes}" in
   modes) database=tide_reply_modes_test; suite=tests/reply-modes.test.ts ;;
   voice) database=tide_voice_test; suite=tests/live-voice-queue.test.ts ;;
+  desktop) database=tide_desktop_modes_test; suite=desktop.integration.test.mjs ;;
   *) exit 2 ;;
 esac
 pgbin=$(pg_config --bindir)
@@ -32,6 +33,16 @@ if [[ "$pguser" != tide_copilot ]]; then "${psql[@]}" -d "$database" -c 'CREATE 
 for migration in schema.sql agent.sql desktop-replies.sql participants.sql next_plans.sql postlive/schema.sql postlive/live-asr.sql; do
   "${psql[@]}" -d "$database" -f "$migration"
 done
-if [[ "$database" == tide_voice_test ]]; then "${psql[@]}" -d "$database" -f reply-modes.sql; fi
+if [[ "$database" != tide_reply_modes_test ]]; then "${psql[@]}" -d "$database" -f reply-modes.sql; fi
+if [[ "$database" == tide_desktop_modes_test ]]; then
+  env -i PATH="$PATH" TZ=Asia/Shanghai TMPDIR="$scratch" TIDE_DB="$database" TIDE_VOICE_TEST_SOCKET="$scratch" TIDE_FORECAST="$scratch/no-forecast" \
+    node --input-type=module - <<'JS'
+import { userInfo } from "node:os";
+import { db } from "./workspace.ts";
+Object.assign(db.options,{ host:process.env.TIDE_VOICE_TEST_SOCKET, port:15414, user:userInfo().username });
+await import("./desktop.integration.test.mjs");
+JS
+  exit
+fi
 env -i PATH="$PATH" TZ=Asia/Shanghai TIDE_DB="$database" TIDE_VOICE_TEST_SOCKET="$scratch" TIDE_FORECAST="$scratch/forecast.json" \
   TIDE_HUB_SOCKET="$scratch/no-collector" node --test "$suite"

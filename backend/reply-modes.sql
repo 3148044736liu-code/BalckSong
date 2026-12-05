@@ -17,7 +17,7 @@ CREATE OR REPLACE FUNCTION tide_sync_auto_reply_mode() RETURNS trigger LANGUAGE 
 BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.auto_reply_mode='off' AND NEW.auto_replies THEN NEW.auto_reply_mode:='smart'; END IF;
-  ELSIF NEW.auto_reply_mode=OLD.auto_reply_mode AND NEW.auto_replies<>OLD.auto_replies THEN
+  ELSIF TG_ARGV[0]='legacy' AND NEW.auto_reply_mode=OLD.auto_reply_mode THEN
     NEW.auto_reply_mode:=CASE WHEN NEW.auto_replies THEN 'smart' ELSE 'off' END;
   END IF;
   NEW.auto_replies:=NEW.auto_reply_mode<>'off';
@@ -30,7 +30,10 @@ BEGIN
 END;
 $$;
 CREATE OR REPLACE TRIGGER tide_sync_auto_reply_mode
-  BEFORE INSERT OR UPDATE OF auto_replies,auto_reply_mode ON sessions
-  FOR EACH ROW EXECUTE FUNCTION tide_sync_auto_reply_mode();
+  BEFORE INSERT OR UPDATE OF auto_reply_mode ON sessions
+  FOR EACH ROW EXECUTE FUNCTION tide_sync_auto_reply_mode('mode');
+CREATE OR REPLACE TRIGGER tide_sync_legacy_auto_replies
+  BEFORE UPDATE OF auto_replies ON sessions
+  FOR EACH ROW EXECUTE FUNCTION tide_sync_auto_reply_mode('legacy');
 
 COMMIT;
