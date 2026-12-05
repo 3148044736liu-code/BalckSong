@@ -393,13 +393,24 @@ export function Live({
                 e.preventDefault();
                 const form = e.currentTarget;
                 const content = new FormData(form).get("content");
-                if (await w.act("note", { content })) {
-                  form.reset();
+                if (
+                  await w.act("note", {
+                    content,
+                    person: new FormData(form).get("person"),
+                  })
+                ) {
+                  (
+                    form.elements.namedItem("content") as HTMLInputElement
+                  ).value = "";
                   filterBy("全部");
                   choose(Math.min(w.messages.length, 499));
                 }
               }}
             >
+              <select name="person" aria-label="模拟观众">
+                <option value="A">观众 A</option>
+                <option value="B">观众 B</option>
+              </select>
               <input
                 name="content"
                 className="search min-w-0 flex-1"
@@ -479,6 +490,21 @@ export function Live({
                     <em data-kind={question[2]}>{question[2]}</em>
                   </div>
                   <p>{question[1]}</p>
+                  {record?.context?.previous ? (
+                    <small>
+                      同场追问 · {record.contextNote || "已关联上文"}
+                    </small>
+                  ) : (
+                    session?.mode === "dyhub" &&
+                    record?.hasViewer === false && (
+                      <small>
+                        仅收到昵称 ·{" "}
+                        {record.context?.hint
+                          ? "人数待确认"
+                          : "使用追问版可关联上文"}
+                      </small>
+                    )
+                  )}
                 </div>
                 <blockquote
                   aria-live="polite"
@@ -521,14 +547,22 @@ export function Live({
                         <p>待确认 · {record.missing.join("、")}</p>
                       )}
                       {record.followup && <p>追问 · {record.followup}</p>}
-                      {record.context?.previous && (
-                        <p>
-                          同一观众上文 ·{" "}
-                          {w.messages.find(
-                            (e) => e.event_id === record.context?.previous,
-                          )?.payload.content ?? "已超出当前窗口"}
-                        </p>
-                      )}
+                      {(
+                        record.context?.trail ??
+                        (record.context?.previous
+                          ? [record.context.previous]
+                          : [])
+                      ).map((id) => {
+                        const turn = w.messages.find((e) => e.event_id === id);
+                        return (
+                          <p key={id}>
+                            同一观众 ·{" "}
+                            {turn
+                              ? time(turn.occurred) + " " + turn.payload.content
+                              : "上文已超出显示窗口"}
+                          </p>
+                        );
+                      })}
                       {record.group &&
                         (record.count ?? 0) > 1 &&
                         w.messages.map(

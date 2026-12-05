@@ -1,3 +1,4 @@
+import { dialogue, needs } from "./dialogue.ts";
 import {
   analyze,
   revision,
@@ -101,22 +102,51 @@ async function chat(
  WHERE session_id=$1 AND received>=now()-interval '120 seconds' ORDER BY seq DESC LIMIT 250`,
     [s.id],
   );
-  const previous = viewer
-    ? recent.find(
-        (r) =>
-          r.kind === "chat" &&
-          r.payload.viewer === viewer &&
-          r.payload.topic &&
-          r.payload.version === k.version,
-      )
-    : undefined;
+  // Session writes are serialized by the existing FOR UPDATE lock. Look up
+  // this viewer independently of the room-wide window used for grouping.
+  const turns = viewer
+    ? (
+        await c.query(
+          `SELECT event_id,payload FROM events WHERE session_id=$1 AND kind='chat'
+      AND payload->>'viewer'=$2 AND received>=now()-interval '10 minutes'
+      AND occurred<=$3 AND NOT coalesce((payload->>'ignored')::boolean,false)
+      AND coalesce(payload->>'intent','')<>'互动'
+      ORDER BY seq DESC LIMIT 6`,
+          [s.id, viewer, event.timestamp],
+        )
+      ).rows
+    : [];
   const context: Context = {
-    topic: previous?.payload.topic,
-    previous: previous?.event_id,
+    ...dialogue(
+      content,
+      turns,
+      k.options.merchant ? k.items.filter((r) => r.valid) : [],
+    ),
     stage: recent.find((r) => r.kind === "stage")?.payload.stage ?? s.stage,
     online: recent.find((r) => r.kind === "room")?.payload.online,
     speech: recent.find((r) => r.kind === "speech")?.event_id,
   };
+  // A display name alone never authorizes personal memory or product lookup.
+  if (
+    !viewer &&
+    s.mode === "dyhub" &&
+    nickname !== "观众" &&
+    !/[*＊]/.test(nickname) &&
+    needs(content).hearty &&
+    !needs(content).sizes.length
+  ) {
+    const hints = recent
+      .filter(
+        (r) =>
+          r.kind === "chat" &&
+          !r.payload.viewer &&
+          r.payload.nickname === nickname &&
+          !r.payload.ignored &&
+          !r.payload.blocked,
+      )
+      .flatMap((r) => needs(r.payload.content).sizes);
+    if (hints.length && new Set(hints).size === 1) context.hint = hints[0];
+  }
   const answer = suggestion(k, content, context);
   const same = recent.find(
     (r) =>
@@ -602,7 +632,19 @@ async function mutate(
           id: request,
           type: "chat",
           user: {
-            nickname: fromWindow ? "窗口识别" : "观众",
+            nickname: fromWindow
+              ? "窗口识别"
+              : s.mode === "demo"
+                ? b.person === "B"
+                  ? "模拟观众 B"
+                  : "模拟观众 A"
+                : "观众",
+            id:
+              s.mode === "demo"
+                ? b.person === "B"
+                  ? "9002"
+                  : "9001"
+                : undefined,
           },
           data: { content },
         });
@@ -713,6 +755,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       ? new Set(rows.map((r) => r.payload.viewer)).size
       : null;
     for (const row of rows) {
+      row.payload.hasViewer = !!row.payload.viewer;
       delete row.payload.viewer;
       row.payload.count = rows.length;
       row.payload.people = people;
