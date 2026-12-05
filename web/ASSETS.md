@@ -62,3 +62,5 @@ components/tide/screen-reader.tsx 统一管理用户选窗、框选、中文 OCR
 商家知识库使用 BoardUI Button 与 SegmentedControl 切换资料库和口播单位，复用 Remix Icon、主题变量及原生 dialog。业务组件在 components/tide/library*.tsx，专用样式在 styles/library.css，无新增第三方素材。
 
 - AI 回复建议卡的鱼多多使用 public/brand/yuduoduo-perch-rest.png 和 yuduoduo-perch-alert.png，均为 340 × 285 透明 PNG。ImageGen 依据产品方提供的鱼多多角色图生成同一姿态的两帧。两帧共用手鳍落点；任一未回答且未忽略的负面反馈会触发提醒。动效及减少动态效果适配见 styles/brand.css，图标按钮复用 BoardUI Button 与 Remix ZoomInLine / ZoomOutLine。
+
+房间同步使用现有 BoardUI Button 和 @remixicon/react 的 RiRefreshLine、RiCheckboxCircleLine，无新增外部资源。

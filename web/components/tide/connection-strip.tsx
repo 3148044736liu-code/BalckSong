@@ -108,6 +108,8 @@ export function ConnectionStrip({
         detail: reasonText("device_stale"),
       };
   }
+  if (device?.connected && device.version==="1.4.0" && device.synced===false)
+    capture={tone:"warn",state:"正在同步房间",detail:"正在等待采集助手确认本场房间号。"};
   let sender: Light = device?.sender
     ? {
         tone: "good",
@@ -146,13 +148,13 @@ export function ConnectionStrip({
         <Indicator name="本机麦克风" light={mic} />
         <Indicator name="语音识别" light={asr} />
       </div>
-      {device?.connected && !device.version && (
+      {device?.connected && device.version!=="1.4.0" && (
         <a
           className="room-upgrade"
-          href={appPath("/TideCapture-1.3.0-win-x64.zip")}
+          href={appPath("/TideCapture-1.4.0-win-x64.zip")}
           download
         >
-          升级采集助手
+          升级助手 1.4 并自动同步房间
         </a>
       )}
     </section>

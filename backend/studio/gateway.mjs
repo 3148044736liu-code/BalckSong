@@ -4,6 +4,10 @@ import { WebSocket, WebSocketServer } from "ws";
 
 // This gateway is local to systemd. The web application owns session authorization.
 export async function serve(listener, rooms, collector, bus) {
+  // Only the authenticated workspace service can reach this private Unix socket.
+  // Keep the pairing and desktop-login authority stable across target changes.
+  let selected;
+  const accepts=(room)=>selected ? room===selected : rooms.has(room);
   const clients = new Map();
   const active = new Map();
   const jobs = new Map();
@@ -42,6 +46,14 @@ export async function serve(listener, rooms, collector, bus) {
       );
       return;
     }
+    const move=req.url?.match(/^\/sync-room\/(\d{1,24})\/(\d{1,24})$/);
+    if(req.method==="POST" && move && rooms.size===1 && rooms.has(move[1]) &&
+       collector.selectTarget && !req.headers.origin && /[1-9]/.test(move[2])){
+      if([...active.keys()].some(id=>id!==move[2]) || !collector.selectTarget(move[2]))
+        return res.writeHead(409).end();
+      selected=move[2];
+      return res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({ok:true}));
+    }
     const loginRoom = req.url?.match(/^\/desktop-login\/(\d{1,24})$/)?.[1];
     if (req.method === "POST" && rooms.has(loginRoom) && collector.redeem) {
       try {
@@ -58,7 +70,7 @@ export async function serve(listener, rooms, collector, bus) {
       }
     }
     const dest = req.url?.match(/^\/reply\/(\d{1,24})$/)?.[1];
-    if (req.method === "POST" && rooms.has(dest) && collector.reply) {
+    if (req.method === "POST" && accepts(dest) && collector.reply) {
       try {
         let body = "";
         for await (const chunk of req) {
@@ -82,7 +94,7 @@ export async function serve(listener, rooms, collector, bus) {
         .end(JSON.stringify(collector.issue()));
     }
     const room = req.url?.match(/^\/api\/rooms\/(\d{1,24})\/disconnect$/)?.[1];
-    if (req.method !== "POST" || !rooms.has(room))
+    if (req.method !== "POST" || !accepts(room))
       return res.writeHead(404).end();
     try {
       await release(room);
@@ -108,7 +120,7 @@ export async function serve(listener, rooms, collector, bus) {
       "roomId",
     );
     ws.on("error", () => ws.terminate());
-    if (!rooms.has(roomId) || req.headers.origin) return ws.close(1008);
+    if (!accepts(roomId) || req.headers.origin) return ws.close(1008);
     const control = (type, room) =>
       send(ws, { type, roomId, room, ts: Date.now() });
     let entry = active.get(roomId);
