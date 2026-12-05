@@ -57,7 +57,7 @@
           "get":
             {
               "summary": "录音、块清单、版本与工作区模型能力",
-              "description": "capabilities.model 为 true 时可主动提交豆包复盘。modelReason 为未开通原因，已开通时为 null。",
+              "description": "capabilities.model 为 true 时可主动提交 DeepSeek 复盘。modelReason 为未开通原因，已开通时为 null。",
               "parameters":
                 [
                   {
@@ -1018,7 +1018,7 @@
                       "enum": ["collector_arrival", "platform"],
                       "default": "collector_arrival",
                     },
-                  "model": { "type": "boolean", "default": false, "description": "true 表示主动使用项目豆包账号生成复盘。服务未开启或工作区未授权时返回 403 MODEL_DISABLED。false 仅转写与规则整理。" },
+                  "model": { "type": "boolean", "default": false, "description": "true 表示主动使用项目方舟账号生成复盘。服务未开启或工作区未授权时返回 403 MODEL_DISABLED。false 仅转写与规则整理。" },
                 },
             },
           "Chunk":

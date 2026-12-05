@@ -23,12 +23,27 @@ type Job = {
   phase: string;
   config?: { model?: boolean };
   error?: string;
-  progress: Record<string, number>;
+  progress: {
+    processedMs?: number;
+    questions?: number;
+    modelCalls?: number;
+    chapters?: number;
+    totalChapters?: number;
+    modelName?: string;
+    usage?: { model?: string }[];
+  };
   result?: Report;
   stale?: boolean;
 };
 type Finding = { text: string; evidence: string[]; focus?: string };
+function reviewProvider(job: Job) {
+  const name = job.result?.usage?.[0]?.model ?? job.progress?.usage?.[0]?.model ?? job.progress?.modelName;
+  if (name?.startsWith("deepseek-")) return "DeepSeek";
+  if (name?.startsWith("doubao-")) return "豆包";
+  return "AI";
+}
 type Report = {
+  usage?: { model?: string }[];
   needsRefresh?: boolean;
   simulated: boolean;
   missing: string[];
@@ -353,13 +368,13 @@ export function PostliveReview({
           disabled={blocked || !info?.capabilities.model}
           onClick={() => void startAnalysis(true)}
         >
-          用豆包生成 AI 复盘
+          用 DeepSeek 生成 AI 复盘
         </Button>
       </div>
       <small className="post-note">
         {info?.capabilities.model
-          ? "AI 复盘会将本场转写、提问和流量统计交给豆包分析，按项目账号计费。已有文字稿会自动复用。"
-          : (info?.capabilities.modelReason ??
+          ? "AI 复盘会将本场转写、提问和流量统计交给 DeepSeek 分析，按项目账号计费。已有文字稿会自动复用。"
+          : (info?.capabilities.modelReason?.replace("豆包复盘", "AI 复盘") ??
             "正在检查本工作区的 AI 复盘权限…")}
       </small>
       {!info?.recordings.length && (
@@ -416,7 +431,7 @@ export function PostliveReview({
                 {new Date(
                   (j as Job & { created_at: string }).created_at,
                 ).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}{" "}
-                · {j.config?.model ? "豆包任务" : "规则复盘"} ·{" "}
+                · {j.config?.model ? reviewProvider(j) + " 任务" : "规则复盘"} ·{" "}
                 {statusLabels[j.state] ?? j.state}
               </option>
             ))}
@@ -439,9 +454,9 @@ export function PostliveReview({
               ? " · " + job.progress.questions + " 个问题"
               : ""}
           </span>
-          {job.config?.model && job.progress.modelCalls > 0 && (
+          {job.config?.model && (job.progress.modelCalls ?? 0) > 0 && (
             <span>
-              豆包已请求 {job.progress.modelCalls} 次
+              {reviewProvider(job)} 已请求 {job.progress.modelCalls} 次
               {job.progress.totalChapters
                 ? " · 已分析 " +
                   job.progress.chapters +
@@ -597,7 +612,7 @@ export function PostliveReview({
               <div className="post-overview">
                 <small>
                   {summary.mode === "model"
-                    ? "豆包 AI 复盘 · 请结合原文核对"
+                    ? (job ? reviewProvider(job) : "AI") + " 复盘 · 请结合原文核对"
                     : "规则复盘与原文摘录"}
                 </small>
                 <h3>

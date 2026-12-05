@@ -25,8 +25,8 @@ function modelAccess(owner: string) {
     modelReason: allowed
       ? null
       : enabled
-        ? "请用已开通实时副播的工作区生成豆包复盘"
-        : "本服务尚未启用豆包复盘",
+        ? "请用已开通实时副播的工作区生成AI 复盘"
+        : "本服务尚未启用AI 复盘",
   };
 }
 
@@ -495,7 +495,7 @@ export async function postlive(req: IncomingMessage, res: ServerResponse) {
         ensure(
           access.model,
           "MODEL_DISABLED",
-          access.modelReason ?? "豆包复盘未开通",
+          access.modelReason ?? "AI 复盘未开通",
           403,
         );
       }

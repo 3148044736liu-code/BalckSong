@@ -4,7 +4,7 @@ export const promptVersion = "postlive-v4";
 
 // Keep database IDs outside the prompt. Aliases are scoped to one call.
 // The existing domain validators still check candidate membership and quotes.
-function evidenceAliases(input: unknown) {
+export function evidenceAliases(input: unknown) {
   const payload = structuredClone(input) as any;
   const ids = new Map<string, string>();
   const originals = new Map<string, string>();
