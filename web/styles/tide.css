@@ -410,11 +410,13 @@ aside p + p {
 
 .workspace {
   display: grid;
-  grid-template-columns: 196px minmax(0, 1fr);
+  --rail-width: 196px;
+  --rail-inset: 14px;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   min-height: 100vh;
 }
 .workspace[data-compact="true"] {
-  grid-template-columns: 74px minmax(0, 1fr);
+  --rail-width: 74px;
 }
 nav {
   background: var(--surface);
@@ -423,7 +425,7 @@ nav {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 0 14px 24px;
+  padding: 0 var(--rail-inset) 24px;
   border-right: 1px solid var(--line);
   height: 100vh;
 }

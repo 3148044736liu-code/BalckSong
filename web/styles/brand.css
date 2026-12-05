@@ -126,20 +126,61 @@ body { background:var(--canvas); color:var(--ink); }
     to { transform: scaleY(1); opacity: 1; }
   }
 }
-@media (min-width: 841px) and (prefers-reduced-motion: no-preference) {
-  .workspace[data-compact="false"] > nav > :is(.brand, button) {
-    animation: liao-rail-open 360ms cubic-bezier(.22,.78,.26,1) backwards;
+/* Page buttons own their motion; the workspace columns settle immediately. */
+.workspace > nav > .nav-page {
+  --nav-delay: calc(var(--nav-order) * 30ms);
+  --nav-ease: cubic-bezier(.22,.78,.26,1);
+}
+@media (min-width: 841px) {
+  .workspace > nav > .nav-page {
+    inline-size: calc(var(--rail-width) - 2 * var(--rail-inset) - 1px);
+    justify-content: flex-start;
+    overflow: hidden;
+    white-space: nowrap;
+    outline-offset: -2px;
   }
-  .workspace[data-compact="false"] > nav .nav-label {
-    animation: liao-nav-label 220ms 55ms ease-out backwards;
+  .nav-page > svg { flex: none; }
+  .nav-page .nav-label { flex: none; }
+  .workspace[data-compact="true"] > nav > .nav-page {
+    padding-inline-start: calc((var(--rail-width) - 2 * var(--rail-inset) - 1px - 21px) / 2);
+  }
+  .workspace[data-compact="true"] .nav-page .nav-label {
+    opacity: 0;
+    translate: -9px 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace > nav > .nav-page {
+    animation: liao-nav-enter 270ms var(--nav-ease) var(--nav-delay) backwards;
+  }
+  @keyframes liao-nav-enter {
+    from { translate: -9px -3px; opacity: 0; }
+    to { translate: 0 0; opacity: 1; }
+  }
+}
+@media (min-width: 841px) and (prefers-reduced-motion: no-preference) {
+  .workspace[data-compact="false"] > nav > .brand {
+    animation: liao-rail-open 360ms cubic-bezier(.22,.78,.26,1) backwards;
   }
   @keyframes liao-rail-open {
     from { clip-path: inset(0 calc(100% - 64px) 0 0); }
     to { clip-path: inset(0); }
   }
-  @keyframes liao-nav-label {
-    from { transform: translateX(-7px); opacity: 0; }
-    to { transform: none; opacity: 1; }
+  .workspace > nav > .nav-page {
+    transition: inline-size 250ms var(--nav-ease) var(--nav-delay),
+                padding-inline-start 220ms var(--nav-ease) var(--nav-delay),
+                background-color 160ms ease, color 160ms ease;
+  }
+  .nav-page .nav-label {
+    transition: opacity 180ms ease calc(var(--nav-delay) + 30ms),
+                translate 240ms var(--nav-ease) calc(var(--nav-delay) + 30ms);
+  }
+  .workspace[data-compact="true"] > nav > .nav-page {
+    transition-delay: 0ms;
+  }
+  .workspace[data-compact="true"] .nav-page .nav-label {
+    transition-delay: 0ms;
+    transition-duration: 110ms;
   }
 }
 @media (min-width: 1211px) and (max-width: 1300px) {

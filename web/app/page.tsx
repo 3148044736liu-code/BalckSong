@@ -1,5 +1,5 @@
 "use client";
-import { useRef } from "react";
+import { useRef, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
 import { PostliveReview } from "@/components/tide/postlive-review";
 import { ConnectionStrip, asrLight, type Light } from "@/components/tide/connection-strip";
@@ -234,16 +234,18 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     <div className="workspace" data-compact={collapsed} data-live-screen={page === "live" || page === "demo"}>
       <nav aria-label="主导航">
         <div className="brand" title="聊一寮"><ProductLogo /></div>
-        {tabs.map(([key, label, Icon]) => (
+        {tabs.map(([key, label, Icon], index) => (
           <button
-            key={label}
+            key={key}
+            className="nav-page"
+            style={{ "--nav-order": index } as CSSProperties}
             title={label}
             aria-label={label}
             aria-current={activeTab === key ? "page" : undefined}
             onClick={() => navigate(key)}
           >
-            <Icon size={21} />
-            {!collapsed && <span className="nav-label">{label}</span>}
+            <Icon size={21} aria-hidden />
+            <span className="nav-label" aria-hidden>{label}</span>
           </button>
         ))}
         <div className="nav-actions" ref={navTools} role="group" aria-label="导航工具">
