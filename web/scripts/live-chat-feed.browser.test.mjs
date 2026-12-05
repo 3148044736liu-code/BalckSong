@@ -114,7 +114,7 @@ test("public chat through the live workspace and repeated read snapshots", async
     assert.equal(await row("v1").getByRole("button").getAttribute("aria-pressed"), "true");
     assert.equal(await reply.innerText(), "建议 v1");
     assert.deepEqual(await entrances(), expected);
-    await page.getByRole("button", { name: "鱼多多", exact: true }).click();
+    await page.getByRole("button", { name: "打开鱼多多助手", exact: true }).click();
     const helper = page.getByRole("dialog", { name: "鱼多多" });
     await helper.getByRole("button", { name: "这条怎么回？" }).click();
     assert.equal(await helper.getByRole("status").innerText(), "建议 v1");
