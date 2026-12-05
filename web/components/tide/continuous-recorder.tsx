@@ -21,13 +21,15 @@ import {
 
 export function ContinuousRecorder({
   session,
-  workspace, liveASR, speech, onMicStatus, beforeLogout,
+  workspace, liveASR, speech, onMicStatus, beforeLogout, panelVisible, showActivity, openSettings,
 }: {
   beforeLogout?: Ref<() => Promise<void>>;
+  panelVisible: boolean;
+  showActivity: boolean;
+  openSettings: () => void;
   session?: Session; onMicStatus:(value:Light)=>void;
   workspace: string;liveASR:boolean;speech?:{text?:string;state?:string};
 }) {
-  const [setupExpanded, setSetupExpanded] = useState(false);
   const [state, setState] = useState("idle"),
     [error, setError] = useState(""),
     [level, setLevel] = useState(0);
@@ -43,8 +45,6 @@ export function ContinuousRecorder({
   activeSession.current = session?.id;
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]),
     [device, setDevice] = useState("");
-  const container = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const [micPermission, setMicPermission] = useState<PermissionState>("prompt");
   const [hasStream, setHasStream] = useState(false);
 
@@ -62,7 +62,7 @@ export function ContinuousRecorder({
   }, []);
 
   useEffect(() => {
-    if (!setupExpanded || playback || !navigator.mediaDevices?.enumerateDevices) return;
+    if (!panelVisible || playback || !navigator.mediaDevices?.enumerateDevices) return;
     let cancelled = false;
     const refresh = async () => {
       const list = (await navigator.mediaDevices.enumerateDevices())
@@ -78,34 +78,8 @@ export function ContinuousRecorder({
       cancelled = true;
       navigator.mediaDevices.removeEventListener("devicechange", refreshSafely);
     };
-  }, [setupExpanded, playback, micPermission]);
+  }, [panelVisible, playback, micPermission]);
 
-  useEffect(() => {
-    const openFromLink = () => { if (location.hash === "#postlive") setSetupExpanded(true); };
-    openFromLink();
-    window.addEventListener("hashchange", openFromLink);
-    return () => window.removeEventListener("hashchange", openFromLink);
-  }, []);
-
-  useEffect(() => {
-    if (!setupExpanded) return;
-    const outside = (e: Event) => {
-      if (e.target instanceof Node && !container.current?.contains(e.target)) setSetupExpanded(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setSetupExpanded(false);
-      trigger.current?.focus();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [setupExpanded]);
   const runtime = useRef<
     | {
         stream: MediaStream;
@@ -514,22 +488,21 @@ export function ContinuousRecorder({
   },[source,state,error,silent,hasStream,micPermission,onMicStatus]);
   const recording = state === "recording";
   const granted = hasStream || (!playback && micPermission === "granted");
-  const indicator = recording ? "recording" : granted ? "ready" : "permission";
   const status = recording ? "正在录音" : state === "starting" ? "正在连接音源"
     : state === "finishing" || state === "uploading" ? "正在保存"
     : granted ? "已授权" : !playback && micPermission === "denied" ? "麦克风权限已关闭" : "待授权";
-  const iconLabel = "录音设置 · " + status + (error ? " · " + error : "");
+  if (!panelVisible) {
+    if (!showActivity || (state === "idle" && !error && !pending)) return null;
+    return <div className={styles.activity} role="status">
+      <RiMicLine size={16} aria-hidden />
+      <span>{error || (pending && state === "idle" ? "录音待上传" : status)}</span>
+      <button type="button" className={styles.link} onClick={openSettings}>查看录音</button>
+    </div>;
+  }
   return (
-    <div className={styles.anchor} ref={container} id="postlive-recorder">
-      <button type="button" ref={trigger} className={styles.trigger} data-state={indicator}
-        aria-label={iconLabel} title={iconLabel} aria-expanded={setupExpanded}
-        aria-controls="recorder-controls" onClick={() => setSetupExpanded(open => !open)}>
-        <RiMicLine size={21} aria-hidden="true" />
-        {error && <span className={styles.warning} aria-hidden="true">!</span>}
-      </button>
-      {setupExpanded && <section id="recorder-controls" className={styles.popover} aria-label="录音设置">
+      <section id="postlive-recorder" className={"panel " + styles.panel} aria-label="录音设置">
         <div className={styles.heading}>
-          <strong>录音设置</strong>
+          <h2><RiMicLine size={19} aria-hidden />录音设置</h2>
           <span role="status">{status}{recording && " · " + duration(seconds * 1000)}</span>
         </div>
         <label className={styles.field}>输入来源
@@ -569,7 +542,6 @@ export function ContinuousRecorder({
           onClick={() => void (recording ? stop() : start())} leadingIcon={recording ? RiStopCircleLine : RiMicLine}>
           {recording ? "停止并保存" : "开始全程录音"}
         </Button>
-      </section>}
-    </div>
+      </section>
   );
 }

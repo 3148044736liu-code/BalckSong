@@ -71,7 +71,7 @@ function ChatFilter({ value, onChange, pending, priority }: {
   );
 }
 
-function ReplyPanel({ alert, replyKey, children }: { alert: boolean; replyKey?: string | number | null; children: ReactNode }) {
+function ReplyPanel({ alert, replyKey, children, openAssistant }: { openAssistant: () => void; alert: boolean; replyKey?: string | number | null; children: ReactNode }) {
   const [large, zoom] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { if (body.current) body.current.scrollTop = 0; }, [replyKey]);
@@ -82,10 +82,13 @@ function ReplyPanel({ alert, replyKey, children }: { alert: boolean; replyKey?: 
         <span className="perch-notice" role="status">
           {alert ? "负面反馈待处理" : ""}
         </span>
-        <span className="perch-pose" aria-hidden="true">
-          <img className="perch-rest" src={perchRest.src} alt="" width={340} height={285} />
-          <img className="perch-alert" src={perchAlert.src} alt="" width={340} height={285} />
-        </span>
+        <button type="button" className="perch-open" onClick={openAssistant}
+          aria-label="打开鱼多多助手" title="打开鱼多多助手" aria-haspopup="dialog">
+          <span className="perch-pose" aria-hidden="true">
+            <img className="perch-rest" src={perchRest.src} alt="" width={340} height={285} />
+            <img className="perch-alert" src={perchAlert.src} alt="" width={340} height={285} />
+          </span>
+        </button>
       </div>
       <div className="between">
         <h2>
@@ -115,7 +118,8 @@ function LiveStatusRow({ status, deviceStatus }: { status: string; deviceStatus?
   );
 }
 
-export function LiveStandby({ status, deviceStatus }: {
+export function LiveStandby({ status, deviceStatus, openAssistant }: {
+  openAssistant: () => void;
   status: string; deviceStatus: ReactNode;
 }) {
   const [pane, setPane] = useState<Pane>("reply");
@@ -133,7 +137,7 @@ export function LiveStandby({ status, deviceStatus }: {
           </p></div>
         </section>
         <div className="focus-stack">
-          <ReplyPanel alert={false}>
+          <ReplyPanel openAssistant={openAssistant} alert={false}>
             <div className="standby-reply">
               <blockquote className="reply-copy">等待第一条观众提问</blockquote>
               <p>收到咨询后，鱼多多会在这里给出回复建议。</p>
@@ -150,6 +154,7 @@ export function LiveStandby({ status, deviceStatus }: {
 }
 
 type LiveProps = {
+  openAssistant: () => void;
   deviceStatus?: ReactNode;
   w?: Workspace;
   finish: () => void;
@@ -163,6 +168,7 @@ type LiveProps = {
   select: (i: number) => void;
 };
 export function Live({
+  openAssistant,
   deviceStatus,
   feed,
   title,
@@ -568,7 +574,7 @@ export function Live({
           </div>
         </section>
         <div className="focus-stack">
-          <ReplyPanel alert={active && alertPerch} replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>
+          <ReplyPanel openAssistant={openAssistant} alert={active && alertPerch} replyKey={selected === null ? null : w?.messages[selected]?.event_id ?? selected}>
           <LivePrompter w={w} active={active} select={choose} manualPick={manualPick} hasCurrentReply={!!question && !done}>
             {w && session?.mode === "dyhub" && !session.ended && (
               <AutoReply w={w} />
