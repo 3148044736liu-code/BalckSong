@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState, type RefObject } from "react";
 import { RiSparkling2Fill, RiCloseLine, RiArrowUpLine } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import type { Feed } from "@/lib/use-danmaku";
@@ -6,7 +6,7 @@ import type { Workspace } from "@/lib/workspace";
 import { stages } from "@/lib/demo";
 
 export function Assistant({
-  page,
+  dialog,
   selected,
   stage,
   feed,
@@ -14,18 +14,17 @@ export function Assistant({
 }: {
   w?: Workspace;
   feed: Feed;
-  page: number;
+  dialog: RefObject<HTMLDialogElement | null>;
   selected: number | null;
   stage: number;
 }) {
   const questions = w
     ? w.messages.map((e) => ["", e.payload.content, "", "", e.payload.reply])
     : feed.questions;
-  const dialog = useRef<HTMLDialogElement>(null);
   const [input, setInput] = useState("");
   const [answer, setAnswer] = useState("");
   const idle = !!w && !w.active;
-  const prompts = ["今天几点开播？", "这条怎么回？", "下场怎么调整？"];
+  const prompt = "这条怎么回？";
   function ask(text: string) {
     const query = text.trim();
     if (!query) return;
@@ -33,7 +32,7 @@ export function Assistant({
     if (idle) {
       if (/天气|几点|开播时间/.test(query)) result = "打开「播前策划」查看天气和建议开播时间。";
       else if (/绑定|配对|设备|设置/.test(query)) result = "打开左下角设置，进入「直播间设置」填写房间号或配对采集助手。";
-      else result = "当前没有进行中的场次。在直播工作台填写场次名称并开始记录后，可查看本场弹幕和回复建议。";
+      else result = "打开左侧「场次管理」，连接本场直播后即可查看弹幕和回复建议。";
     } else if (w) {
       const msg = selected === null ? undefined : w.messages[selected];
       result = /流量|下降|在线/.test(query)
@@ -60,26 +59,15 @@ export function Assistant({
       result = "请前往播前策划查看荣山寮最近一次可用的日落预报与建议开播时间。";
     else if (/怎么回|话术|回答|回复/.test(query))
       result =
-        page === 1 && selected !== null && questions[selected]
+        selected !== null && questions[selected]
           ? questions[selected][4]
-          : stages[page === 1 ? stage : 0][3];
+          : stages[stage][3];
     else if (/讲什么|接下来|互动/.test(query)) result = stages[stage][3];
     setAnswer(result);
     setInput("");
   }
   return (
-    <>
-      <Button
-        variant="secondary"
-        leadingIcon={RiSparkling2Fill}
-        onClick={() => {
-          setAnswer("");
-          dialog.current?.showModal();
-        }}
-      >
-        鱼多多
-      </Button>
-      <dialog ref={dialog} aria-label="鱼多多" className="helper">
+      <dialog ref={dialog} onClose={() => setAnswer("")} aria-label="鱼多多" className="helper">
         <div className="between">
           <h2>
             <RiSparkling2Fill />
@@ -97,15 +85,15 @@ export function Assistant({
           {idle ? "工作台使用指引" : w ? "本场记录 · 规则匹配" : "模拟演示 · 根据当前页面的样例数据回答"}
         </small>
         <h3>
-          {idle ? "如何开始记录？" : page === 1 && selected !== null && questions[selected]
+          {idle ? "如何开始记录？" : selected !== null && questions[selected]
             ? questions[selected][1]
-            : prompts[page]}
+            : prompt}
         </h3>
         <div className="prompts">
           {(idle ? ["如何开始记录？", "如何配对设备？", "今天几点开播？"] : [
-            prompts[page],
+            prompt,
             "在线为什么下降？",
-            page === 1 ? "接下来讲什么？" : "开播话术",
+            "接下来讲什么？",
           ]).map((text) => (
             <Button
               key={text}
@@ -141,6 +129,5 @@ export function Assistant({
           />
         </form>
       </dialog>
-    </>
   );
 }

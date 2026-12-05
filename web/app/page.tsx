@@ -19,7 +19,7 @@ import {
   RiCalendarScheduleLine,
   RiLiveLine,
   RiBarChartBoxLine,
-  RiStore2Line,
+  RiCalendarEventLine,
   RiArrowRightLine,
   RiSparkling2Fill,
   RiSunFoggyLine,
@@ -41,12 +41,13 @@ import { Review } from "@/components/tide/review";
 
 const tabs = [
   ["live", "直播工作台", RiLiveLine],
+  ["rooms", "场次管理", RiCalendarEventLine],
   ["plan", "播前策划", RiCalendarScheduleLine],
   ["review", "播后复盘", RiBarChartBoxLine],
   ["library", "知识库", RiBookOpenLine],
 ] as const;
 
-type Page = typeof tabs[number][0] | "rooms" | "settings" | "demo" | "demoReview" | "demoPlan";
+type Page = typeof tabs[number][0] | "settings" | "demo" | "demoReview" | "demoPlan";
 
 const logoutEvent = appPath("/account-signed-out");
 
@@ -67,6 +68,8 @@ export default function Home() {
 function MerchantDesk({showLogin}: {showLogin: () => void}) {
   const feed = useDanmaku();
   const w = useWorkspace();
+  const assistantDialog = useRef<HTMLDialogElement>(null);
+  const openAssistant = () => assistantDialog.current?.showModal();
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError, setLogoutError] = useState("");
@@ -118,6 +121,15 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     key: string;
   }>();
   const [page, setPage] = useState<Page>("live");
+  useEffect(() => {
+    if (!w.data.workspace) return;
+    const openRecording = () => {
+      if (location.hash === "#postlive") setPage("settings");
+    };
+    openRecording();
+    window.addEventListener("hashchange", openRecording);
+    return () => window.removeEventListener("hashchange", openRecording);
+  }, [w.data.workspace]);
   const [mic,setMic]=useState<Light>({tone:"idle",state:"未启用",detail:"当前浏览器尚未启用麦克风。"});
   const arrived=useRef<string|null>(null);
   useEffect(()=>{
@@ -180,10 +192,6 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     if (page === "demo" && next !== page && feed.running) feed.stop();
     setPage(next);
   }
-  async function prepareLive() {
-    if (!w.active) { navigate("rooms"); return; }
-    if (await w.act("read", { view: w.active.id })) enter();
-  }
   function showArchive(id: string) {
     chooseArchive(id);
     navigate("review");
@@ -218,8 +226,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
     <ConnectionStrip device={w.data.connection} refreshFailed={w.refreshFailed}
       mic={mic} asr={asrLight(w.data.liveSpeech, w.refreshFailed)} />
   ) : null;
-  const activeTab = page === "rooms" ? "live" : page;
-  const heading = page === "rooms" ? "场次管理" : tabs.find(([key]) => key === activeTab)?.[1] ??
+  const heading = tabs.find(([key]) => key === page)?.[1] ??
     (page === "settings" ? "直播间设置" : "演示模式");
   const source = page === "review" ? (archive ?? current) :
     page === "live" ? current : page === "plan" ? plan?.source : null;
@@ -241,7 +248,7 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             style={{ "--nav-order": index } as CSSProperties}
             title={label}
             aria-label={label}
-            aria-current={activeTab === key ? "page" : undefined}
+            aria-current={page === key ? "page" : undefined}
             onClick={() => navigate(key)}
           >
             <Icon size={21} aria-hidden />
@@ -267,36 +274,6 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             <h1 className="page-title">{heading}</h1>
             {source && <span className="demo">{modes[source.mode]}</span>}
             {demo && <Button variant="secondary" size="small" onClick={() => navigate("live")}>退出演示</Button>}
-            {page === "live" && <div className="live-page-actions">
-              <Button variant="secondary" size="small" onClick={() => navigate("rooms")}>场次管理</Button>
-              {!current && <Button size="small" disabled={!w.data.workspace || w.busy}
-                onClick={prepareLive} trailingIcon={RiArrowRightLine}>
-                {w.active ? "继续本场" : "准备开播"}
-              </Button>}
-            </div>}
-            <div className="account">
-              {(page === "rooms" || page === "live" || demo) && (
-                <Assistant key={demo ? "demo" : "merchant"}
-                  feed={feed} w={demo ? undefined : w}
-                  page={page === "demoPlan" ? 0 : page === "demoReview" ? 2 : 1}
-                  selected={demo ? demoSelected : selected} stage={demo ? stage : current?.stage ?? 0}
-                />
-              )}
-              <RiStore2Line size={18} />
-              {demo ? "海屿露营地 · 模拟数据" : "我的工作区"}
-            </div>
-            {!!w.data.workspace && (
-              <div hidden={demo}>
-                <ContinuousRecorder
-                beforeLogout={beforeLogout}
-                onMicStatus={setMic}
-                session={w.active}
-                workspace={w.data.workspace}
-                liveASR={!!w.data.liveASR}
-                speech={w.data.liveSpeech}
-                />
-              </div>
-            )}
             {w.data.workspace && (
               <Dropdown isOpen={accountOpen} onOpenChange={setAccountOpen}>
                 <DropdownTrigger className="account-menu-trigger inline-flex size-11 shrink-0 items-center justify-center rounded-full"
@@ -312,9 +289,18 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
             )}
           </div>
         </header>
+        {(page === "live" || page === "demo") && <Assistant key={page} dialog={assistantDialog}
+          feed={feed} w={demo ? undefined : w}
+          selected={demo ? demoSelected : selected} stage={demo ? stage : current?.stage ?? 0} />}
         <main className="wrap" ref={pageMotion}>
           {logoutError && <div className="notice" role="alert">{logoutError}</div>}
           {(page === "rooms" || page === "settings") && deviceStatus}
+          {w.data.workspace && <ContinuousRecorder
+            panelVisible={page === "settings"} showActivity={!demo}
+            openSettings={() => navigate("settings")}
+            beforeLogout={beforeLogout} onMicStatus={setMic} session={w.active}
+            workspace={w.data.workspace} liveASR={!!w.data.liveASR} speech={w.data.liveSpeech}
+          />}
           {w.error && !demo && (
             <div className="notice" role="alert">
               {w.error}
@@ -359,19 +345,19 @@ function MerchantDesk({showLogin}: {showLogin: () => void}) {
           </div>
           <div data-workspace-page="" hidden={page !== "live"}>
             {current ? <Live
-              key={current.id} feed={feed} w={w} deviceStatus={deviceStatus}
+              key={current.id} feed={feed} w={w} deviceStatus={deviceStatus} openAssistant={openAssistant}
               finish={() => { choose(0); chooseArchive(current.id); navigate("live"); }}
               title={current.title} selected={selected} choose={choose} stage={current.stage} select={select}
               active={page === "live"}
             /> : page === "live" && (
-              <LiveStandby
+              <LiveStandby openAssistant={openAssistant}
                 deviceStatus={deviceStatus}
                 status={!w.data.workspace ? (w.error ? "工作区未连接" : "正在同步场次…") : w.active ? "有进行中的场次" : "未开播"}
               />
             )}
           </div>
           {demo && <div data-workspace-page="">
-            {page === "demo" && <Live
+            {page === "demo" && <Live openAssistant={openAssistant}
               feed={feed} title={title} selected={demoSelected} choose={chooseDemo} stage={stage} select={select}
               active review={() => navigate("demoReview")} finish={() => navigate("demoReview")}
             />}
