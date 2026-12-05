@@ -1,3 +1,4 @@
+import { displayUser } from "./display-user.mjs";
 import WebSocket from "ws";
 
 const key = process.env.TIDE_STUDIO_TOKEN;
@@ -61,7 +62,16 @@ function change(run) {
           e.type === "chat"
             ? { content: e.data?.content }
             : { total: e.data?.total };
-        report({ event: { type: e.type, ts: e.ts, id: e.id, roomId, data } });
+        report({
+          event: {
+            type: e.type,
+            ts: e.ts,
+            id: e.id,
+            roomId,
+            user: displayUser(e),
+            data,
+          },
+        });
       });
     })
     .catch(() => console.error("Local room operation failed"));

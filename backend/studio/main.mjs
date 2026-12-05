@@ -1,3 +1,4 @@
+import { displayUser } from "./display-user.mjs";
 import { randomUUID } from "node:crypto";
 import { EventBus } from "./dist/pipeline/eventBus.js";
 import { EventDeduplicator } from "./dist/pipeline/dedupe.js";
@@ -39,7 +40,15 @@ const collector = new Collector({
       type === "chat"
         ? { content: event.data.content }
         : { total: event.data.total };
-    bus.publish({ id, type, roomId, ts, platform, data });
+    bus.publish({
+      id,
+      type,
+      roomId,
+      ts,
+      platform,
+      user: displayUser(event),
+      data,
+    });
   },
   onStatusChange(roomId, status) {
     if (!rooms.has(roomId)) return;

@@ -1,3 +1,4 @@
+import { displayUser } from "./display-user.mjs";
 import { receiver } from "./receiver.mjs";
 import { serve } from "./gateway.mjs";
 import { EventBus } from "../vendor/dyhub/pipeline/eventBus.ts";
@@ -36,16 +37,47 @@ const e = {
   roomId: room,
   type: "chat",
   id: "1",
+  user: { nickname: "  小岛  ", id: "private", avatar: "private" },
   ts: Date.now(),
   data: { content: "测试", private: "unused" },
 };
 agent.send(JSON.stringify({ run: "wrong", event: e }));
 agent.send(JSON.stringify({ run, event: { ...e, roomId: "5" } }));
 agent.send(JSON.stringify({ run, event: e }));
-await new Promise((r) => setTimeout(r, 150));
+assert.deepEqual(displayUser(e), { nickname: "小岛" });
+for (const [id, nickname] of Object.entries({
+  2: "海🌊",
+  3: null,
+  4: "   ",
+  5: "长".repeat(65),
+  6: 42,
+})) {
+  agent.send(JSON.stringify({ run, event: { ...e, id, user: { nickname } } }));
+}
+agent.send(
+  JSON.stringify({
+    run,
+    event: { ...e, id: "7", type: "room", data: { total: 5 } },
+  }),
+);
+for (let n = 0; n < 100 && !frames.some((f) => f.id === "7"); n++)
+  await new Promise((r) => setTimeout(r, 20));
+const chats = frames.filter((f) => f.type === "chat");
+assert.deepEqual(
+  chats.map((f) => f.user),
+  [
+    { nickname: "小岛" },
+    { nickname: "海🌊" },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ],
+);
+assert.equal(frames.find((f) => f.id === "7").user, undefined);
 assert.deepEqual(
   frames.filter((f) => f.type === "chat").map((f) => f.data),
-  [{ content: "测试" }],
+  Array(6).fill({ content: "测试" }),
 );
 const done = next(agent);
 await stop();

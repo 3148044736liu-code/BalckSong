@@ -1,3 +1,4 @@
+import { displayUser } from "./display-user.mjs";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -108,6 +109,7 @@ export async function receiver(listener, roomId, digest, bus) {
           id: e.id,
           type: e.type,
           ts: e.ts,
+          user: displayUser(e),
           data,
         });
       });
