@@ -167,6 +167,9 @@ export function Archive({
           带入下一场策划
         </Button>
       </div>
+      {session.mode === "dyhub" && !r.comments && !r.samples && (
+        <p role="status">未采集到弹幕或在线人数。场次时长按开始和结束记录计算，无法据此确认实际开播时长。</p>
+      )}
       <section className="panel summary">
         {metrics.map(([label, value]) => (
           <div key={label}>

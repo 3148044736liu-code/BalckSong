@@ -1,3 +1,4 @@
+import { useReviewRead, updating, processing } from "./use-review-read";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   RiFileTextLine,
@@ -119,15 +120,19 @@ export function PostliveReview({
   seek?: { session: string; id: string };
   plan: (p: NextPlan) => void;
 }) {
-  const [info, setInfo] = useState<{
+  type ReviewInfo = {
     recordings: { id: string; state: string; last_seq: number | null }[];
     chunks: AudioChunk[];
     jobs: Job[];
     capabilities: { model: boolean; modelReason?: string | null };
-  }>();
-  const [jobId, chooseJob] = useState(""),
-    [job, setJob] = useState<Job>(),
-    [error, setError] = useState(""),
+  };
+  const sessionRead = useReviewRead<ReviewInfo>("/sessions/" + session.id, "场次资料", updating);
+  const info = sessionRead.data;
+  const [selection, chooseJob] = useState("");
+  const jobId = info ? selection || info.jobs[0]?.id || "" : "";
+  const jobRead = useReviewRead<Job>(jobId ? "/jobs/" + jobId : "", "复盘报告", processing);
+  const job = jobRead.data;
+  const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [min, setMin] = useState(0),
     [max, setMax] = useState(60);
@@ -136,9 +141,14 @@ export function PostliveReview({
     [nextText, setNextText] = useState<number | null>(null);
   const [search, setSearch] = useState(""),
     [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<QuestionMatch[]>([]),
-    [matchOffset, setMatchOffset] = useState(0),
-    [nextMatch, setNextMatch] = useState<number | null>(null);
+  const [matchOffset, setMatchOffset] = useState(0);
+  const matchRead = useReviewRead<{ items: QuestionMatch[]; nextOffset: number | null }>(
+    job?.result ? "/jobs/" + jobId + "/matches?offset=" + matchOffset : "", "问答明细"
+  );
+  const matches = matchRead.data?.items ?? [];
+  const nextMatch = matchRead.data?.nextOffset ?? null;
+  const loadMatches = matchRead.reload;
+  const notice = [sessionRead, jobRead, matchRead].find(r => r.error);
   const [tab, setTab] = useState("summary"),
     [editing, setEditing] = useState<Transcript>(),
     [editedText, editText] = useState("");
@@ -163,23 +173,9 @@ export function PostliveReview({
       });
     }
   }, [seek]);
-  const load = useCallback(async () => {
-    const data = await postApi("/sessions/" + session.id);
-    setInfo(data);
-    if (!jobId && data.jobs[0]) chooseJob(data.jobs[0].id);
-    if (jobId) setJob(await postApi("/jobs/" + jobId));
-  }, [session.id, jobId]);
-  useEffect(() => {
-    let alive = true;
-    void load().catch((e) => alive && setError(e.message));
-    const timer = setInterval(() => {
-      void load().catch((e) => alive && setError(e.message));
-    }, 3000);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [load]);
+  async function load() {
+    await Promise.all([sessionRead.reload(), jobRead.reload()]);
+  }
   const loadText = useCallback(async () => {
     const data = await postApi(
       "/sessions/" +
@@ -201,17 +197,6 @@ export function PostliveReview({
   useEffect(() => {
     void loadText().catch((e) => setError(e.message));
   }, [loadText, job?.state]);
-  const loadMatches = useCallback(async () => {
-    if (!jobId) return;
-    const data = await postApi(
-      "/jobs/" + jobId + "/matches?offset=" + matchOffset,
-    );
-    setMatches(data.items);
-    setNextMatch(data.nextOffset);
-  }, [jobId, matchOffset]);
-  useEffect(() => {
-    void loadMatches().catch((e) => setError(e.message));
-  }, [loadMatches, job?.state]);
   async function perform(fn: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -264,10 +249,10 @@ export function PostliveReview({
           model,
         },
       });
-      setJob(undefined);
       chooseJob(r.id);
       setMatchOffset(0);
       setTab("summary");
+      await sessionRead.reload();
     });
   }
   async function editMatch(row: QuestionMatch) {
@@ -287,6 +272,7 @@ export function PostliveReview({
   const blocked =
     busy ||
     !!running ||
+    !!info?.jobs.some(processing) ||
     !info?.recordings.length ||
     info.recordings.some((r) => r.state === "recording") ||
     !Number.isInteger(min) ||
@@ -334,11 +320,16 @@ export function PostliveReview({
           size="small"
           variant="secondary"
           leadingIcon={RiRefreshLine}
-          onClick={() => void perform(load)}
+          onClick={() => void perform(async () => { await Promise.all([load(), loadMatches(), loadText()]); })}
         >
           刷新
         </Button>
       </div>
+      {notice?.error && (
+        <p className={notice.retrying ? "post-muted" : "notice"} role={notice.retrying ? "status" : "alert"}>
+          {notice.error}{notice.data ? " 已保留上次读取的内容。" : ""}
+        </p>
+      )}
       {error && (
         <p className="notice" role="alert">
           {error}
@@ -385,7 +376,7 @@ export function PostliveReview({
           : (info?.capabilities.modelReason?.replace("豆包复盘", "AI 复盘") ??
             "正在检查本工作区的 AI 复盘权限…")}
       </small>
-      {!info?.recordings.length && (
+      {info && !info.recordings.length && (
         <p className="notice">
           本场没有保存录音。下次开播后点击「开始全程录音」，已有弹幕统计仍可在下方查看。
         </p>
@@ -431,7 +422,6 @@ export function PostliveReview({
             onChange={(e) => {
               chooseJob(e.target.value);
               setMatchOffset(0);
-              setJob(undefined);
             }}
           >
             {info.jobs.map((j) => (

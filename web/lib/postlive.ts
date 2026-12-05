@@ -9,10 +9,14 @@ export async function postApi(path: string, method = "GET", body?: unknown) {
         : { "X-Tide": "1", "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(20000),
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.name === "TimeoutError")
+      throw new Error("请求超时，请检查网络连接。");
+    throw new Error("与复盘服务的连接中断。");
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw Error(data.error || "复盘服务连接失败");
+    throw Object.assign(new Error(data.error || "复盘服务暂时不可用。"), { status: res.status });
   }
   return res.json();
 }
