@@ -286,9 +286,24 @@ export function PostliveReview({
           {error}
         </p>
       )}
-      <div className="post-tabs" role="group" aria-label="复盘内容">
-        {tabs.map(({ id, label }) => (
-          <button key={id} type="button" aria-pressed={activeTab === id} onClick={() => setTab(id)}>
+      <div className="post-tabs" role="tablist" aria-label="复盘内容">
+        {tabs.map(({ id, label }, index) => (
+          <button key={id} type="button" role="tab" aria-selected={activeTab === id}
+            tabIndex={activeTab === id ? 0 : -1} onClick={() => setTab(id)}
+            onKeyDown={event => {
+              const last = tabs.length - 1;
+              let next: number;
+              switch (event.key) {
+                case "ArrowRight": next = (index + 1) % tabs.length; break;
+                case "ArrowLeft": next = (index + last) % tabs.length; break;
+                case "Home": next = 0; break;
+                case "End": next = last; break;
+                default: return;
+              }
+              event.preventDefault();
+              event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+              setTab(tabs[next].id);
+            }}>
             {label}
           </button>
         ))}
@@ -306,13 +321,13 @@ export function PostliveReview({
           <RiMicLine aria-hidden="true" />
           <div>
             <h3>本场没有保存录音</h3>
-            <p>下次开播后点击「开始全程录音」，即可生成文字稿和问答复盘。</p>
+            <p>弹幕已按时间保存在全程文字稿；要记录主播原话，请在开播后开启录音</p>
             <details className="review-fold review-recording-guide">
               <summary>查看录音设置指南 <RiArrowDownSLine aria-hidden="true" /></summary>
               <ol>
                 <li>进入直播工作台，先开始场次记录。</li>
                 <li>在「全程录音」选择输入来源，点击「开始全程录音」。录制直播标签页时勾选「共享标签页音频」。</li>
-                <li>结束前停止录音并等待上传，再回到复盘生成文字稿。弹幕和在线人数可在归档中单独查看。</li>
+                <li>结束前停止录音并等待上传。</li>
               </ol>
             </details>
           </div>
@@ -513,7 +528,7 @@ export function PostliveReview({
         </small>
       )}
       {activeTab === "summary" && (
-        <section aria-label="整场总结" className="post-content">
+        <section role="tabpanel" aria-label="整场总结" className="post-content">
           {!summary ? (
             <p className="empty">
               完成全程转写后，在这里查看内容整理、问答情况与下一场建议。
@@ -632,7 +647,7 @@ export function PostliveReview({
         </section>
       )}
       {activeTab === "matches" && (
-        <section aria-label="弹幕与回答" className="post-content">
+        <section role="tabpanel" aria-label="弹幕与回答" className="post-content">
           <small>
             人工已答、AI
             建议和实际口播关联分别记录。录音不完整时不会据此断言主播没答。
