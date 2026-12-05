@@ -1,3 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { submit, ready } from "./sender.mjs";
 import { estimateClock, captureTiming } from "./clock-sync.mjs";
 import { createInterface } from "node:readline";
 import WebSocket from "ws";
@@ -8,7 +12,89 @@ import { normalize } from "./dist/pipeline/normalizer.js";
 import { displayUser } from "./display-user.mjs";
 
 const input = createInterface({ input: process.stdin });
-let browser;
+let browser,
+  senderContext,
+  senderPage,
+  opening,
+  sending = false;
+const boot = randomUUID();
+const profile = join(
+  process.env.LOCALAPPDATA || process.cwd(),
+  "TideCopilot",
+  "reply-profile",
+);
+const handled = new Map();
+async function openSender() {
+  if (!roomId || quitting || opening) return;
+  if (senderPage && !senderPage.isClosed()) return senderPage.bringToFront();
+  opening = true;
+  try {
+    senderContext = await chromium.launchPersistentContext(profile, {
+      executablePath: process.env.TIDE_BROWSER,
+      headless: false,
+      chromiumSandbox: true,
+      locale: "zh-CN",
+      args: ["--mute-audio"],
+    });
+    senderPage = senderContext.pages()[0] || (await senderContext.newPage());
+    senderContext.on("close", () => {
+      senderPage = undefined;
+      senderContext = undefined;
+    });
+    await senderPage.goto("https://live.douyin.com/" + roomId, {
+      waitUntil: "domcontentloaded",
+      timeout: 30000,
+    });
+  } catch {
+    output("sender-error");
+  } finally {
+    opening = false;
+  }
+}
+async function capability(ws) {
+  const activeRun = run;
+  let available = false;
+  try {
+    available = !!activeRun && (await ready(senderPage, roomId));
+  } catch {}
+  if (channel === ws && ws.readyState === WebSocket.OPEN && run === activeRun)
+    ws.send(JSON.stringify({ boot, run: activeRun, sender: available }));
+}
+async function command(ws, frame) {
+  const job = frame.command;
+  if (
+    channel !== ws ||
+    run !== frame.run ||
+    !run ||
+    !/^[a-f0-9-]{36}$/.test(job?.id)
+  )
+    return;
+  const ack = (state) => {
+    if (ws.readyState === WebSocket.OPEN)
+      ws.send(JSON.stringify({ run: frame.run, ack: { id: job.id, state } }));
+  };
+  if (handled.has(job.id)) return ack(handled.get(job.id));
+  if (sending) return ack("failed");
+  sending = true;
+  handled.set(job.id, "unknown");
+  try {
+    const state = await submit(
+      senderPage,
+      roomId,
+      job.text,
+      () =>
+        channel === ws &&
+        ws.readyState === WebSocket.OPEN &&
+        run === frame.run &&
+        !quitting,
+    );
+    handled.set(job.id, state);
+    if (handled.size > 256) handled.delete(handled.keys().next().value);
+    ack(state);
+  } finally {
+    sending = false;
+  }
+}
 const seen = new EventDeduplicator(10000);
 const output = (line) => process.stdout.write(line + "\n");
 let channel, token, roomId, run, session, timer, retryTimer;
@@ -126,6 +212,7 @@ async function finish(reason) {
   channel?.terminate();
   setTimeout(() => process.exit(1), 5500).unref();
   await jobs;
+  await senderContext?.close().catch(() => {});
   await closeWindow();
   process.exit(0);
 }
@@ -137,13 +224,19 @@ function attach(code) {
     perMessageDeflate: false,
   });
   channel = ws;
-  let heartbeat;
+  let heartbeat, capabilities;
   const renew = () => {
     clearTimeout(heartbeat);
     heartbeat = setTimeout(() => ws.terminate(), 45000);
   };
   ws.on("open", () => {
     renew();
+    if (roomId) {
+      output("room " + roomId);
+      if (existsSync(profile)) void openSender();
+    }
+    void capability(ws);
+    capabilities = setInterval(() => void capability(ws), 2000);
     clockCalibration = undefined;
     const probe = () => {
       if (ws.readyState === WebSocket.OPEN)
@@ -177,7 +270,13 @@ function attach(code) {
     ) {
       token = frame.token;
       roomId = frame.roomId;
+      output("credential " + roomId + " " + token);
       output("room " + roomId);
+      if (existsSync(profile)) void openSender();
+      return;
+    }
+    if (frame.command) {
+      void command(ws, frame);
       return;
     }
     if (token && (frame.run === null || /^[0-9a-f-]{36}$/.test(frame.run))) {
@@ -191,10 +290,12 @@ function attach(code) {
   ws.once("close", (code) => {
     clearTimeout(heartbeat);
     clearInterval(clockTimer);
+    clearInterval(capabilities);
     clockCalibration = undefined;
     if (quitting) return;
     if (code === 4001) return void finish("replaced");
-    if (!token || ++attempts > 8) return void finish("offline");
+    attempts = Math.min(8, attempts + 1);
+    if (!token) return void finish("offline");
     clearInterval(timer);
     run = undefined;
     channel = undefined;
@@ -209,6 +310,10 @@ function attach(code) {
 input.on("line", (line) => {
   if (line === "stop") void finish("stopped");
   else if (line === "retry" && run) change(run, true);
-  else if (!channel && !token && /^[a-f0-9]{24}$/.test(line)) attach(line);
+  else if (line === "sender") void openSender();
+  else if (!channel && /^resume \d{1,24} [a-f0-9]{64}$/.test(line)) {
+    [, roomId, token] = line.split(" ");
+    attach();
+  } else if (!channel && !token && /^[a-f0-9]{24}$/.test(line)) attach(line);
 });
 input.on("close", () => void finish("stopped"));

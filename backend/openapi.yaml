@@ -50,7 +50,10 @@ paths:
               type: object
               required: [action]
               properties:
-                action: {enum: [open, read, configure, retry, ignore, report, savePlan, probe, pair, save, remove, file, start, note, speech, step, answer, stage, end]}
+                action: {enum: [open, read, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, note, speech, step, answer, stage, end]}
+                code: {type: string, pattern: '^[a-f0-9]{24}$', description: joinWorkspace 一次性加入码}
+                enabled: {type: boolean, description: setAutoReplies 在本场启用自动回答}
+                text: {type: string, minLength: 1, maxLength: 80, description: sendReply 单行公屏消息}
                 request: {type: string, format: uuid, description: 写入必填}
                 id: {type: string, format: uuid}
                 session: {type: string, format: uuid}

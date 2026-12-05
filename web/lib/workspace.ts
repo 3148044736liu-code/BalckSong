@@ -9,6 +9,7 @@ export type Session = {
   step: number;
   stage: number;
   chats: number;
+  auto_replies?: boolean;
 };
 export type Item = {
   spec?: {
@@ -30,6 +31,8 @@ export type Item = {
 };
 export type Entry = {
   event_id: string;
+  delivery?: string;
+  delivery_mode?: string;
   occurred: string;
   received: string;
   source: string;
@@ -88,6 +91,7 @@ export type NextPlan = {
 };
 type Snapshot = {
   allowed?: boolean;
+  senderReady?: boolean;
   options?: {
     common: boolean;
     merchant: boolean;
@@ -187,13 +191,19 @@ export function useWorkspace() {
     void act("open");
   }, []);
   useEffect(() => {
-    if (!session || session.ended) return;
+    if (session?.ended || (!session && !data.configured)) return;
     const timer = setInterval(
       () => void act("read"),
-      data.options?.ai ? 900 : session.mode === "dyhub" ? 1500 : 3500,
+      !session
+        ? 3000
+        : data.options?.ai
+          ? 900
+          : session.mode === "dyhub"
+            ? 1500
+            : 3500,
     );
     return () => clearInterval(timer);
-  }, [session?.id, session?.ended, data.options?.ai]);
+  }, [session?.id, session?.ended, data.options?.ai, data.configured]);
   const messages = data.events.filter((e) => e.kind === "chat");
   const metrics = data.events.filter((e) => e.kind === "room");
   return {

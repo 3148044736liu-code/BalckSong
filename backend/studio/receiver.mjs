@@ -1,3 +1,4 @@
+import { remembered, remember, uuid, validText } from "./device.mjs";
 import { displayUser } from "./display-user.mjs";
 import {
   createHash,
@@ -9,7 +10,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { WebSocketServer, WebSocket } from "ws";
 
-export async function receiver(listener, roomId, digest, bus) {
+export async function receiver(listener, roomId, digest, bus, deviceFile) {
   const expected = Buffer.from(digest, "hex");
   if (expected.length !== 32 || !/^\d{1,24}$/.test(roomId))
     throw Error("Invalid source configuration");
@@ -21,7 +22,8 @@ export async function receiver(listener, roomId, digest, bus) {
   });
   let source;
   let ticket;
-  let desktop;
+  let desktop = remembered(deviceFile, roomId);
+  let pending;
   const hash = (value) => createHash("sha256").update(value).digest();
   function issue() {
     const code = randomBytes(12).toString("hex");
@@ -57,10 +59,7 @@ export async function receiver(listener, roomId, digest, bus) {
     const credential =
       /^Bearer [a-f0-9]{64}$/.test(auth) && hash(auth.slice(7));
     const resume =
-      credential &&
-      desktop &&
-      desktop.expires > Date.now() &&
-      timingSafeEqual(credential, desktop.digest);
+      credential && desktop && timingSafeEqual(credential, desktop.digest);
     const legacy = credential && timingSafeEqual(expected, credential);
     if (
       req.url !== "/studio" ||
@@ -76,9 +75,17 @@ export async function receiver(listener, roomId, digest, bus) {
       if (pairing) {
         ticket = undefined;
         const token = randomBytes(32).toString("hex");
-        desktop = { digest: hash(token), expires: Date.now() + 86400000 };
+        const next = { digest: hash(token) };
+        try {
+          remember(deviceFile, roomId, next.digest);
+        } catch {
+          ws.close(1011);
+          return;
+        }
+        desktop = next;
         ws.send(JSON.stringify({ token, roomId }));
       }
+      pending?.finish("unknown");
       source = ws;
       if (previous) {
         previous.close(4001, "Replaced");
@@ -91,6 +98,7 @@ export async function receiver(listener, roomId, digest, bus) {
       });
       ws.once("close", () => {
         if (source !== ws) return;
+        pending?.finish("unknown");
         source = undefined;
         setStatus("error");
       });
@@ -117,7 +125,24 @@ export async function receiver(listener, roomId, digest, bus) {
           }
           return;
         }
+        if (ws.desktop && uuid.test(frame?.boot)) {
+          ws.boot = frame.boot;
+          ws.sender =
+            frame.sender === true && current && frame.run === current.id
+              ? current.id
+              : null;
+          return;
+        }
         if (!current || frame?.run !== current.id) return;
+        if (
+          frame.ack &&
+          pending &&
+          pending.id === frame.ack.id &&
+          ["submitted", "failed", "unknown"].includes(frame.ack.state)
+        ) {
+          pending.finish(frame.ack.state);
+          return;
+        }
         if (
           ["connecting", "live", "closed", "stopped", "error"].includes(
             frame.status,
@@ -186,6 +211,40 @@ export async function receiver(listener, roomId, digest, bus) {
   await once(server, "listening");
   return {
     issue,
+    device: () => ({
+      roomId,
+      boot: source?.boot ?? null,
+      run: current?.id ?? null,
+      sender: Boolean(
+        current && current.status === "live" && source?.sender === current.id,
+      ),
+    }),
+    reply(id, run, text) {
+      if (
+        !uuid.test(id) ||
+        !current ||
+        run !== current.id ||
+        !this.device().sender ||
+        !validText(text) ||
+        pending ||
+        source?.readyState !== WebSocket.OPEN
+      )
+        return "failed";
+      return new Promise((resolve) => {
+        const finish = (state) => {
+          clearTimeout(timer);
+          pending = undefined;
+          resolve(state);
+        };
+        const timer = setTimeout(() => finish("unknown"), 8000);
+        pending = { id, finish };
+        try {
+          source.send(JSON.stringify({ run, command: { id, text } }));
+        } catch {
+          finish("unknown");
+        }
+      });
+    },
     online: () => source?.readyState === WebSocket.OPEN,
     connect(id) {
       if (id !== roomId) throw Error("Unknown room");
@@ -204,6 +263,7 @@ export async function receiver(listener, roomId, digest, bus) {
     },
     removeRoom(id) {
       if (id !== roomId) return;
+      pending?.finish("unknown");
       current = undefined;
       notify();
     },

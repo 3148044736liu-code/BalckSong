@@ -1,3 +1,13 @@
+import {
+  ownerByDigest,
+  deviceRequest,
+  claim,
+  queueAutomatic,
+} from "./desktop.ts";
+let desktop:
+  | { roomId: string; boot: string; run: string | null; sender: boolean }
+  | undefined;
+let deviceSeen = 0;
 import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
@@ -389,15 +399,16 @@ async function persist(
 ) {
   const { type, event_id, timestamp } = event;
   if (type === "chat") {
-    await record(
-      c,
-      s,
-      event_id,
-      type,
-      { ...(await chat(c, s, event)), timing: event.timing },
-      timestamp,
-      origin,
-    );
+    const payload = { ...(await chat(c, s, event)), timing: event.timing };
+    await record(c, s, event_id, type, payload, timestamp, origin);
+    if (
+      origin === "dyhub" &&
+      desktop?.sender &&
+      desktop.roomId === s.room &&
+      Date.now() - deviceSeen < 8000 &&
+      Math.abs(Date.now() - Date.parse(timestamp)) < 30000
+    )
+      await queueAutomatic(c, s, event_id, payload);
   } else if (type === "room")
     await record(c, s, event_id, type, { online: event.online }, timestamp);
   else await record(c, s, event_id, type, { status: event.status }, timestamp);
@@ -523,6 +534,52 @@ async function mutate(
   ).rows[0];
   check(s, "场次已结束或无权访问");
   switch (b.action) {
+    case "setAutoReplies":
+    case "sendReply": {
+      check(
+        s.mode === "dyhub" && authorized(owner, s.room),
+        "仅支持本工作台绑定的采集场次",
+      );
+      if (b.action === "setAutoReplies") {
+        check(typeof b.enabled === "boolean", "请选择自动回复状态");
+        await c.query("UPDATE sessions SET auto_replies=$2 WHERE id=$1", [
+          s.id,
+          b.enabled,
+        ]);
+        if (!b.enabled)
+          await c.query(
+            "UPDATE desktop_replies SET status='cancelled',updated=now() WHERE session_id=$1 AND mode='auto' AND status='queued'",
+            [s.id],
+          );
+        return;
+      }
+      check(
+        desktop?.roomId === s.room &&
+          desktop.sender &&
+          Date.now() - deviceSeen < 8000,
+        "请在采集助手登录副播账号并保持直播间打开",
+      );
+      const text = field(b.text, 160);
+      check(
+        [...text].length <= 80 && !/[\u0000-\u001f\u007f]/.test(text),
+        "公屏回复限 1 至 80 个字符，须为单行",
+      );
+      const id = field(b.event, 160);
+      check(
+        (
+          await c.query(
+            "SELECT 1 FROM events WHERE session_id=$1 AND event_id=$2 AND kind='chat' AND source='dyhub'",
+            [s.id, id],
+          )
+        ).rowCount,
+        "请选择本场真实弹幕",
+      );
+      await c.query(
+        "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,created=clock_timestamp(),updated=clock_timestamp() WHERE desktop_replies.status IN ('failed','expired','cancelled')",
+        [s.id, id, text],
+      );
+      return;
+    }
     case "speech": {
       const text = field(b.content, 1000);
       check(b.method === "manual" || b.method === "vosk", "请选择讲解来源");
@@ -544,6 +601,10 @@ async function mutate(
       break;
     }
     case "end":
+      await c.query(
+        "UPDATE desktop_replies SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,updated=now() WHERE session_id=$1 AND status IN ('queued','inflight')",
+        [s.id],
+      );
       await c.query("UPDATE sessions SET ended=now() WHERE id=$1", [s.id]);
       await record(c, s, request, "end", {});
       break;
@@ -745,7 +806,7 @@ async function transaction<T>(fn: (c: PoolClient) => Promise<T>) {
 async function snapshot(c: PoolClient, owner: string, b: Body) {
   const sessions = (
     await c.query(
-      `SELECT s.id,room,title,mode,stage,step,started,ended,
+      `SELECT s.id,room,title,mode,stage,step,started,ended,auto_replies,
  (SELECT count(*)::int FROM events WHERE session_id=s.id AND kind='chat') AS chats
  FROM sessions s WHERE owner=$1 ORDER BY started DESC LIMIT 100`,
       [owner],
@@ -760,8 +821,8 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     );
     events = (
       await c.query(
-        `SELECT * FROM (SELECT event_id,kind,source,occurred,received,answered,payload,seq
-  FROM events WHERE session_id=$1 ORDER BY seq DESC LIMIT 500) AS recent ORDER BY seq`,
+        `SELECT recent.*,r.status AS delivery,r.mode AS delivery_mode FROM (SELECT event_id,kind,source,occurred,received,answered,payload,seq
+  FROM events WHERE session_id=$1 ORDER BY seq DESC LIMIT 500) AS recent LEFT JOIN desktop_replies r ON r.session_id=$1 AND r.event_id=recent.event_id ORDER BY seq`,
         [current],
       )
     ).rows;
@@ -898,6 +959,10 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     policyVersion,
     villageVersion,
     workspace: owner,
+    senderReady:
+      !!desktop?.sender &&
+      desktop.roomId === bindings().get(owner)?.room &&
+      Date.now() - deviceSeen < 8000,
     plan:
       (
         await c.query(
@@ -947,17 +1012,35 @@ export async function workspace(
     const key = req.headers.cookie?.match(
       /(?:^|; *)tide_space=([a-f0-9]{64})(?:;|$)/,
     )?.[1];
-    check(key || b.action === "open", "请重新加载工作区");
-    const token = key ?? randomBytes(32).toString("hex");
+    check(
+      key || b.action === "open" || b.action === "joinWorkspace",
+      "请重新加载工作区",
+    );
+    const token =
+      (b.action === "joinWorkspace" ? undefined : key) ??
+      randomBytes(32).toString("hex");
     const digest = createHash("sha256").update(token).digest("hex");
     const result = await transaction(async (c) => {
+      if (b.action === "joinWorkspace") {
+        const code = field(b.code, 24);
+        check(/^[a-f0-9]{24}$/.test(code), "加入码格式错误");
+        const invite = (
+          await c.query(
+            "DELETE FROM workspace_invites WHERE digest=$1 AND expires>now() RETURNING owner",
+            [createHash("sha256").update(code).digest("hex")],
+          )
+        ).rows[0];
+        check(invite && bindings().has(invite.owner), "加入码无效或已使用");
+        await c.query(
+          "INSERT INTO workspace_devices(owner,digest) VALUES($1,$2)",
+          [invite.owner, digest],
+        );
+        return { data: { joined: true } };
+      }
       if (!key)
         await c.query("INSERT INTO spaces(digest) VALUES($1)", [digest]);
-      const space = (
-        await c.query("SELECT id FROM spaces WHERE digest=$1 FOR UPDATE", [
-          digest,
-        ])
-      ).rows[0];
+      const space = (await c.query(ownerByDigest + " FOR UPDATE", [digest]))
+        .rows[0];
       check(space, "工作区无效，请重新打开页面");
       const owner = space.id;
       if (b.action === "report") {
@@ -979,6 +1062,15 @@ export async function workspace(
         check(file, "素材不存在");
         return { file };
       }
+      if (b.action === "inviteWorkspace") {
+        check(bindings().has(owner), "只能从已绑定的商家工作台生成加入码");
+        const code = randomBytes(12).toString("hex");
+        await c.query(
+          "INSERT INTO workspace_invites(owner,digest,expires) VALUES($1,$2,now()+interval '5 minutes') ON CONFLICT(owner) DO UPDATE SET digest=excluded.digest,expires=excluded.expires",
+          [owner, createHash("sha256").update(code).digest("hex")],
+        );
+        return { data: { code } };
+      }
       if (b.action === "pair") {
         const code = room(b.room);
         check(authorized(owner, code), "请在已绑定房间的工作区生成配对码");
@@ -992,7 +1084,7 @@ export async function workspace(
         await mutate(c, owner, b, replay);
       return { data: await snapshot(c, owner, b) };
     });
-    if (!key)
+    if (!key || b.action === "joinWorkspace")
       res.setHeader(
         "Set-Cookie",
         "tide_space=" +
@@ -1031,7 +1123,7 @@ export async function workspace(
 export async function databaseReady() {
   try {
     await db.query(
-      "SELECT spaces.ai_enabled,knowledge.spec FROM sessions,next_plans,spaces,knowledge LIMIT 0",
+      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_replies,desktop_replies.status,workspace_devices.digest FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices LIMIT 0",
     );
     return true;
   } catch {
@@ -1044,8 +1136,92 @@ export async function startAuthorized() {
   if (!approved.size || !target) return;
   const { subscribe } = await import("./pipeline.ts");
   const active = new Map<string, () => Promise<void>>();
+  let dispatchBusy = false;
+  async function tickDesktop() {
+    try {
+      desktop = (await deviceRequest("/readyz"))?.device;
+      deviceSeen = Date.now();
+      const bind = [...approved.values()].find(
+        (b) => b.room === desktop?.roomId,
+      );
+      if (
+        !bind ||
+        !desktop ||
+        !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(desktop.boot)
+      )
+        return;
+      const { boot, run, sender } = desktop;
+      const s = await transaction(async (c) => {
+        await c.query("SELECT id FROM spaces WHERE id=$1 FOR UPDATE", [
+          bind.owner,
+        ]);
+        let session = (
+          await c.query(
+            "SELECT * FROM sessions WHERE owner=$1 AND ended IS NULL",
+            [bind.owner],
+          )
+        ).rows[0];
+        const first = await c.query(
+          "INSERT INTO requests(owner,id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+          [bind.owner, boot],
+        );
+        if (first.rowCount && !session) {
+          session = (
+            await c.query(
+              "INSERT INTO sessions(owner,room,title,mode,request_id) VALUES($1,$2,'采集助手直播','dyhub',$3) RETURNING *",
+              [bind.owner, bind.room, boot],
+            )
+          ).rows[0];
+          await record(c, session, boot, "start", { method: "desktop" });
+        }
+        return session;
+      });
+      if (
+        !sender ||
+        !run ||
+        dispatchBusy ||
+        s?.mode !== "dyhub" ||
+        s.room !== bind.room
+      )
+        return;
+      dispatchBusy = true;
+      void (async () => {
+        try {
+          const job = await transaction((c) => claim(c, s));
+          if (!job) return;
+          const result = await deviceRequest("/reply/" + s.room, {
+            id: job.id,
+            text: job.body,
+            run,
+          });
+          const state = ["submitted", "unknown", "failed"].includes(
+            result?.state,
+          )
+            ? result.state
+            : "unknown";
+          await db.query(
+            "UPDATE desktop_replies SET status=$2,updated=now() WHERE id=$1 AND status='inflight'",
+            [job.id, state],
+          );
+        } catch {
+          console.error("desktop: dispatch interrupted");
+        } finally {
+          dispatchBusy = false;
+        }
+      })();
+    } catch {
+      console.error("desktop: device state unavailable");
+    }
+  }
   const refresh = async () => {
     try {
+      await tickDesktop();
+      await db.query(
+        "UPDATE desktop_replies SET status='unknown',updated=now() WHERE status='inflight' AND updated<now()-interval '15 seconds'",
+      );
+      await db.query(
+        "UPDATE desktop_replies SET status='expired',updated=now() WHERE status='queued' AND created<now()-interval '45 seconds'",
+      );
       const sessions = await db.query(
         "SELECT * FROM sessions WHERE owner=ANY($1::uuid[]) AND mode='dyhub' AND ended IS NULL",
         [Array.from(approved.keys())],
@@ -1069,10 +1245,10 @@ export async function startAuthorized() {
           if (Date.parse(event.timestamp) < s.started.getTime() - 1000) return;
           void transaction(async (c) => {
             const valid = await c.query(
-              "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NULL FOR UPDATE",
+              "SELECT * FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NULL FOR UPDATE",
               [s.id, owner],
             );
-            if (valid.rowCount) await persist(c, s, event);
+            if (valid.rowCount) await persist(c, valid.rows[0], event);
           }).catch(() =>
             console.error("authorized stream: event could not be recorded"),
           );

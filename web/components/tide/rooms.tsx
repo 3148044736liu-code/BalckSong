@@ -1,3 +1,4 @@
+import { ShareWorkspace } from "./desktop-controls";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/base/buttons/button";
 import {
@@ -52,13 +53,13 @@ function DesktopPair({ room }: { room?: string }) {
     <section className="panel stack">
       <div className="between">
         <h2>潮汐采集助手</h2>
-        <a href="/tide-copilot/TideCapture-1.0.0-agent-win-x64.zip" download>
-          下载 Windows 追问版 ↓
+        <a href="/tide-copilot/TideCapture-1.2.0-win-x64.zip" download>
+          下载 Windows 采集助手 1.2 ↓
         </a>
       </div>
       <small>
         将压缩包完整解压，在装有 Chrome
-        的电脑上双击「潮汐采集助手.exe」。追问版使用本场匿名标识区分同名观众。
+        的电脑上双击「潮汐采集助手.exe」。首次配对后会记住设备，下次启动自动接入。发送公屏回复时，请在助手中登录副播账号。
       </small>
       {room ? (
         <>
@@ -201,7 +202,7 @@ export function Rooms({
                   <div className="notice" role="status">
                     {bound
                       ? "已绑定房间，点击「连接直播间」后等待首条弹幕。"
-                      : "当前工作区尚未绑定潮汐采集助手。换电脑后请将页面底部的工作区 ID 提供给管理员。"}{" "}
+                      : "当前工作区尚未绑定潮汐采集助手。可在下方输入工作台加入码。"}{" "}
                     <a
                       target="_blank"
                       rel="noreferrer"
@@ -255,6 +256,7 @@ export function Rooms({
               </form>
             )}
           </section>
+          <ShareWorkspace bound={!!data.configured} />
           <DesktopPair
             key={data.configured}
             room={data.configured ?? undefined}

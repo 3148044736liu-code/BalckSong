@@ -21,12 +21,13 @@ type Job = {
   id: string;
   state: string;
   phase: string;
+  config?: { model?: boolean };
   error?: string;
   progress: Record<string, number>;
   result?: Report;
   stale?: boolean;
 };
-type Finding = { text: string; evidence: string[] };
+type Finding = { text: string; evidence: string[]; focus?: string };
 type Report = {
   needsRefresh?: boolean;
   simulated: boolean;
@@ -53,6 +54,12 @@ type Report = {
       { startMs: number; endMs: number; text: string }
     >;
     mode: string;
+    highlights?: Finding[];
+    traffic?: {
+      samples: number;
+      peak: { online: number; atMs: number };
+      low: { online: number; atMs: number };
+    } | null;
     overview: string;
     blocks: {
       startMs: number;
@@ -93,15 +100,14 @@ export function PostliveReview({
     recordings: { id: string; state: string; last_seq: number | null }[];
     chunks: AudioChunk[];
     jobs: Job[];
-    capabilities: { model: boolean };
+    capabilities: { model: boolean; modelReason?: string | null };
   }>();
   const [jobId, chooseJob] = useState(""),
     [job, setJob] = useState<Job>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [min, setMin] = useState(0),
-    [max, setMax] = useState(60),
-    [model, setModel] = useState(false);
+    [max, setMax] = useState(60);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]),
     [textOffset, setTextOffset] = useState(0),
     [nextText, setNextText] = useState<number | null>(null);
@@ -224,7 +230,7 @@ export function PostliveReview({
     const s = await postApi("/transcripts/" + id);
     playAt(Number(s.start_ms), Number(s.end_ms));
   }
-  async function startAnalysis() {
+  async function startAnalysis(model: boolean) {
     await perform(async () => {
       const r = await postApi("/sessions/" + session.id + "/analyses", "POST", {
         request: crypto.randomUUID(),
@@ -235,10 +241,10 @@ export function PostliveReview({
           model,
         },
       });
+      setJob(undefined);
       chooseJob(r.id);
       setMatchOffset(0);
       setTab("summary");
-      await load();
     });
   }
   async function editMatch(row: QuestionMatch) {
@@ -255,6 +261,35 @@ export function PostliveReview({
     summary = report?.summary,
     chunk = info?.chunks[audioIndex];
   const running = job && !complete.has(job.state);
+  const blocked =
+    busy ||
+    !!running ||
+    !info?.recordings.length ||
+    info.recordings.some((r) => r.state === "recording") ||
+    !Number.isInteger(min) ||
+    !Number.isInteger(max) ||
+    min < 0 ||
+    max > 300 ||
+    min >= max;
+  function showEvidence(item: Finding) {
+    return item.evidence.map((id, i) => {
+      const question = summary?.questionEvidence?.[id];
+      return question ? (
+        <span key={id} className="post-evidence">
+          「{question.text}」 · {duration(question.startMs)}
+        </span>
+      ) : (
+        <button
+          className="post-link"
+          key={id}
+          onClick={() => void perform(() => playEvidence(id))}
+        >
+          <RiPlayCircleLine size={16} aria-hidden="true" /> 回听依据
+          {item.evidence.length > 1 ? " " + (i + 1) : ""}
+        </button>
+      );
+    });
+  }
   const advice =
     summary?.recommendations.map((x) => (typeof x === "string" ? x : x.text)) ??
     [];
@@ -307,31 +342,25 @@ export function PostliveReview({
             onChange={(e) => setMax(Number(e.target.value))}
           />
         </label>
-        <label className="post-toggle">
-          <input
-            type="checkbox"
-            disabled={!info?.capabilities.model}
-            checked={model}
-            onChange={(e) => setModel(e.target.checked)}
-          />
-          生成式 AI 总结{!info?.capabilities.model && "（未启用）"}
-        </label>
         <Button
-          disabled={
-            busy ||
-            !!running ||
-            !info?.recordings.length ||
-            !Number.isInteger(min) ||
-            !Number.isInteger(max) ||
-            min >= max
-          }
-          onClick={() => void startAnalysis()}
+          variant="secondary"
+          disabled={blocked}
+          onClick={() => void startAnalysis(false)}
         >
-          转写并生成复盘
+          转写与规则复盘
+        </Button>
+        <Button
+          disabled={blocked || !info?.capabilities.model}
+          onClick={() => void startAnalysis(true)}
+        >
+          用豆包生成 AI 复盘
         </Button>
       </div>
-      <small>
-        时间范围用于寻找候选，内容相关性需要另行核对。未启用生成式模型时，仍可转写、回听、查看规则关联和原文摘录。
+      <small className="post-note">
+        {info?.capabilities.model
+          ? "AI 复盘会将本场转写、提问和流量统计交给豆包分析，按项目账号计费。已有文字稿会自动复用。"
+          : (info?.capabilities.modelReason ??
+            "正在检查本工作区的 AI 复盘权限…")}
       </small>
       {!info?.recordings.length && (
         <p className="notice">
@@ -387,7 +416,8 @@ export function PostliveReview({
                 {new Date(
                   (j as Job & { created_at: string }).created_at,
                 ).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}{" "}
-                · {statusLabels[j.state] ?? j.state}
+                · {j.config?.model ? "豆包任务" : "规则复盘"} ·{" "}
+                {statusLabels[j.state] ?? j.state}
               </option>
             ))}
           </select>
@@ -409,6 +439,18 @@ export function PostliveReview({
               ? " · " + job.progress.questions + " 个问题"
               : ""}
           </span>
+          {job.config?.model && job.progress.modelCalls > 0 && (
+            <span>
+              豆包已请求 {job.progress.modelCalls} 次
+              {job.progress.totalChapters
+                ? " · 已分析 " +
+                  job.progress.chapters +
+                  "/" +
+                  job.progress.totalChapters +
+                  " 段"
+                : ""}
+            </span>
+          )}
           {running && (
             <Button
               size="small"
@@ -555,30 +597,51 @@ export function PostliveReview({
               <div className="post-overview">
                 <small>
                   {summary.mode === "model"
-                    ? "AI 生成 · 请结合原文核对"
+                    ? "豆包 AI 复盘 · 请结合原文核对"
                     : "规则复盘与原文摘录"}
                 </small>
-                <h3>本场讲了什么</h3>
+                <h3>
+                  {summary.mode === "model" ? "本场经营复盘" : "本场讲了什么"}
+                </h3>
                 <p>{summary.overview}</p>
               </div>
+              {summary.traffic && (
+                <p className="post-note">
+                  在线人数共采样 {summary.traffic.samples} 次，最高{" "}
+                  {summary.traffic.peak.online} 人（
+                  {duration(summary.traffic.peak.atMs)}），最低{" "}
+                  {summary.traffic.low.online} 人（
+                  {duration(summary.traffic.low.atMs)}）。
+                </p>
+              )}
+              {!!summary.highlights?.length && (
+                <section className="post-chapter">
+                  <h3>全场重点</h3>
+                  {summary.highlights.map((item, i) => (
+                    <p key={i}>
+                      {item.focus && (
+                        <strong className="post-badge">{item.focus}</strong>
+                      )}{" "}
+                      {item.text} {showEvidence(item)}
+                    </p>
+                  ))}
+                </section>
+              )}
               {(summary.chapters ?? summary.blocks).map((b, i) => (
                 <article className="post-chapter" key={i}>
                   <h3>
                     {duration(b.startMs)}～{duration(b.endMs)}
                   </h3>
-                  <p>{"overview" in b ? b.overview : b.text}</p>
+                  {"overview" in b && b.overview === summary.overview ? null : (
+                    <p>{"overview" in b ? b.overview : b.text}</p>
+                  )}
                   {"findings" in b ? (
                     b.findings.map((f, j) => (
                       <p key={j}>
-                        {f.text}{" "}
-                        <button
-                          className="post-link"
-                          onClick={() =>
-                            void perform(() => playEvidence(f.evidence[0]))
-                          }
-                        >
-                          听依据
-                        </button>
+                        {f.focus && (
+                          <strong className="post-badge">{f.focus}</strong>
+                        )}{" "}
+                        {f.text} {showEvidence(f)}
                       </p>
                     ))
                   ) : (
@@ -595,9 +658,20 @@ export function PostliveReview({
               ))}
               <h3>下一场可以调整什么</h3>
               <ul>
-                {advice.map((a, i) => (
-                  <li key={i}>{a}</li>
+                {summary.recommendations.map((a, i) => (
+                  <li key={i}>
+                    {typeof a === "string" ? (
+                      a
+                    ) : (
+                      <>
+                        {a.text} {showEvidence(a)}
+                      </>
+                    )}
+                  </li>
                 ))}
+                {!advice.length && (
+                  <li>本场缺少可核实的调整建议，请先核对文字稿和弹幕。</li>
+                )}
               </ul>
               <Button
                 size="small"

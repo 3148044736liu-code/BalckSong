@@ -402,7 +402,7 @@ export function validateModelMatch(
   );
   const evidence = raw.evidence
     .map((x: any) => {
-      const s = segments.find((v) => v.id === x.id);
+      const s = segments.find((v) => v.id === x?.id);
       ensure(
         s &&
           typeof x.quote === "string" &&

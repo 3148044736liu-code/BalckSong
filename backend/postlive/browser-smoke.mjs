@@ -62,6 +62,7 @@ try {
   });
   const session = snap.view;
   await page.reload();
+  await page.getByRole("combobox", { name: "输入来源" }).selectOption("microphone");
   await page.getByRole("button", { name: "开始全程录音", exact: true }).click();
   await page
     .getByRole("button", { name: "停止并保存", exact: true })
@@ -105,7 +106,7 @@ try {
     "PASS offline audio resumed, session end flushed final partial chunk",
   );
   await page
-    .getByRole("button", { name: "转写并生成复盘", exact: true })
+    .getByRole("button", { name: "转写与规则复盘", exact: true })
     .click();
   let job;
   for (let i = 0; i < 60; i++) {

@@ -33,6 +33,7 @@ export async function serve(listener, rooms, collector, bus) {
     ) {
       res.writeHead(200, { "content-type": "application/json" }).end(
         JSON.stringify({
+          device: collector.device?.(),
           configured: rooms.size > 0,
           subscribed: clients.size > 0,
           active: active.size,
@@ -40,6 +41,24 @@ export async function serve(listener, rooms, collector, bus) {
         }),
       );
       return;
+    }
+    const dest = req.url?.match(/^\/reply\/(\d{1,24})$/)?.[1];
+    if (req.method === "POST" && rooms.has(dest) && collector.reply) {
+      try {
+        let body = "";
+        for await (const chunk of req) {
+          if (body.length + chunk.length > 2048)
+            return res.writeHead(413).end();
+          body += chunk;
+        }
+        const { id, run, text } = JSON.parse(body);
+        const state = await collector.reply(id, run, text);
+        return res
+          .writeHead(200, { "Content-Type": "application/json" })
+          .end(JSON.stringify({ state }));
+      } catch {
+        return res.writeHead(400).end();
+      }
     }
     const pair = req.url?.match(/^\/pair\/(\d{1,24})$/)?.[1];
     if (req.method === "POST" && rooms.has(pair) && collector.issue) {

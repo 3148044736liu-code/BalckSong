@@ -1,5 +1,7 @@
 using System;
 using System.Drawing;
+using System.Security.Cryptography;
+using System.Text;
 using System.Diagnostics;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -9,7 +11,7 @@ using System.Threading;
 
 [assembly:AssemblyTitle("潮汐采集助手")]
 [assembly:AssemblyProduct("潮汐副播")]
-[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
 
 class Capture : Form {
     readonly Color sea = Color.FromArgb(19,103,218);
@@ -21,6 +23,18 @@ class Capture : Form {
     Button connect, retry;
     Process worker;
     bool closing;
+    readonly string credential=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TideCopilot","device.bin");
+    string Stored(){
+        try {return Encoding.ASCII.GetString(ProtectedData.Unprotect(File.ReadAllBytes(credential),null,DataProtectionScope.CurrentUser));}
+        catch {return "";}
+    }
+    void SaveCredential(string value){
+        var bytes=ProtectedData.Protect(Encoding.ASCII.GetBytes(value),null,DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(Path.GetDirectoryName(credential));
+        File.WriteAllBytes(credential+".new",bytes);
+        if(File.Exists(credential))File.Replace(credential+".new",credential,null);
+        else File.Move(credential+".new",credential);
+    }
 
     Label Caption(string text,int x,int y,int width,int height,float size,Color color,bool bold=false) {
         var label=new Label { Text=text, Bounds=new Rectangle(x,y,width,height), ForeColor=color,
@@ -70,7 +84,8 @@ class Capture : Form {
             try{Process.Start("https://himice.net/tide-copilot/#postlive");}catch{hint.Text="请打开工作台，点击全程录音；结束本场后查看复盘。";}
         });
         Caption("沿用本场弹幕，录音需主动开启",300,428,196,47,9,gray);
-        Caption("潮汐副播  ·  Windows   1.1.0",275,379,220,33,9,gray);
+        ActionButton("登录副播账号",278,376,214,false,delegate { if(worker==null){state.Text="请先连接工作台";return;} WriteLine("sender");hint.Text="在单独打开的 Chrome 窗口登录非开播账号，保持该窗口在本直播间。"; });
+        Shown+=(s,e)=>{if(Stored().Length>0)Toggle(this,EventArgs.Empty);};
     }
     string FindChrome(){
         foreach(var root in new[]{ "ProgramW6432","ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA" }){
@@ -93,7 +108,8 @@ class Capture : Form {
             return;
         }
         var key=code.Text.Trim().ToLowerInvariant();
-        if(!Regex.IsMatch(key,"^[0-9a-f]{24}$")){
+        if(key.Length==0)key=Stored();
+        if(!Regex.IsMatch(key,@"^(?:[0-9a-f]{24}|resume \d{1,24} [a-f0-9]{64})$")){
             state.Text="请输入完整的 24 位配对码";
             return;
         }
@@ -146,6 +162,10 @@ class Capture : Form {
         catch(InvalidOperationException){}
     }
     void UpdateState(string line){
+        if(Regex.IsMatch(line,@"^credential \d{1,24} [a-f0-9]{64}$")){
+            try {SaveCredential("resume "+line.Substring(11));}catch{hint.Text="无法记住此设备，下次需要重新配对。";} return;
+        }
+        if(line=="sender-error"){hint.Text="副播账号窗口无法打开，请关闭旧窗口后再试。";return;}
         if(line.StartsWith("room ")){room.Text=line.Substring(5);return;}
         if(line.StartsWith("count ")){
             count.Text=line.Substring(6);
@@ -154,7 +174,7 @@ class Capture : Form {
         }
         retry.Enabled=line=="error" || line=="closed" || line=="live";
         switch(line){
-            case "ready":state.Text="配对成功 · 等待工作台";hint.Text="请在工作台点击「连接直播间」。保持本助手运行即可。";break;
+            case "ready":state.Text="配对成功 · 等待工作台";hint.Text="保持助手运行，工作台将自动接入。";break;
             case "connecting":state.Text="正在打开直播间…";hint.Text="请保持采集窗口打开，系统将自动接收新评论。";break;
             case "live":state.Text=count.Text=="0"?"直播中 · 等待新弹幕":"采集中 · 已收到弹幕";hint.Text="保持 Chrome 窗口打开。在工作台开启全程录音；弹幕与口播按同一场次归档。";break;
             case "closed":state.Text="暂未开播或采集窗口已关闭";hint.Text="确认开播后可重新打开采集窗口。下播后请在工作台结束记录。";break;
@@ -163,7 +183,7 @@ class Capture : Form {
             default:
                 finished=true;
                 state.Text=line=="denied"?"配对码失效或已使用":line=="replaced"?"已切换至另一台设备":line=="offline"?"无法连接工作台":"已断开";
-                hint.Text="再次连接时，请在工作台获取新的配对码。";
+                hint.Text="已记住的设备可直接重连。若已更换设备，请重新配对。";
                 break;
         }
     }
