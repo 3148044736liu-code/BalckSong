@@ -1,0 +1,128 @@
+.feed {
+  --side-inset: clamp(14px, 7%, 30px);
+  list-style: none;
+  overflow-x: hidden;
+}
+
+.viewer,
+.staff {
+  max-inline-size: calc(100% - var(--side-inset));
+  overflow-wrap: anywhere;
+}
+
+.viewer {
+  margin-inline-end: auto;
+}
+
+.viewer :global(.content) {
+  min-inline-size: 0;
+}
+
+.viewer :global(.row) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.staff {
+  inline-size: fit-content;
+  margin: 5px 0 5px auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px 3px 10px 10px;
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.staff[data-participant-role="host"] {
+  background: var(--canvas);
+}
+
+.byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 2px 6px;
+  margin-block-end: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.badge {
+  color: var(--ocean);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.staff[data-participant-role="host"] .badge {
+  color: var(--green);
+}
+
+.byline time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.staff p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-inline-size: 0;
+}
+
+.filters > :global([role="radiogroup"]) {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.category {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.category select {
+  max-inline-size: 12em;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px 5px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.answerDot {
+  --dot-color: light-dark(#b45a16, #ffae6a);
+  flex: none;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 24px;
+}
+
+.answerDot[data-answered="true"] {
+  --dot-color: var(--green);
+}
+
+.answerDot[data-submitted="true"][data-answered="false"]::before {
+  background: var(--surface);
+  border: 2px solid var(--dot-color);
+}
+
+.answerDot::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dot-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dot-color) 18%, transparent),
+    0 0 5px color-mix(in srgb, var(--dot-color) 45%, transparent);
+}

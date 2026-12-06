@@ -1,0 +1,11 @@
+[Unit]
+Description=Private Tide Copilot HTTPS ingress
+
+[Socket]
+ListenStream=/run/hai-tide-copilot-studio.sock
+SocketMode=0600
+SocketUser=www-data
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

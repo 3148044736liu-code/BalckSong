@@ -1,0 +1,1 @@
+ALTER TABLE next_plans ALTER COLUMN source DROP NOT NULL;

@@ -1,0 +1,175 @@
+.kb-top-actions {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.kb-top-actions > button {
+  min-height: 44px;
+}
+.kb-qa:modal {
+  width: min(820px, calc(100% - 32px));
+}
+.kb-qa .kb-dialog-head > div:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.kb-qa-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.kb-qa-scope {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+.kb-qa-scope label {
+  flex: none;
+  font-weight: 600;
+}
+.kb-qa .kb-qa-scope select {
+  width: auto;
+  max-width: 260px;
+}
+.kb-qa-scope > span {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.kb-qa-examples {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kb-qa-examples button {
+  font-weight: 400;
+}
+.kb-qa #kb-qa-input {
+  min-height: 112px;
+  max-height: 240px;
+  font-size: 16px;
+  line-height: 1.8;
+}
+.kb-qa-submit {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+.kb-qa-submit p,
+.kb-qa-footnote {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 0;
+}
+.kb-qa-submit > button {
+  flex-shrink: 0;
+}
+.kb-qa-notice {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--kb-tint);
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 0;
+}
+.kb-qa-answer {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--kb-paper);
+  padding: 20px;
+}
+.kb-qa-answer-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ocean);
+  margin-bottom: 14px;
+}
+.kb-qa-answer-title h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+}
+.kb-qa-answer-title small {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.kb-qa-passage {
+  padding-block: 14px;
+  border-bottom: 1px solid var(--kb-rule);
+}
+.kb-qa-passage > p {
+  font-size: 18px;
+  line-height: 1.85;
+  margin: 0 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.kb-qa-passage summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--ocean);
+  flex-wrap: wrap;
+}
+.kb-qa-passage summary::after {
+  content: "查看原文";
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+.kb-qa-passage details[open] summary::after {
+  content: "收起原文";
+}
+.kb-qa-passage summary > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.kb-qa-passage summary:focus-visible {
+  outline: 2px solid var(--ocean);
+  outline-offset: 5px;
+  border-radius: 4px;
+}
+.kb-qa-source {
+  margin-top: 12px;
+  border-radius: 10px;
+  background: var(--kb-tint);
+  padding: 12px 14px;
+}
+.kb-qa-source small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.kb-qa-source p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.8;
+  margin: 8px 0 0;
+}
+.kb-qa-footnote {
+  margin-top: 14px;
+}
+@media (max-width: 640px) {
+  .kb-top-actions {
+    flex-wrap: wrap;
+  }
+  .kb-qa-scope {
+    flex-wrap: wrap;
+  }
+  .kb-qa-scope > span {
+    margin-inline-start: 0;
+  }
+  .kb-qa-answer {
+    padding: 14px;
+  }
+  .kb-qa-passage > p {
+    font-size: 16px;
+  }
+}

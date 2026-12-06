@@ -1,0 +1,28 @@
+[Unit]
+Description=Tide Copilot live host transcription and answer matching
+After=network-online.target postgresql.service
+
+[Service]
+User=tide_copilot
+Group=tide_copilot
+WorkingDirectory=/run/tide-live-asr/backend
+BindReadOnlyPaths=/opt/hai-apps/tide-copilot/current:/run/tide-live-asr
+BindReadOnlyPaths=/var/lib/hai-apps/tide-copilot/postlive:/run/tide-asr-audio
+Environment=TIDE_POSTLIVE_DATA=/run/tide-asr-audio
+Environment=TIDE_POSTLIVE_ALLOW_MODEL=1
+EnvironmentFile=/etc/hai-apps/tide-copilot/agent.env
+EnvironmentFile=/etc/hai-apps/tide-copilot/asr.env
+ExecStart=/usr/local/bin/node postlive/live-asr.ts
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+TasksMax=32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

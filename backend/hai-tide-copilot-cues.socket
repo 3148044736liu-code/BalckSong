@@ -1,0 +1,10 @@
+[Unit]
+Description=Tide live topic suggestions socket
+[Socket]
+ListenStream=/run/hai-tide-copilot-cues.sock
+SocketUser=www-data
+SocketGroup=www-data
+SocketMode=0600
+RemoveOnStop=true
+[Install]
+WantedBy=sockets.target

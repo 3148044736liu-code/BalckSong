@@ -1,0 +1,22 @@
+openapi: 3.1.0
+info:
+  title: 潮汐副播专用采集端
+  version: 1.0.0
+servers:
+  - url: /tide-copilot/api
+paths:
+  /studio:
+    get:
+      summary: 升级为专用双向 WebSocket 连接，帧协议见 README
+      security:
+        - studioBearer: []
+      responses:
+        '101': {description: 开始 WebSocket 会话}
+        '403': {description: 升级凭据校验失败或带有浏览器 Origin}
+        '404': {description: 普通 HTTP 请求}
+components:
+  securitySchemes:
+    studioBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: 64 lowercase hexadecimal characters

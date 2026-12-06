@@ -1,0 +1,25 @@
+[Unit]
+Description=Tide merchant password login
+Requires=hai-tide-copilot-login.socket
+After=postgresql.service
+[Service]
+User=tide_copilot
+Group=tide_copilot
+WorkingDirectory=/run/tide-login/backend
+BindReadOnlyPaths=/opt/hai-apps/tide-copilot/login-current:/run/tide-login
+Environment=PYTHONPATH=/run/tide-login/vendor
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/hai-apps/tide-copilot/hub.env
+EnvironmentFile=/etc/hai-apps/tide-copilot/admin-login.env
+ExecStart=/usr/local/bin/node merchant-login.ts
+StateDirectory=hai-tide-login
+StateDirectoryMode=0700
+UMask=0077
+PrivateNetwork=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=500M
+Restart=on-failure
