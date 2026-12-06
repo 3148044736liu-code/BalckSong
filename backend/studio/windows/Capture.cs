@@ -9,8 +9,8 @@ using System.Windows.Forms;
 using System.Reflection;
 using System.Threading;
 
-[assembly:AssemblyTitle("聊一寮采集")]
-[assembly:AssemblyProduct("聊一寮采集")]
+[assembly:AssemblyTitle("聊一寮Agent助手")]
+[assembly:AssemblyProduct("聊一寮Agent助手")]
 [assembly:AssemblyVersion("1.4.3.0")]
 
 class Capture : Form {
@@ -82,7 +82,7 @@ class Capture : Form {
         AcceptButton=show && worker==null?connect:null;
     }
     Capture(){
-        Text="聊一寮采集";
+        Text="聊一寮Agent助手";
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
         ClientSize=new Size(524,460);
@@ -97,7 +97,7 @@ class Capture : Form {
                 Controls.Add(new PictureBox {Image=mark.ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(22,18,50,50)});
             }
         }
-        Caption("聊一寮采集",80,18,228,49,20,ink,true);
+        Caption("聊一寮Agent助手",80,18,270,49,20,ink,true);
         ActionButton("打开工作台  ↗",360,23,136,true,delegate {
             if(online){WriteLine("access open");return;}
             try{Process.Start("https://himice.net/tide-copilot/");}catch{hint.Text="请在浏览器打开 himice.net/tide-copilot/";}
@@ -271,7 +271,7 @@ class Capture : Form {
     [STAThread] static void Main(){
         bool unique;
         using(var mutex=new Mutex(true,@"Local\TideCaptureDesktop",out unique)){
-            if(!unique){MessageBox.Show("请切换到已打开的聊一寮采集。");return;}
+            if(!unique){MessageBox.Show("请切换到已打开的聊一寮Agent助手。");return;}
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new Capture());

@@ -1,3 +1,4 @@
+import { captureName } from "@/lib/capture-client";
 import { LargeReply, ReplyReader } from "./reply-reader";
 import { ClosingCue } from "./closing-cue";
 import { LivePrompter } from "./live-prompter";
@@ -394,7 +395,7 @@ export function Live({
                   : "重新回放"}
             </Button>
             {feed.state !== "未开始" && (
-              <small role="status">聊一寮采集 · {feed.state}</small>
+              <small role="status">{captureName} · {feed.state}</small>
             )}
           </>
         )}

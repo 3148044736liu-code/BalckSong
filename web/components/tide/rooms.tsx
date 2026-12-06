@@ -1,4 +1,4 @@
-import { captureDownload, captureVersion } from "@/lib/capture-client";
+import { captureDownload, captureName, captureVersion } from "@/lib/capture-client";
 import { RoomSync } from "./room-sync";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/base/buttons/button";
@@ -39,8 +39,8 @@ function DesktopPair({ room }: { room?: string }) {
     <details className="room-settings">
       <summary>配置采集电脑</summary>
       <div className="stack">
-        <a href={captureDownload} download>
-          下载聊一寮采集 {captureVersion}（Windows）
+        <a href={captureDownload} download={captureName + "-" + captureVersion + "-win-x64.zip"}>
+          下载{captureName} {captureVersion}（Windows）
         </a>
         <small>
           新采集电脑首次配对一次。已配对的电脑直接启动助手即可，副播账号在同一个直播间窗口登录。
