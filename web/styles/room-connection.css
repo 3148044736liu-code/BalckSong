@@ -274,3 +274,6 @@ main.wrap > .live-status-wrap { margin-block: 8px 12px; }
     max-width: min(320px, 100%);
   }
 }
+
+.assist-answer .reply-compose .reply-actions { flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.public-reply-buttons { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 0.5rem; }

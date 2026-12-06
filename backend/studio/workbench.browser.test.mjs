@@ -17,6 +17,47 @@ const menus=[
   {link:1, name:"文昌椰奶鸡双人餐", detail:"文昌鸡半只，松阪猪肉、墨鱼丸、木瓜、玉米、响铃卷，芋头饭；含调料、锅底。"},
   {link:2, name:"海岛小聚椰奶鸡", detail:"文昌鸡一只，松阪猪肉、虾滑、墨鱼丸、玉米、响铃卷、木瓜，鲜榨椰奶、芋头饭；含调料、锅底。"},
 ];
+async function manualControls({desk, chrome, chat}) {
+  const actions=desk.getByRole("group",{name:"公屏回复操作"});
+  const button=name=>actions.getByRole("button",{name,exact:true});
+  const receipt=()=>actions.getByText(/手动回复.*已在抖音页面提交/).waitFor({timeout:25000});
+  chat("manual-edit","主播你好");
+  await desk.locator(".chat button.message").filter({hasText:"主播你好"}).first().click();
+  for(const label of ["复制","编辑","发送"]) await button(label).waitFor();
+  await button("编辑").click();
+  const box=actions.getByRole("textbox");
+  const ready=()=>desk.waitForFunction(()=>!!document.querySelector("[data-public-send]:enabled"),null,{timeout:16000});
+  await box.fill("海边见");
+  await ready();
+  await box.press("Shift+Enter");
+  await box.press("End");
+  await box.press("a");
+  assert.match(await box.inputValue(),/海边见\na/);
+  await box.dispatchEvent("keydown",{key:"Enter",code:"Enter",isComposing:true,bubbles:true});
+  assert.deepEqual(await chrome.evaluate(()=>window.sent),[]);
+  await box.fill("🌊".repeat(51));assert.ok(await button("发送").isDisabled());
+  await box.fill("欢迎来荣山寮。");
+  await ready();
+  await desk.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:new URL(desk.url()).origin});
+  await button("复制").click();
+  assert.equal(await desk.evaluate(()=>navigator.clipboard.readText()),"欢迎来荣山寮。");
+  await box.press("Enter");
+  await desk.keyboard.press("Enter");
+  await receipt();
+  assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);
+  chat("manual-button","大家好");
+  const select=desk.locator(".chat button.message").filter({hasText:"大家好"}).first();
+  await select.click();
+  await button("发送").click();
+  await receipt();
+  assert.equal(await chrome.evaluate(()=>window.sent.length),2);
+  chat("manual-shortcut","晚上好");
+  await desk.locator(".chat button.message").filter({hasText:"晚上好"}).first().click();
+  await desk.keyboard.press("Enter");
+  await receipt();
+  assert.equal(await chrome.evaluate(()=>window.sent.length),3);
+  console.log("PASS inline copy/edit/send, click, Enter from selection and editor, IME, Shift+Enter, length and duplicate-press protection");
+}
 async function handsFree({desk,context,chrome,base,chat}) {
   const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
   const saved=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") &&
@@ -61,6 +102,15 @@ async function handsFree({desk,context,chrome,base,chat}) {
     questions.push(question);
   }
   const quiet=["你猜我口袋里有几枚硬币","这个细节怎么理解","海浪卷起来是什么形状","猜猜我桌上的纸折了几次"];
+  if(agent){
+    const [question,reply]=agentExamples[3];
+    const before=await chrome.evaluate(()=>window.sent.length);
+    chat("parking-a",question);
+    chat("parking-a",question); // transport replay
+    chat("parking-b",question,"cd".repeat(32)); // a second viewer, same wording
+    await chrome.waitForFunction(n=>window.sent.length>=n+2,before,{timeout:36000});
+    assert.deepEqual(await chrome.evaluate(n=>window.sent.slice(n),before),[reply,reply]);
+  }
   const beforeQuiet=await chrome.evaluate(()=>window.sent.length);
   if(agent) for(const [i,q] of quiet.entries()) chat("quiet-"+i,q);
   for(let i=0;i<90;i++){
@@ -72,7 +122,14 @@ async function handsFree({desk,context,chrome,base,chat}) {
     const withheld=!agent || quiet.every(q=>data.events?.some(e=>e.payload?.content===q && e.payload.publicDecision==="skip" && !e.delivery && !e.payload.publicDraft));
     if (withheld && questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
       e.delivery_mode==="auto" && e.delivery==="submitted" && (!agent || (e.payload?.publicPlanLocked==="agent" && e.payload?.publicDraft===agentExamples.find(([ask])=>ask===q)?.[1]))))){
-      if(agent) assert.equal(await chrome.evaluate(()=>window.sent.length),beforeQuiet);
+      if(agent) {
+        const parking=data.events.filter(e=>e.payload?.content===agentExamples[3][0]);
+        assert.equal(parking.length,3);
+        assert.equal(new Set(parking.map(e=>e.event_id)).size,3);
+        if(!parking.every(e=>e.delivery==="submitted" && e.delivery_mode==="auto")) continue;
+        assert.equal(await chrome.evaluate(()=>window.sent.length),beforeQuiet);
+        console.log("PASS repeated viewer questions submitted individually, one event replay deduplicated");
+      }
       console.log("PASS hands-free:",questions.length,"viewer questions, workbench closed, browser submitted and acknowledged each",agent?"general and grounded answers; four abstentions without delivery":party?"party menus":local?"local guide and weather":"menus and conversation");
       return;
     }
@@ -200,10 +257,11 @@ if(process.argv[2]==="fixture") {
     const desk=await context.newPage(),errors=[];desk.on("pageerror",e=>errors.push(e.message));
     desk.setDefaultTimeout(11000);
     await desk.goto(base+"#device="+ticket);
+    const chat = (id,content,viewer="ab".repeat(32))=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
+      type:"chat",id,roomId:room,ts:Date.now(),user:{viewer,nickname:viewer.startsWith("ab")?"测试观众":"第二位观众"},data:{content}
+    }}));
     if (process.argv.includes("--handsfree")) {
-      const chat = (id,content)=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
-        type:"chat",id,roomId:room,ts:Date.now(),user:{viewer:"ab".repeat(32),nickname:"测试观众"},data:{content}
-      }}));
+      if(process.argv.includes("--manual-controls")) await manualControls({desk,chrome,chat});
       await handsFree({desk,context,chrome,base,chat});
     } else {
       await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
@@ -232,19 +290,8 @@ if(process.argv[2]==="fixture") {
       await second.close();
       assert.equal(dispatchCount, 0);
       console.log("PASS all three reply modes persisted across two PC views without dispatching a message");
-      ws.send(JSON.stringify({run,sync,roomId:room,event:{type:"chat",id:"ui-case",roomId:room,ts:Date.now(),user:{nickname:"验收观众"},data:{content:"门店地址在哪里"}}}));
-      const chat=desk.locator(".message").filter({hasText:"门店地址在哪里"}).first();await chat.click();
-      await desk.getByRole("button",{name:"公屏回复与详情",exact:true}).click();
-      const dialog=desk.getByRole("dialog",{name:"回复详情"});
-      const box=dialog.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
-      assert.equal(await box.inputValue(),(await dialog.locator(".dialog-spoken").innerText()).trim());
-      await box.fill("🌊".repeat(50));assert.ok(await send.isEnabled());
-      await box.fill("🌊".repeat(50)+"。");assert.ok(await send.isDisabled());
-      assert.equal(dispatchCount,0);
-      await box.fill("欢迎来荣山寮。");await send.click();
-      await desk.getByText(/手动回复.*已在抖音页面提交/).waitFor();
-      assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);assert.equal(dispatchCount,1);
-      await dialog.getByRole("button",{name:"关闭",exact:true}).click();
+      await manualControls({desk,chrome,chat});
+      assert.equal(dispatchCount,3);
       await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
       const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
       await draft.getByRole("tooltip").waitFor();

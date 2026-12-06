@@ -1,8 +1,9 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Button } from "@/components/base/buttons/button";
 import { type Entry, type Workspace } from "@/lib/workspace";
 
+import { ReplyReader } from "./reply-reader";
 import { reasonText } from "./connection-strip";
 const maxPublicCharacters = 50;
 const states: Record<string, string> = {
@@ -14,99 +15,95 @@ const states: Record<string, string> = {
   expired: "已超时，未提交",
   cancelled: "已取消",
 };
-export function DesktopReply({
-  w,
-  event,
-  suggestion,
-}: {
+export function DesktopReply({ w, event, suggestion, active }: {
   w: Workspace;
   event: Entry;
   suggestion: string;
+  active: boolean;
 }) {
-  const [draft, edit] = useState<string | null>(null);
-  const body = draft ?? ([...suggestion.trim()].length <= maxPublicCharacters ? suggestion : "这个问题我帮您核对一下，确认后回复。"),
-    text = body.trim(),
-    count = [...text].length;
-  const retry =
-    !!event.delivery &&
-    ["failed", "expired", "cancelled"].includes(event.delivery);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [copied, setCopied] = useState("");
+  const [sending, setSending] = useState(false);
+  const locked = useRef(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const retry = !!event.delivery && ["failed", "expired", "cancelled"].includes(event.delivery);
   const editable = !event.delivery || retry;
-  const reason = !count
-    ? "请输入回复内容"
-    : count > maxPublicCharacters
-      ? "超出 " + (count - maxPublicCharacters) + " 个字符，请精简后发送"
-      : /[\u0000-\u001f\u007f]/u.test(text)
-        ? "请改为单行回复"
-        : w.refreshFailed
-          ? "状态刷新中断，请恢复连接"
-          : !w.data.senderReady
-            ? reasonText(
-                w.data.connection?.reason === "ready"
-                  ? "sender_unready"
-                  : w.data.connection?.reason,
-              )
-            : "";
-  return (
-    <div className="reply-compose">
-      {editable && !event.answered && w.session?.autoReplyMode !== "off" && event.payload.autoReplyHint && (
-        <small className="send-hint">需主播确认 · {event.payload.autoReplyHint}</small>
-      )}
-      {event.delivery && (
-        <p role="status">
-          {event.delivery_mode === "auto" ? "自动回复" : "手动回复"} ·{" "}
-          {states[event.delivery] ?? event.delivery}
-          {event.delivery_mode === "auto" && event.payload.publicReplyParts && (
-            <> · 第 {(event.payload.publicReplyPart ?? 0) + 1}/{event.payload.publicReplyParts.length} 段</>
-          )}
-          {event.delivery === "failed" && !event.delivery_reason && "。采集端未返回具体原因，请在采集窗口检查登录、发言提示和草稿。"}
-          {event.delivery_reason && event.delivery !== "submitted" && (
-            <>。{reasonText(event.delivery_reason)}</>
-          )}
-        </p>
-      )}
-      {editable && (
-        <>
-          <label>
-            发往公屏的回复
-            <textarea
-              rows={2}
-              aria-label="公屏回复内容"
-              value={body}
-              onChange={(e) => edit(e.target.value)}
-            />
-          </label>
-          {count > maxPublicCharacters &&
-            event.payload.brief &&
-            [...event.payload.brief.trim()].length <= maxPublicCharacters && (
-              <Button
-                size="small"
-                variant="secondary"
-                onClick={() => edit(event.payload.brief ?? "")}
-              >
-                使用简短建议
-              </Button>
-            )}
-          <div className="reply-actions">
-            <small className="send-hint">
-              {reason || "由采集电脑的副播账号提交"} · {count}/{maxPublicCharacters}
-            </small>
-            <Button
-              disabled={w.busy || !!reason}
-              onClick={() =>
-                w.act("sendReply", {
-                  session: w.session?.id,
-                  event: event.event_id,
-                  text,
-                })
-              }
-            >
-              {retry ? "重试发送" : "确认发送"}
-            </Button>
-          </div>
-        </>
-      )}
+  const body = editable ? draft ?? suggestion : suggestion;
+  const text = body.trim().replace(/(?:\r\n|[\r\n])+/gu, " ");
+  const count = [...text].length;
+  const reason = !count ? "请输入回复内容"
+    : count > maxPublicCharacters ? "超过 50 个字符，请编辑后发送"
+    : /[\u0000-\u001f\u007f]/u.test(text) ? "回复含无效字符，请编辑后发送"
+    : w.refreshFailed ? "连接中断，正在刷新发送状态"
+    : !w.data.senderReady ? reasonText(w.data.connection?.reason === "ready" ? "sender_unready" : w.data.connection?.reason)
+    : "";
+  const canSend = editable && !reason && !w.busy && !sending;
+  async function send() {
+    if (!canSend || locked.current) return;
+    locked.current = true;
+    setSending(true);
+    try {
+      if (await w.act("sendReply", { session: w.session?.id, event: event.event_id, text })) {
+        setEditing(false);
+      }
+    } finally {
+      locked.current = false;
+      setSending(false);
+    }
+  }
+  useEffect(() => {
+    if (!active) return;
+    function onEnter(e: KeyboardEvent) {
+      if (e.key !== "Enter" || e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
+          e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || !panel.current?.getClientRects().length ||
+          document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const control = target?.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="tab"], [role="radio"], [role="combobox"]');
+      if (control && control !== editor.current && !control.matches('.chat button.message[aria-pressed="true"], [data-public-send]')) return;
+      if (!canSend) return;
+      e.preventDefault();
+      if (!e.repeat) void send();
+    }
+    window.addEventListener("keydown", onEnter);
+    return () => window.removeEventListener("keydown", onEnter);
+  });
+  useEffect(() => { setCopied(""); }, [text]);
+  const pendingReview = !event.delivery && w.session?.autoReplyMode === "auto" &&
+    ["queued", "running"].includes(event.payload.state ?? "");
+  return <>
+    <ReplyReader text={body || (event.payload.publicDecision === "skip" ? "助手已跳过，本条未发公屏。" : "正在等待回复建议")} />
+    <div className="reply-compose" ref={panel} role="group" aria-label="公屏回复操作">
+    {editing && editable && <label>公屏回复内容
+      <textarea aria-label="公屏回复内容" ref={editor} autoFocus rows={2} value={body}
+        onChange={e => setDraft(e.target.value)} />
+    </label>}
+    <div className="reply-actions">
+      <small className="send-hint" role="status">
+        {event.delivery && <>{event.delivery_mode === "auto" ? "自动回复" : "手动回复"} · {states[event.delivery] ?? event.delivery}
+          {event.delivery_mode === "auto" && (event.payload.publicReplyParts?.length ?? 0) > 1 &&
+            <> · 第 {(event.payload.publicReplyPart ?? 0) + 1}/{event.payload.publicReplyParts?.length} 段</>}
+          {event.delivery_reason && event.delivery !== "submitted" && <> · {reasonText(event.delivery_reason)}</>}
+        </>}
+        {editable && <>{event.delivery && " · "}{reason || (pendingReview ? "智能体正在判断是否自动回复" :
+          event.payload.autoReplyHint && w.session?.autoReplyMode !== "off" ? event.payload.autoReplyHint : "回车发送")}
+          {editing && <> · Shift + 回车换行 · {count}/50</>}</>}
+      </small>
+      <div className="public-reply-buttons">
+        <Button size="small" variant="secondary" disabled={!text} onClick={async () => {
+          try { await navigator.clipboard.writeText(text); setCopied("已复制"); }
+          catch { setCopied("请选中文字复制"); }
+        }}>{copied || "复制"}</Button>
+        <Button size="small" variant="secondary" aria-expanded={editing && editable}
+          disabled={!editable || sending} onClick={() => setEditing(value => !value)}>
+          {editing ? "收起编辑" : "编辑"}
+        </Button>
+        <Button size="small" data-public-send aria-keyshortcuts="Enter" disabled={!canSend}
+          onClick={() => void send()}>{sending ? "发送中" : "发送"}</Button>
+      </div>
     </div>
-  );
+  </div></>;
 }
 const replyModes = [
   { id: "auto", label: "完全自动", hint: "常见问题有依据就直接发送，含已核实的套餐和组合问答。资料不足时提醒主播。" },

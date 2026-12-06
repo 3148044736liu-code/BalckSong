@@ -78,9 +78,10 @@ async function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" 
 }
 export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) {
   const mode = s.auto_reply_mode ?? (s.auto_replies ? "smart" : "off");
+  // Smart mode can share a suggestion group. Full auto tracks each platform event independently.
   if ((mode !== "auto" && mode !== "smart") || s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
       p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant" ||
-      p.group !== id || !canAutoReply(p.priority,p.content,mode)) return;
+      (mode === "smart" && p.group !== id) || !canAutoReply(p.priority,p.content,mode)) return;
   const decision = await eventDecision(c, s.owner, p, mode);
   if (mode==="auto" && p.state==="queued" && p.version && p.priority!=="P0" &&
       !sensitive(p.content.normalize("NFKC"))) {
@@ -149,7 +150,7 @@ export async function claim(c: PoolClient, s: any) {
   if (next.mode === "auto") {
     const p = next.payload;
     const eligible = (live.auto_reply_mode === "auto" || live.auto_reply_mode === "smart") && !next.answered && !p.ignored && !p.blocked &&
-      p.group === next.event_id && p.priority !== "P0" && canAutoReply(p.priority,p.content,live.auto_reply_mode) &&
+      (live.auto_reply_mode === "auto" || p.group === next.event_id) && p.priority !== "P0" && canAutoReply(p.priority,p.content,live.auto_reply_mode) &&
       p.participantRole !== "host" && p.participantRole !== "assistant" &&
       !(live.auto_reply_mode === "smart" && next.minimum_mode === "auto");
     const decision = eligible ? await eventDecision(c, s.owner, p, live.auto_reply_mode) : null;

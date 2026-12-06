@@ -643,6 +643,11 @@ export function Live({
                 <div className="assist-answer">
                   <h3>{tab === "voice" ? <RiChatVoiceLine /> : <RiMessage3Line />}
                     {tab === "voice" ? "主播口播建议" : "助手回复建议"}</h3>
+                  {w && record && session?.mode === "dyhub" && !session.ended && selected !== null &&
+                    w.messages[selected]?.source === "dyhub" && tab === "assist" ? (
+                    <DesktopReply key={session.id + ":" + w.messages[selected].event_id} w={w}
+                      event={w.messages[selected]} active={active} suggestion={record.publicDraft ?? brief ?? ""} />
+                  ) : (<>
                   <ReplyReader key={replyId} text={skipped ? "助手已跳过，本条未发公屏。" : displayReply || "正在等待回复建议"} />
                   <div className="assist-actions">
                     <Button leadingIcon={RiFileCopyLine} variant="secondary" size="small" disabled={!displayReply}
@@ -650,11 +655,8 @@ export function Live({
                         try { await navigator.clipboard.writeText(displayReply); setCopied("已复制"); }
                         catch { setCopied("请选中文字复制"); }
                       }}>{copied || "复制"}</Button>
-                    {record && session?.mode === "dyhub" && !session.ended && selected !== null && w?.messages[selected]?.source === "dyhub" &&
-                      <Button size="small" aria-haspopup="dialog" onClick={() => replyDialog.current?.showModal()}>
-                        {w.messages[selected].delivery ? "查看发送状态" : "编辑公屏回复"}
-                      </Button>}
                   </div>
+                  </>)}
                 </div>
                 {tab === "assist" && <div className="assist-followup">
                   <h3><RiChatVoiceLine />主播口播建议</h3>
@@ -676,17 +678,6 @@ export function Live({
                     </div>
                     <p className="dialog-spoken">{spoken}</p>
                 {w && record && <LibraryHints w={w} question={record.content} />}
-                {w &&
-                  session?.mode === "dyhub" &&
-                  !session.ended &&
-                  selected !== null &&
-                  w.messages[selected]?.source === "dyhub" && (
-                    <DesktopReply suggestion={record?.publicDraft ?? record?.brief ?? displayReply}
-                      key={w.messages[selected].event_id}
-                      w={w}
-                      event={w.messages[selected]}
-                    />
-                  )}
                 {w && record?.priority && selected !== null && (
                   <div className="agent-info">
                     <small>

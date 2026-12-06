@@ -715,10 +715,11 @@ async function mutate(
         ).rowCount,
         "请选择本场真实弹幕",
       );
-      await c.query(
+      const sent = await c.query(
         "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,proof_key=NULL,minimum_mode='smart',created=clock_timestamp(),updated=clock_timestamp(),failure_reason=NULL,attempt_id=NULL WHERE desktop_replies.status IN ('failed','expired','cancelled')",
         [s.id, id, text],
       );
+      check(sent.rowCount, "这条回复已进入发送流程，请查看发送状态");
       return;
     }
     case "speech": {
@@ -1079,7 +1080,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       if ((!p.agentAnswer || p.publicPlanLocked) && typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
         p.publicDraft = p.publicReplyParts[p.publicReplyPart] ?? p.publicDraft;
       if (p.publicDecision==="skip" && !row.delivery) p.publicDraft="";
-      if (row.delivery_mode==="auto" && ["inflight","submitted","unknown"].includes(row.delivery) && row.delivery_body)
+      if (row.delivery_body && (row.delivery_mode==="manual" || ["inflight","submitted","unknown"].includes(row.delivery)))
         p.publicDraft=row.delivery_body;
       if (
         row.payload.dialogueVersion >= 2 &&
