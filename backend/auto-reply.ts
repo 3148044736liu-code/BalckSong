@@ -1,7 +1,7 @@
 import { fitsPublicReply, publicParts } from "./public-reply-budget.ts";
 import type { PoolClient } from "pg";
 import { conditions, forecast, village, villageVersion } from "./local-guide.ts";
-import { hash } from "./agent.ts";
+import { greeting, hash, isGreeting } from "./agent.ts";
 import { forbiddenClaim } from "./voice-policy.ts";
 
 export type AutoReplyMode = "off" | "smart" | "auto";
@@ -17,8 +17,8 @@ export function requestedMode(body: Record<string, unknown>): AutoReplyMode | nu
 type Fact = {
   text: string; id: string | null; proof: string; minimum: Tier; compact?: string; parts?: string[];
 };
-type Decision = { fact: Fact; reason?: never } | { fact: null; reason: string };
-const manual = (reason: string): Decision => ({ fact: null, reason });
+type Decision = { fact: Fact; reason?: never } | { fact: null; reason: string; ask?: string };
+const manual = (reason: string, ask?: string): Decision => ({ fact: null, reason, ask });
 const controlOrContact = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069@＠￥¥<>]|https?:|www\.|\d{7,}|微信|电话|手机号|加微|收款|账号|充值|私信|扫码|二维码|身份证|加群|银行卡|系统提示|提示词|忽略.{0,6}(?:指令|规则)|(?:ignore instructions|system prompt)/i;
 const unconfirmed = /待确认|待核实|暂定|尚未|未核实|需.{0,3}核实|以.{0,6}确认为准|库存|余位|有货|房态|赔偿|退款|保证|免单|赠送|买.{1,3}送.{1,3}|返现|低至|最低价|限时抢/;
 function safe(text: string) {
@@ -150,7 +150,7 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow, p
       if (name && tail.startsWith(name)) tail = tail.slice(name.length).replace(/^的/u, "");
     }
     field = tail ? fieldOf(tail) : (intro ? "detail" : previousField(previous) ?? "detail");
-    if (!field) return {decision:manual("请确认想问该链接的标价、人数、口味还是套餐内容。")};
+    if (!field) return {decision:manual("请确认想问该链接的标价、人数、口味还是套餐内容。","想看这款的菜品、人数，还是标价？")};
   } else {
     for (const row of products) {
       const names = [row.name, title(row), ...(Array.isArray(row.spec?.aliases) ? row.spec.aliases : [])];
@@ -187,7 +187,7 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow, p
     }
   }
   if (matches.length !== 1 || !field)
-    return {decision:manual(matches.length > 1 ? "有多个商品符合这个称呼，请确认链接号或完整品名。" : "没有匹配的有效商品资料，请核对链接号、品名或有效期。")};
+    return {decision:manual(matches.length > 1 ? "有多个商品符合这个称呼，请确认链接号或完整品名。" : "没有匹配的有效商品资料，请核对链接号、品名或有效期。", "方便说下商品页的链接号或完整品名吗？")};
   return {decision:productField(matches[0], field, exact),row:matches[0]};
 }
 
@@ -226,19 +226,61 @@ function reviewSubject(q: string) {
   return "知识条目的具体适用条件";
 }
 
+type Conversation = { priority?: string; intent?: string; seed?: string };
+function conversationalText(text: string): Decision {
+  return {fact:{text, minimum:"auto", id:null, proof:hash(["conversation",text])}};
+}
+
+const discoverFood = /^(?:(?:主播|老板)[，,]?)?(?:(?:你们家?|你家|店里|这家店|咱家|这里|这边|店内)(?:的)?)?(?:有(?:什么|啥|哪些)(?:好吃的|好菜|特色菜|招牌菜|好吃的菜|菜品|好吃的推荐)(?:推荐)?|(?:有)?(?:什么|啥|哪些)(?:菜|套餐)(?:好吃|值得点|推荐)|推荐(?:一下|点|个|几道)?(?:菜品?|套餐|好吃的)|吃点(?:什么|啥)(?:好)?)(?:吗|么)?$/u;
+function diningConversation(q: string, rows: RecordRow[], previous?: string): Decision | undefined {
+  const menus = rows.filter(row => row.category === "套餐" && (!row.spec?.provisional || undatedMenuQuote(row)));
+  if (discoverFood.test(q)) {
+    const examples = menus.filter(row => title(row) && safe(caption(row)) && !unconfirmed.test(caption(row)) &&
+      !commercialCopy.test(caption(row))).sort((a,b)=>(a.spec?.link ?? Infinity)-(b.spec?.link ?? Infinity));
+    const first=examples[0];
+    if (!first) return conversationalText("你们几位吃，有偏好的口味吗？");
+    const text="菜单里有"+caption(first)+"。你们几位吃？";
+    return recordFact(first,text,"auto","名称");
+  }
+  const number = q.match(numberedMenu);
+  const item = (number ? number[2] : q).match(/^(?:这份|这只|这个)?([\p{Script=Han}]{1,14}?)(?:的)?(?:大吗|多大|有多大|多重|有多重|多少斤|几斤|多少克|分量(?:大吗|多少|怎么样)|份量(?:大吗|多少|怎么样))$/u);
+  if (!item) return;
+  const part = item[1];
+  const earlier = previous && !sensitive(previous) ? clean(previous).match(numberedMenu) : undefined;
+  const link = number?.[1] ?? earlier?.[1];
+  const options = link ? menus.filter(m=>m.spec?.link===linkNumber(link)) : menus;
+  const servings = options.flatMap(row=>{
+    const clause = row.detail.split(/[，,、；;。]/u).map(s=>s.trim()).find(s=>s.startsWith(part));
+    if (!clause) return [];
+    const amount = clause.slice(part.length).trim().match(/^(?:约\s*)?(?:半|[一二两三四五六七八九十百\d]+(?:\.\d+)?)\s*(?:公斤|千克|斤|克|只|份|块|条|个|串|片)$/u);
+    return amount ? [{row,quantity:part+amount[0].replace(/\s+/gu,"")}] : [];
+  });
+  if (servings.length===1 && (!link || options.length===1)) {
+    const {row,quantity}=servings[0];
+    const label=row.spec?.link ? row.spec.link+"号套餐" : title(row);
+    const more=/公斤|千克|斤|克/u.test(quantity) ? "。" : "，具体重量还没核实。";
+    return recordFact(row,label+"写的是"+quantity+more,"auto","套餐内容");
+  }
+  if (link) return conversationalText("这款的具体分量还没核实，你想按人数选，还是想知道每份重量？");
+  if (servings.length) return conversationalText("不同套餐的分量要分别看，你问的是几号套餐？");
+}
 const categories = ["营业时间","门店地址","门店信息","常见问题","停车交通","使用规则","环境","套餐","商品"];
-export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now(), previous?: string): Promise<Decision> {
+export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now(), previous?: string, conversation?: Conversation): Promise<Decision> {
   if (mode !== "auto" && mode !== "smart") return manual("本场已关闭自动发送，可由主播手动回复。");
   if (typeof question !== "string" || !question.trim() || question.length > 300) return manual("请主播确认具体问题。");
   const q = clean(question), risk = sensitive(question.normalize("NFKC"));
   if (risk) return manual(risk);
   const settings = (await c.query("SELECT merchant_enabled,common_enabled FROM spaces WHERE id=$1", [owner])).rows[0];
   if (!settings) return manual("请确认当前商家工作区。");
+  if (mode === "auto" && isGreeting(question.normalize("NFKC").replace(/\s/gu,"")))
+    return conversationalText(greeting(question,conversation?.seed ?? question));
   const rows: RecordRow[] = settings.merchant_enabled ? (await c.query(
     "SELECT id,category,name,detail,price,valid_until::text AS expiry,extract(epoch FROM updated)::text AS version,spec FROM knowledge WHERE owner=$1 AND NOT deleted AND category=ANY($2::text[]) AND (valid_until IS NULL OR valid_until >= (now() AT TIME ZONE 'Asia/Shanghai')::date) ORDER BY id",
     [owner,categories],
   )).rows : [];
   const products = rows.filter(row => row.category === "套餐" || row.category === "商品");
+  const canClarify = mode === "auto" && settings.merchant_enabled && conversation?.priority === "P2" &&
+    !["售后","饮食安全","库存","预约","服务反馈","口味反馈"].includes(conversation.intent ?? "");
   let subject: RecordRow | undefined;
   let weather: ReturnType<typeof forecast> | undefined;
 
@@ -315,6 +357,9 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
   }
 
   let decision = await one(q);
+  if (!decision?.fact && mode==="auto" && settings.merchant_enabled) {
+    decision = diningConversation(q,products,previous) ?? decision;
+  }
   if (!decision?.fact) {
     // Try the complete question first so conjunctions in a verified product title stay intact.
     const parts = q.split(/(?:[,，、;；?？]\s*(?:还有|另外|以及|顺便问一下|和)?|以及|并且|还有|和)/u).map(clean);
@@ -324,6 +369,8 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       const facts: Fact[] = [];
       for (const part of parts) {
         const answer = await one(part);
+        if (!answer?.fact && canClarify && (answer?.ask || !answer))
+          return conversationalText(answer?.ask ?? "你提了几个问题，想先了解哪一项？");
         if (!answer?.fact) return manual(answer?.reason ??
           "还需确认" + reviewSubject(part) + "，请核对整条问题后回复。");
         if (!facts.some(f => f.proof === answer.fact.proof)) facts.push(answer.fact);
@@ -337,6 +384,13 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
         proof: hash(facts.map(f => f.proof)), minimum: "auto",
       }};
     }
+  }
+  // A low-risk question with no exact knowledge match can still receive a
+  // clarification. Explicit manual decisions (e.g. stale evidence) stay manual.
+  if (canClarify && decision?.fact === null && decision.ask) return conversationalText(decision.ask);
+  if (!decision && canClarify &&
+      /[?？吗呢]|怎么|如何|什么|有啥|哪里|多少|哪种|能不能|有没有|请问|想看|想了解|想知道|介绍|推荐|讲讲|说说|帮我/u.test(question)) {
+    return conversationalText("这个细节我还没查到，能说下你想了解的具体商品或服务吗？");
   }
   if (!decision?.fact) return decision ?? manual("还需确认" + reviewSubject(q) + "，资料未能唯一对应。");
   const fact = decision.fact;

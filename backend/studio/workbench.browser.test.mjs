@@ -31,6 +31,22 @@ async function handsFree({desk,context,chrome,base,chat}) {
   await chrome.waitForFunction(s=>window.sent.join("")===s,expected,{timeout:70000});
   const parts=await chrome.evaluate(()=>window.sent);
   assert.ok(parts.length>2 && parts.every(x=>x && [...x].length<=50));
+  const more=[
+    ["主播你好",/欢迎|你好|嗨/],
+    ["你家有啥好吃的",/1号.*文昌椰奶鸡.*几位/],
+    ["三号套餐呢",/3号.*海南椰子鸡.*文昌鸡/],
+    ["文昌鸡大吗",/3号套餐.*文昌鸡1只.*重量还没核实/],
+    ["这个细节怎么理解",/细节.*具体商品或服务/],
+  ];
+  for (const [i,[question,expect]] of more.entries()) {
+    const before=await chrome.evaluate(()=>window.sent.length);
+    chat("everyday-"+i,question);
+    await chrome.waitForFunction(n=>window.sent.length>n,before,{timeout:20000});
+    const text=await chrome.evaluate(n=>window.sent.slice(n).join(""),before);
+    assert.match(text,expect,question);
+    assert.ok([...text].length<=50);
+    questions.push(question);
+  }
   for(let i=0;i<30;i++){
     const res=await context.request.post(base+"api/workspace",{
       headers:{"X-Tide":"1",Origin:new URL(base).origin}, data:{action:"read",request:randomUUID()},
@@ -39,7 +55,7 @@ async function handsFree({desk,context,chrome,base,chat}) {
     const data=await res.json();
     if (questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
       e.delivery_mode==="auto" && e.delivery==="submitted"))){
-      console.log("PASS hands-free: two viewer questions, operator page closed; Chromium posted every part; both automatic receipts confirmed",parts.map(x=>[...x].length));
+      console.log("PASS hands-free: seven viewer questions, operator page closed; browser submission and automatic receipt for each",parts.map(x=>[...x].length));
       return;
     }
     await new Promise(r=>setTimeout(r,300));
@@ -55,7 +71,7 @@ if(process.argv[2]==="fixture") {
   const {EventBus}=await import("../vendor/dyhub/pipeline/eventBus.ts");
   const dir=await mkdtemp(tmpdir()+"/tide-desk-ui-"), studio=dir+"/studio";
   const owner=(await db.query("INSERT INTO spaces(digest) VALUES($1) RETURNING id",[randomBytes(32).toString("hex")])).rows[0].id;
-  for (const m of menus) await db.query(
+  for (const m of [...menus,{link:3,name:"海南椰子鸡",detail:"文昌鸡 1 只、猪五花卷、木瓜，含锅底。"}]) await db.query(
     "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐',$2,$3,188,$4)",
     [owner,m.link+"号｜"+m.name,m.detail,{link:m.link,aliases:[],people:m.link===1?[2]:[3,4],flavor:"椰香",provisional:true}],
   );
@@ -122,7 +138,7 @@ if(process.argv[2]==="fixture") {
     await desk.goto(base+"#device="+ticket);
     if (process.argv.includes("--handsfree")) {
       const chat = (id,content)=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
-        type:"chat",id,roomId:room,ts:Date.now(),user:{id:"12345",nickname:"测试观众"},data:{content}
+        type:"chat",id,roomId:room,ts:Date.now(),user:{viewer:"ab".repeat(32),nickname:"测试观众"},data:{content}
       }}));
       await handsFree({desk,context,chrome,base,chat});
     } else {

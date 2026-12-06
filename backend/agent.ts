@@ -139,7 +139,12 @@ export function hash(value: unknown) {
     .digest("hex")
     .slice(0, 24);
 }
-function greeting(q: string, seed: string) {
+export function isGreeting(text: string) {
+  return /^(?:(?:大家|主播|老板)好|(?:主播|大家|老板|朋友们)?(?:你好|您好|好呀|好哇|早上好|晚上好|下午好|中午好|早安|晚安)|哈[啰喽罗囉]|hello|hi|嗨|来了|来啦|第一次来)[呀啊哦哈啦！!。~～👋]*$/iu.test(
+      text,
+    );
+}
+export function greeting(q: string, seed: string) {
   const time = q.match(/早上好|中午好|下午好|晚上好|早安|晚安/)?.[0];
   if (time) return time === "晚安" ? "晚安，早点休息呀。" : time + "呀！";
   if (q.includes("第一次来")) return welcomeLine;
@@ -310,7 +315,12 @@ export function analyze(
     .replace(/\s/g, "");
   const blocked = unsafe.test(q) || /^(.)\1{5,}$/u.test(q);
   const valid = options.merchant
-    ? rows.filter((r) => r.valid && !unsafe.test(r.name + r.detail))
+    ? rows.filter((r) => r.valid && !unsafe.test(r.name + r.detail)).map(r => {
+        // Older knowledge entries can omit the structured serving range and aliases.
+        if (!r.spec || (Array.isArray(r.spec.people) && Array.isArray(r.spec.aliases))) return r;
+        return {...r, spec:{...r.spec, people:Array.isArray(r.spec.people) ? r.spec.people : [],
+          aliases:Array.isArray(r.spec.aliases) ? r.spec.aliases : []}};
+      })
     : [];
   const {
     servingFollowup,
@@ -336,10 +346,7 @@ export function analyze(
     !found.includes("套餐")
   )
     found.push("套餐");
-  const hello =
-    /^(?:(?:大家|主播|老板)好|(?:主播|大家|老板|朋友们)?(?:你好|您好|好呀|好哇|早上好|晚上好|下午好|中午好|早安|晚安)|哈[啰喽罗囉]|hello|hi|嗨|来了|来啦|第一次来)[呀啊哦哈啦！!。~～👋]*$/iu.test(
-      q,
-    );
+  const hello = isGreeting(q);
   if (hello) {
     found.length = 0;
     found.push("问候");

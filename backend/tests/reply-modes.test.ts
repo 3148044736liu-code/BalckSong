@@ -229,6 +229,42 @@ test("three reply modes on an isolated PostgreSQL", {
       await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[seed]);
     }
   });
+  await t.test("full auto welcomes only greetings, recommends published menus, answers portion questions and clarifies ordinary gaps",async()=>{
+    const seed=await item("套餐","21号｜测试鸡套餐","文昌鸡 1 只，米饭。","188",{link:21,provisional:true});
+    try {
+      await set("auto");
+      for(const [message,extra,expected] of [
+        ["主播你好",{priority:"P3",intent:"问候"},/你好|欢迎|嗨/],
+        ["你家有啥好吃的",{intent:"口味"},/菜单里有.+几位/],
+        ["文昌鸡大吗",{viewer:"one",context:{turns:["二十一号套餐呢"]}},/21号套餐.*文昌鸡1只.*重量还没核实/],
+        ["这个细节怎么理解",{intent:"咨询"},/细节.*具体商品或服务/],
+        ["21号套餐怎么选配菜",{intent:"套餐"},/菜品、人数/],
+        ["推荐一个",{intent:"咨询"},/具体商品或服务/],
+      ] as const) {
+        const id=await enqueue(message,extra);
+        const dispatch=await next();
+        assert.equal(dispatch?.event_id,id,message);
+        assert.equal(dispatch.mode,"auto");
+        assert.match(dispatch.body,expected);
+        assert.ok(fitsPublicReply(dispatch.body));
+        await reset();
+      }
+      for(const [message,extra] of [
+        ["哈哈",{priority:"P3"}],["主播你好",{priority:"P3",participantRole:"assistant"}],
+        ["可以订位吗",{priority:"P1"}],["有过敏原吗",{priority:"P0"}],
+      ] as const) assert.equal(await job(await enqueue(message,extra)),undefined,message);
+      const id=await enqueue("主播你好",{priority:"P3"});
+      await set("smart");assert.equal(await next(),null);assert.equal((await job(id)).status,"cancelled");
+      for(const mode of ["smart","off"] as const){
+        await set(mode);
+        for(const q of ["主播你好","你家有啥好吃的","文昌鸡大吗","这个细节怎么理解"])
+          assert.equal(await job(await enqueue(q,{priority:q==="主播你好"?"P3":"P2"})),undefined,q);
+      }
+    } finally {
+      await reset();
+      await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[seed]);
+    }
+  });
   await t.test("both automatic modes enforce the budget at enqueue and on legacy queued work", async () => {
     const row = (await pool.query("SELECT id,detail FROM knowledge WHERE owner=$1 AND name='营业时间'",[owner])).rows[0];
     try {

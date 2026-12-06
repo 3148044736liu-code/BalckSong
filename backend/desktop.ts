@@ -2,6 +2,7 @@ import { fitsCommentEditor } from "./public-reply-budget.ts";
 import { request } from "node:http";
 import { source } from "./collector.ts";
 import type { PoolClient } from "pg";
+import { isGreeting } from "./agent.ts";
 import { automaticDecision, factCategory } from "./auto-reply.ts";
 import { roomChoices } from "./room-sync.ts";
 
@@ -58,16 +59,21 @@ async function manualHint(c: PoolClient, session: string, event: string, reason:
   );
 }
 
+function canAutoReply(priority: string, content: string, mode: string) {
+  return priority !== "P3" || (mode === "auto" && typeof content === "string" &&
+    isGreeting(content.normalize("NFKC").replace(/\s/gu,"")));
+}
 // Use the viewer's stored, time-bounded question history for both enqueue and revalidation.
 function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" | "smart") {
   const previous = p.viewer && Array.isArray(p.context?.turns) ? p.context.turns.at(-1) : undefined;
-  return automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined);
+  return automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined,
+    {priority:p.priority, intent:p.intent, seed:p.context?.greetingSeed});
 }
 export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) {
   const mode = s.auto_reply_mode ?? (s.auto_replies ? "smart" : "off");
   if ((mode !== "auto" && mode !== "smart") || s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
       p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant" ||
-      p.group !== id || p.priority === "P3") return;
+      p.group !== id || !canAutoReply(p.priority,p.content,mode)) return;
   const decision = await eventDecision(c, s.owner, p, mode);
   if (!decision.fact || p.priority === "P0") {
     await manualHint(c, s.id, id, decision.reason ?? "需主播确认：" + (p.missing?.join("、") || "服务或订单情况"));
@@ -122,7 +128,7 @@ export async function claim(c: PoolClient, s: any) {
   if (next.mode === "auto") {
     const p = next.payload;
     const eligible = (live.auto_reply_mode === "auto" || live.auto_reply_mode === "smart") && !next.answered && !p.ignored && !p.blocked &&
-      p.group === next.event_id && p.priority !== "P0" && p.priority !== "P3" &&
+      p.group === next.event_id && p.priority !== "P0" && canAutoReply(p.priority,p.content,live.auto_reply_mode) &&
       p.participantRole !== "host" && p.participantRole !== "assistant" &&
       !(live.auto_reply_mode === "smart" && next.minimum_mode === "auto");
     const decision = eligible ? await eventDecision(c, s.owner, p, live.auto_reply_mode) : null;
