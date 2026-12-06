@@ -12,6 +12,7 @@ import {
 import {
   needs,
   portionQuestion,
+  viewerRecall,
   contextNote,
   type Context,
 } from "./dialogue.ts";
@@ -915,7 +916,16 @@ export function analyze(
       parts.push(followup);
     }
   }
-  if (hello && !blocked)
+  const recall = viewerRecall(text, context.turns);
+  if (recall !== undefined && !blocked) {
+    if (recall) {
+      parts.push(recall);
+      refs.push("本场该观众原话");
+    } else {
+      parts.push("这边没有可复述的上一条提问，方便再发一遍吗？");
+      need("可确认的本人前序提问", "需追问");
+    }
+  } else if (hello && !blocked)
     parts.push(greeting(q, context.greetingSeed ?? text));
   else if (blocked || intent === "互动")
     parts.push(blocked ? "建议略过这条消息。" : "谢谢你来直播间！");
@@ -1191,6 +1201,7 @@ export function analyze(
             : "低",
     reply,
     brief,
+    viewerRecall: recall !== undefined && !blocked,
     followup,
     missing,
     blocked,

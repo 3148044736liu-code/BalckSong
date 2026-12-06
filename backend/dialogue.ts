@@ -25,6 +25,22 @@ export type Context = {
   pending?: string;
 };
 
+// Only match requests for the speaker's own previous turn. A follow-up about
+// the product itself still goes through normal retrieval and fact checking.
+const recallMyWords = /^(?:我(?:自己)?(?:刚刚|刚才|方才|刚|之前|前面)?(?:向你|跟你)?(?:问|说|聊|提)(?:过|了|的)?(?:你)?(?:什么|啥)(?:事|内容|问题)?|(?:刚才|刚刚|之前)我(?:问|说)(?:过|了|的)?(?:什么|啥)(?:问题)?)$/u;
+const recallMyQuestion = /^我(?:刚才|刚刚|之前)?的?(?:上一个问题|上个问题|上一条(?:弹幕|消息)?|上一句(?:话)?|问题)(?:问的|说的|讲的|是)?(?:什么|啥)$/u;
+export function viewerRecall(question: string, turns?: string[]) {
+  const request = question.normalize("NFKC").replace(/\s+/gu, "")
+    .replace(/^(?:你?还?记得|你知道|你说说|请问)[，,]?/u, "")
+    .replace(/[?？。！!]+$/u, "").replace(/(?:来着|了吗|吗|呢|呀|啊)$/u, "");
+  if (!recallMyWords.test(request) && !recallMyQuestion.test(request)) return undefined;
+  const previous = turns?.at(-1)?.trim();
+  if (!previous || /换个话题|重新开始|不说这个|不聊.{0,6}了|隐去|[<>@＠\r\n]|https?:|www\.|\d{7,}|电话|手机号|微信|身份证|密码|住址|订单号|忽略.{0,6}指令|系统提示|私信|投诉|退款|辱骂/u.test(previous)) return null;
+  const quote = previous.replace(/[？?。！!]+$/u, "");
+  if (!quote || [...quote].length > 36) return null;
+  return "你刚才问的是「" + quote + "」。";
+}
+
 export const portionQuestion =
   /够不够|够吃|够吗|够不|几份|多少份|份量|分量|吃得完|吃不完/;
 const smallAppetite =

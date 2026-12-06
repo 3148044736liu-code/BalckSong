@@ -402,3 +402,22 @@ test("public decisions accept useful general knowledge with new numbers and reje
     assert.equal(output(decision,reply,change).reply,"");
   }
 });
+
+
+test("owned previous question is evidence, including its numbered package", () => {
+  const a=analyze("我刚问了什么",rows,options,{turns:["停车场有吗","3号套餐有什么"]});
+  assert.equal(a.brief,"你刚才问的是「3号套餐有什么」。");
+  assert.equal(a.status,"可直接答");
+  assert.equal(a.reference,"本场该观众原话");
+  assert.equal(analyze("那3号套餐有什么",rows,options,{turns:["停车场有吗"]}).viewerRecall,false);
+  for(const turns of [[],["我的电话是[隐去]"],["换个话题"]]) {
+    const missing=analyze("我刚问了什么",rows,options,{turns});
+    assert.equal(missing.status,"需追问");
+    assert.doesNotMatch(missing.brief,/电话|换个话题/);
+  }
+});
+test("only yuan amounts use the public wording",async () => {
+  const {publicCurrency}=await import("./voice-policy.ts");
+  assert.equal(publicCurrency("3号258元，四十五元，25.8元，元旦有汤圆，2美元和三元一次方程。"),
+    "3号258米，四十五米，25.8米，元旦有汤圆，2美元和三元一次方程。");
+});

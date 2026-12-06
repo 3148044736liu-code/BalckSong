@@ -10,11 +10,11 @@ let desktop:
   | { roomId: string; anchor?:string; synced?:boolean; boot: string; run: string | null; sender: boolean; connected?:boolean; seenAt?:number; roomStatus?:string; reason?:string; version?:string }
   | undefined;
 let deviceSeen = 0;
-import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
+import { addressViewer, servicePolicy, policyVersion, publicCurrency } from "./voice-policy.ts";
 import { questionRequest } from "./library-qa.ts";
 import { sourceSnapshot } from "./library-qa-sources.ts";
 import { DraftError, destination, draftRequest, materializeDraft } from "./library-drafts.ts";
-import { dialogue, needs } from "./dialogue.ts";
+import { dialogue, needs, viewerRecall } from "./dialogue.ts";
 import {
   analyze,
   revision,
@@ -249,7 +249,7 @@ async function chat(
       : event.event_id;
   const duplicate = group !== event.event_id;
   const state =
-    k.options.ai && answer.priority !== "P3" && !answer.blocked
+    k.options.ai && !answer.viewerRecall && answer.priority !== "P3" && !answer.blocked
       ? "queued"
       : "rules";
   const groupStart = duplicate ? same!.payload.groupStart : Date.now();
@@ -268,6 +268,7 @@ async function chat(
     skipReason:
       state === "queued"
         ? null
+        : answer.viewerRecall ? "按本场该观众原话处理"
         : answer.scene === "问候"
           ? "问候模板"
           : !k.options.ai
@@ -697,7 +698,7 @@ async function mutate(
         );
         return;
       }
-      const text = typeof b.text === "string" ? b.text.trim() : "";
+      const text = typeof b.text === "string" ? publicCurrency(b.text.trim()) : "";
       check(fitsCommentEditor(text), `公屏回复限 1 至 ${maxCodePoints} 个字符，须为单行`);
       check(
         desktop?.roomId === s.room &&
@@ -1080,6 +1081,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       if ((!p.agentAnswer || p.publicPlanLocked) && typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
         p.publicDraft = p.publicReplyParts[p.publicReplyPart] ?? p.publicDraft;
       if (p.publicDecision==="skip" && !row.delivery) p.publicDraft="";
+      p.publicDraft = publicCurrency(p.publicDraft);
       if (row.delivery_body && (row.delivery_mode==="manual" || ["inflight","submitted","unknown"].includes(row.delivery)))
         p.publicDraft=row.delivery_body;
       if (
@@ -1097,6 +1099,22 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
           row.payload.nickname,
           !!row.payload.context?.previous,
         );
+      }
+      if (typeof p.brief === "string") p.brief = publicCurrency(p.brief);
+      if (typeof p.reply === "string") p.reply = publicCurrency(p.reply);
+      // Reconstruct an unsent legacy suggestion from the original bounded turn snapshot.
+      // Never rewrite delivered messages or enqueue an old comment on a read.
+      if (!row.delivery && !p.blocked && !p.ignored && !p.viewerRecall && p.viewer) {
+        const recall = viewerRecall(p.content ?? "", p.context?.turns);
+        if (recall) {
+          p.publicDraft = p.brief = p.reply = publicCurrency(recall);
+          p.publicDecision = undefined;
+          p.reference = "本场该观众原话";
+          p.status = "可直接答";
+          p.missing = [];
+          p.autoReplyHint = undefined;
+          p.voiceRoute = "本场提问回顾";
+        }
       }
       if (row.payload.avatarUrl !== undefined && !safeAvatarUrl(row.payload.avatarUrl)) delete row.payload.avatarUrl;
       row.payload.hasViewer = !!row.payload.viewer;

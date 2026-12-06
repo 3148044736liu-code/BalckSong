@@ -58,6 +58,46 @@ async function manualControls({desk, chrome, chat}) {
   assert.equal(await chrome.evaluate(()=>window.sent.length),3);
   console.log("PASS inline copy/edit/send, click, Enter from selection and editor, IME, Shift+Enter, length and duplicate-press protection");
 }
+async function verifyRecall({desk,chrome,chat,context,base}) {
+  const a="ab".repeat(32), b="cd".repeat(32), c="ef".repeat(32);
+  const select=async q => {
+    const entry=desk.locator(".chat button.message").filter({hasText:q}).last();
+    await entry.click();
+  };
+  const actions=desk.getByRole("group",{name:"公屏回复操作"});
+  const review="你刚才问的是「3号套餐有什么」。";
+  chat("a-menu","3号套餐有什么",a);
+  await select("3号套餐有什么");
+  chat("b-parking","停车场有吗",b);
+  await select("停车场有吗");
+  chat("a-recall","我刚问了什么",a);
+  await select("我刚问了什么");
+  await desk.getByText(review,{exact:true}).first().waitFor();
+  assert.deepEqual(await chrome.evaluate(()=>window.sent),[]);
+  await actions.getByRole("button",{name:"编辑",exact:true}).click();
+  const editor=actions.getByRole("textbox");await editor.fill("3号258元，元旦也来玩。");
+  await actions.getByRole("button",{name:"发送",exact:true}).click();
+  await chrome.waitForFunction(()=>window.sent.length===1);
+  assert.deepEqual(await chrome.evaluate(()=>window.sent),["3号258米，元旦也来玩。"]);
+  const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
+  const saved=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") && r.request().postDataJSON().action==="setAutoReplies");
+  await mode.click();assert.ok((await saved).ok());await desk.close();
+  chat("b-recall","你还记得我刚刚问了啥吗？",b);
+  chat("c-recall","我刚问了什么",c);
+  await chrome.waitForFunction(()=>window.sent.length>=2,null,{timeout:25000});
+  assert.deepEqual(await chrome.evaluate(()=>window.sent),["3号258米，元旦也来玩。","你刚才问的是「停车场有吗」。"]);
+  chat("auto-price","3号多少钱",a);
+  await chrome.waitForFunction(()=>window.sent.length>=3,null,{timeout:25000});
+  assert.match(await chrome.evaluate(()=>window.sent[2]),/258米/);
+  const read=await context.request.post(base+"api/workspace",{
+    headers:{"X-Tide":"1",Origin:new URL(base).origin},data:{action:"read",request:randomUUID()}});
+  assert.ok(read.ok());
+  const state=await read.json();
+  const other=state.events.find(e=>e.payload?.content==="我刚问了什么" && !e.delivery && e.payload?.publicDecision==="skip");
+  assert.ok(other && !other.payload.publicDraft,"unknown viewer must not inherit another viewer's context");
+  console.log("PASS automatic verified price written as 258米, third viewer receives no borrowed history");
+  console.log("PASS screen replay, two interleaved viewer identities, manual currency conversion, automatic own-turn recall");
+}
 async function handsFree({desk,context,chrome,base,chat}) {
   const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
   const saved=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") &&
@@ -167,17 +207,28 @@ if(process.argv[2]==="fixture") {
     "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐',$2,$3,188,$4)",
     [owner,m.link+"号｜"+m.name,m.detail,{link:m.link,aliases:[],people:m.link===1?[2]:[3,4],flavor:"椰香",provisional:true}],
   );
+  if(process.argv.includes("--recall")) await db.query(
+    "UPDATE knowledge SET price=258,valid_until=current_date+7,spec=spec-'provisional' WHERE owner=$1 AND spec->>'link'='3'",[owner]);
   if(process.argv.includes("--party-menu") || process.argv.includes("--agent-public")) await db.query(
     "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐','4号｜海南糟粕醋','菜单菜品',188,$2)",
     [owner,{link:4,people:[3,4],aliases:[],flavor:"糟粕醋锅底，酸辣口",provisional:true}],
   );
   Object.assign(process.env,{TIDE_SINGLE_STORE:"1",TIDE_COLLECTOR_SOCKET:dir+"/collector",TIDE_HUB_BINDINGS:JSON.stringify([{owner,room,roomId:room}])});
-  if(process.argv.includes("--agent-public")){
+  if(process.argv.includes("--agent-public") || process.argv.includes("--recall")){
     await db.query("UPDATE spaces SET ai_enabled=true WHERE id=$1",[owner]);
     const {step}=await import("../agent-worker.ts");
     const transport=async(_url,options)=>{
       const request=JSON.parse(options.body),packet=JSON.parse(request.messages[1].content);
       assert.match(request.messages[0].content,/45字/);
+      if(process.argv.includes("--recall")){
+        assert.ok(!packet.当前弹幕.includes("我刚问"),"bounded own-turn recall requires no model");
+        if(packet.当前弹幕==="3号多少钱"){
+          assert.match(packet.核定事实,/258元/);
+          return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+            decision:"grounded",scene:"意向客户",intents:["价格"],reply:packet.核定事实,sources:[]
+          })}}]});
+        }
+      }
       assert.equal(packet.输出位置,"直播公屏");
       const hit=agentExamples.find(([q])=>q===packet.当前弹幕);
       if(!hit){
@@ -260,7 +311,8 @@ if(process.argv[2]==="fixture") {
     const chat = (id,content,viewer="ab".repeat(32))=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
       type:"chat",id,roomId:room,ts:Date.now(),user:{viewer,nickname:viewer.startsWith("ab")?"测试观众":"第二位观众"},data:{content}
     }}));
-    if (process.argv.includes("--handsfree")) {
+    if (process.argv.includes("--recall")) await verifyRecall({desk,chrome,chat,context,base});
+    else if (process.argv.includes("--handsfree")) {
       if(process.argv.includes("--manual-controls")) await manualControls({desk,chrome,chat});
       await handsFree({desk,context,chrome,base,chat});
     } else {

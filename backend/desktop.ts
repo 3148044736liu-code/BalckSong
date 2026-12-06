@@ -3,6 +3,8 @@ import { request } from "node:http";
 import { source } from "./collector.ts";
 import type { PoolClient } from "pg";
 import { knowledge } from "./workspace.ts";
+import { viewerRecall } from "./dialogue.ts";
+import { publicCurrency } from "./voice-policy.ts";
 import { hash, isGreeting } from "./agent.ts";
 import { automaticDecision, factCategory, sensitive } from "./auto-reply.ts";
 import { roomChoices } from "./room-sync.ts";
@@ -65,7 +67,12 @@ function canAutoReply(priority: string, content: string, mode: string) {
     isGreeting(content.normalize("NFKC").replace(/\s/gu,"")));
 }
 // Use the viewer's stored, time-bounded question history for both enqueue and revalidation.
-async function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" | "smart") {
+async function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" | "smart"): Promise<Awaited<ReturnType<typeof automaticDecision>>> {
+  const recall = viewerRecall(p.content, p.viewer ? p.context?.turns : undefined);
+  if (recall !== undefined) {
+    if (!recall || !p.viewer || sensitive(recall)) return {fact:null, reason:"缺少可公开复述的本人提问。"};
+    return {fact:{id:null, minimum:"smart" as const, proof:hash(["viewer-recall",p.viewer,recall]),text:recall}};
+  }
   const previous = p.viewer && Array.isArray(p.context?.turns) ? p.context.turns.at(-1) : undefined;
   const decision = await automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined,
     {priority:p.priority, intent:p.intent, seed:p.context?.greetingSeed});
@@ -193,9 +200,10 @@ export async function claim(c: PoolClient, s: any) {
       ]);
     }
   }
+  next.body = publicCurrency(next.body);
   const claimed = await c.query(
-    "UPDATE desktop_replies SET status='inflight',attempt_id=gen_random_uuid(),failure_reason=NULL,updated=now() WHERE id=$1 RETURNING attempt_id",
-    [next.id],
+    "UPDATE desktop_replies SET status='inflight',body=$2,attempt_id=gen_random_uuid(),failure_reason=NULL,updated=now() WHERE id=$1 RETURNING attempt_id",
+    [next.id,next.body],
   );
   next.attempt_id = claimed.rows[0].attempt_id;
   return next;

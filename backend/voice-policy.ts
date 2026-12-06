@@ -26,8 +26,13 @@ export function feedback(q: string) {
     return "当然可以说。很抱歉这次没让您吃满意。方便说说是哪道菜吗？也可以在平台私信我们，让门店了解一下。";
   return "很抱歉这次没让您吃满意。方便说说是哪道菜、哪里不合口味吗？也可以在平台私信我们，我们想听听具体情况，再帮您跟门店沟通。";
 }
+// Format a yuan-denominated amount at the public reply boundary. Source
+// documents, spectator comments, foreign currency and place names stay literal.
+export function publicCurrency(text: string) {
+  return text.replace(/([0-9０-９零〇一二两三四五六七八九十百千万亿]+(?:[.,，．点][0-9０-９零〇一二两三四五六七八九十百千万亿]+)*)\s*元(?!素|旦|宵|朝|年|化|方程|一次|二次)/gu, "$1米");
+}
 export function spoken(line: string, unit?: string) {
-  return unit === "米" ? line.replace(/(\d+(?:\.\d+)?)\s*元/g, "$1米") : line;
+  return unit === "米" ? publicCurrency(line) : line;
 }
 
 // The model writes the delivery around mandatory evidence spans. Only conversational
