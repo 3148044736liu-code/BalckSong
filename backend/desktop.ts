@@ -58,12 +58,17 @@ async function manualHint(c: PoolClient, session: string, event: string, reason:
   );
 }
 
+// Use the viewer's stored, time-bounded question history for both enqueue and revalidation.
+function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" | "smart") {
+  const previous = p.viewer && Array.isArray(p.context?.turns) ? p.context.turns.at(-1) : undefined;
+  return automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined);
+}
 export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) {
   const mode = s.auto_reply_mode ?? (s.auto_replies ? "smart" : "off");
   if ((mode !== "auto" && mode !== "smart") || s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
       p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant" ||
       p.group !== id || p.priority === "P3") return;
-  const decision = await automaticDecision(c, s.owner, p.content, mode);
+  const decision = await eventDecision(c, s.owner, p, mode);
   if (!decision.fact || p.priority === "P0") {
     await manualHint(c, s.id, id, decision.reason ?? "需主播确认：" + (p.missing?.join("、") || "服务或订单情况"));
     return;
@@ -120,7 +125,7 @@ export async function claim(c: PoolClient, s: any) {
       p.group === next.event_id && p.priority !== "P0" && p.priority !== "P3" &&
       p.participantRole !== "host" && p.participantRole !== "assistant" &&
       !(live.auto_reply_mode === "smart" && next.minimum_mode === "auto");
-    const decision = eligible ? await automaticDecision(c, s.owner, p.content, live.auto_reply_mode) : null;
+    const decision = eligible ? await eventDecision(c, s.owner, p, live.auto_reply_mode) : null;
     const fact = decision?.fact;
     // Pre-migration jobs carried just one merchant id and the exact hours/address body.
     const sameProof = next.proof_key != null

@@ -13,6 +13,39 @@ import {createInterface} from "node:readline";
 import WebSocket from "ws";
 import {submit,senderStatus} from "./windows/sender.mjs";
 const room="123456";
+const menus=[
+  {link:1, name:"文昌椰奶鸡双人餐", detail:"文昌鸡半只，松阪猪肉、墨鱼丸、木瓜、玉米、响铃卷，芋头饭；含调料、锅底。"},
+  {link:2, name:"海岛小聚椰奶鸡", detail:"文昌鸡一只，松阪猪肉、虾滑、墨鱼丸、玉米、响铃卷、木瓜，鲜榨椰奶、芋头饭；含调料、锅底。"},
+];
+async function handsFree({desk,context,chrome,base,chat}) {
+  const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
+  const saved=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") &&
+    r.request().postDataJSON().action==="setAutoReplies");
+  await mode.click();
+  const state=await (await saved).json();
+  assert.equal(state.sessions.find(s=>s.id===state.view).autoReplyMode,"auto");
+  await desk.close();
+  const questions=["一号套餐都有啥","2号套餐呢"];
+  for (const [i,q] of questions.entries()) chat("handsfree-"+i,q);
+  const expected=menus.map(m=>m.link+"号"+m.name+"："+m.detail).join("");
+  await chrome.waitForFunction(s=>window.sent.join("")===s,expected,{timeout:70000});
+  const parts=await chrome.evaluate(()=>window.sent);
+  assert.ok(parts.length>2 && parts.every(x=>x && [...x].length<=50));
+  for(let i=0;i<30;i++){
+    const res=await context.request.post(base+"api/workspace",{
+      headers:{"X-Tide":"1",Origin:new URL(base).origin}, data:{action:"read",request:randomUUID()},
+    });
+    assert.ok(res.ok());
+    const data=await res.json();
+    if (questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
+      e.delivery_mode==="auto" && e.delivery==="submitted"))){
+      console.log("PASS hands-free: two viewer questions, operator page closed; Chromium posted every part; both automatic receipts confirmed",parts.map(x=>[...x].length));
+      return;
+    }
+    await new Promise(r=>setTimeout(r,300));
+  }
+  assert.fail("missing automatic submission receipts");
+}
 assert.match(process.env.TIDE_DB??"",/^tide_[a-z0-9_]+_test$/);
 if(process.argv[2]==="fixture") {
   const {db,startAuthorized}=await import("../workspace.ts");
@@ -22,6 +55,10 @@ if(process.argv[2]==="fixture") {
   const {EventBus}=await import("../vendor/dyhub/pipeline/eventBus.ts");
   const dir=await mkdtemp(tmpdir()+"/tide-desk-ui-"), studio=dir+"/studio";
   const owner=(await db.query("INSERT INTO spaces(digest) VALUES($1) RETURNING id",[randomBytes(32).toString("hex")])).rows[0].id;
+  for (const m of menus) await db.query(
+    "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐',$2,$3,188,$4)",
+    [owner,m.link+"号｜"+m.name,m.detail,{link:m.link,aliases:[],people:m.link===1?[2]:[3,4],flavor:"椰香",provisional:true}],
+  );
   Object.assign(process.env,{TIDE_SINGLE_STORE:"1",TIDE_COLLECTOR_SOCKET:dir+"/collector",TIDE_HUB_BINDINGS:JSON.stringify([{owner,room,roomId:room}])});
   const bus=new EventBus(), receiverServer=await receiver(studio,room,randomBytes(32).toString("hex"),bus);
   await serve(process.env.TIDE_COLLECTOR_SOCKET,new Set([room]),receiverServer,bus);
@@ -61,10 +98,10 @@ if(process.argv[2]==="fixture") {
       e.onkeydown=ev=>{if(ev.key==="Enter"){ev.preventDefault();window.sent.push(e.textContent);e.innerHTML=empty;}};
     });
     ws=new WebSocket("ws+unix://"+studio+":/studio",{headers:{authorization:"Pair "+code}});
-    const boot=randomUUID();let run, ticket, dispatchCount=0;
+    const boot=randomUUID();let run, sync, ticket, dispatchCount=0;
     const signal=async()=>{
       const reason=await senderStatus(chrome,room);
-      if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({boot,run,sender:reason==="ready",senderReason:reason,clientVersion:"1.3.0"}));
+      if(ws.readyState===WebSocket.OPEN) ws.send(JSON.stringify({boot,run,sync,roomId:room,sender:reason==="ready",senderReason:reason,clientVersion:"1.4.3"}));
     };
     ws.on("message",async bytes=>{
       const f=JSON.parse(bytes.toString());
@@ -72,9 +109,9 @@ if(process.argv[2]==="fixture") {
       if(f.ticket)ticket=f.ticket;
       if(f.command){
         dispatchCount++;const receipt=await submit(chrome,room,f.command.text,()=>f.run===run);
-        ws.send(JSON.stringify({run,ack:{id:f.command.id,...receipt}}));
+        ws.send(JSON.stringify({run,sync,roomId:room,ack:{id:f.command.id,...receipt}}));
       }else if(Object.hasOwn(f,"run")){
-        run=f.run;if(run)ws.send(JSON.stringify({run,status:"live"}));await signal();
+        run=f.run;sync=f.sync;if(run)ws.send(JSON.stringify({run,sync,roomId:room,status:"live"}));await signal();
       }
     });
     interval=setInterval(()=>void signal().catch(()=>{}),1000);
@@ -83,63 +120,70 @@ if(process.argv[2]==="fixture") {
     const desk=await context.newPage(),errors=[];desk.on("pageerror",e=>errors.push(e.message));
     desk.setDefaultTimeout(11000);
     await desk.goto(base+"#device="+ticket);
-    await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
-    assert.equal(new URL(desk.url()).hash,"");
-    await desk.getByRole("group",{name:"公屏发送，可发送"}).waitFor();
-    await desk.getByRole("group",{name:"本机麦克风，未启用"}).waitFor();
-    await desk.getByRole("group",{name:"语音识别，未启用"}).waitFor();
-    const modes = desk.getByRole("region", {name:"本场自动回复"});
-    const picked = page => page.getByRole("region", {name:"本场自动回复"}).locator("button[data-selected]");
-    await picked(desk).filter({hasText:"仅提示"}).waitFor();
-    const second = await context.newPage();
-    await second.goto(base);
-    for (const [label, value] of [["完全自动","auto"],["智能模式","smart"],["仅提示","off"]]) {
-      const saved = desk.waitForResponse(r => r.url().endsWith("/api/workspace")
-        && r.request().postDataJSON().action === "setAutoReplies");
-      await modes.getByText(label, {exact:true}).click();
-      const res = await saved;
-      assert.ok(res.ok());
-      assert.equal(res.request().postDataJSON().autoReplyMode, value);
-      const state = await res.json();
-      assert.equal(state.sessions.find(s => s.id === state.view).autoReplyMode, value);
-      await picked(desk).filter({hasText:label}).waitFor();
-      await second.reload();
-      await picked(second).filter({hasText:label}).waitFor();
+    if (process.argv.includes("--handsfree")) {
+      const chat = (id,content)=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
+        type:"chat",id,roomId:room,ts:Date.now(),user:{id:"12345",nickname:"测试观众"},data:{content}
+      }}));
+      await handsFree({desk,context,chrome,base,chat});
+    } else {
+      await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
+      assert.equal(new URL(desk.url()).hash,"");
+      await desk.getByRole("group",{name:"公屏发送，可发送"}).waitFor();
+      await desk.getByRole("group",{name:"本机麦克风，未启用"}).waitFor();
+      await desk.getByRole("group",{name:"语音识别，未启用"}).waitFor();
+      const modes = desk.getByRole("region", {name:"本场自动回复"});
+      const picked = page => page.getByRole("region", {name:"本场自动回复"}).locator("button[data-selected]");
+      await picked(desk).filter({hasText:"仅提示"}).waitFor();
+      const second = await context.newPage();
+      await second.goto(base);
+      for (const [label, value] of [["完全自动","auto"],["智能模式","smart"],["仅提示","off"]]) {
+        const saved = desk.waitForResponse(r => r.url().endsWith("/api/workspace")
+          && r.request().postDataJSON().action === "setAutoReplies");
+        await modes.getByText(label, {exact:true}).click();
+        const res = await saved;
+        assert.ok(res.ok());
+        assert.equal(res.request().postDataJSON().autoReplyMode, value);
+        const state = await res.json();
+        assert.equal(state.sessions.find(s => s.id === state.view).autoReplyMode, value);
+        await picked(desk).filter({hasText:label}).waitFor();
+        await second.reload();
+        await picked(second).filter({hasText:label}).waitFor();
+      }
+      await second.close();
+      assert.equal(dispatchCount, 0);
+      console.log("PASS all three reply modes persisted across two PC views without dispatching a message");
+      ws.send(JSON.stringify({run,sync,roomId:room,event:{type:"chat",id:"ui-case",roomId:room,ts:Date.now(),user:{nickname:"验收观众"},data:{content:"门店地址在哪里"}}}));
+      const chat=desk.locator(".message").filter({hasText:"门店地址在哪里"}).first();await chat.click();
+      await desk.getByRole("button",{name:"公屏回复与详情",exact:true}).click();
+      const dialog=desk.getByRole("dialog",{name:"回复详情"});
+      const box=dialog.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
+      assert.equal(await box.inputValue(),(await dialog.locator(".dialog-spoken").innerText()).trim());
+      await box.fill("🌊".repeat(50));assert.ok(await send.isEnabled());
+      await box.fill("🌊".repeat(50)+"。");assert.ok(await send.isDisabled());
+      assert.equal(dispatchCount,0);
+      await box.fill("欢迎来荣山寮。");await send.click();
+      await desk.getByText(/手动回复.*已在抖音页面提交/).waitFor();
+      assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);assert.equal(dispatchCount,1);
+      await dialog.getByRole("button",{name:"关闭",exact:true}).click();
+      await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
+      const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
+      await draft.getByRole("tooltip").waitFor();
+      if (process.env.TIDE_TEST_SCREENSHOT) {
+        await desk.setViewportSize({width:1440,height:900});
+        await desk.mouse.move(0,0);
+        await desk.screenshot({path:process.env.TIDE_TEST_SCREENSHOT});
+      }
+      await desk.getByRole("navigation",{name:"主导航"}).getByRole("button",{name:"场次管理",exact:true}).click();
+      await desk.getByRole("heading",{name:"商家直播间",exact:true}).waitFor();
+      assert.equal(await desk.getByText("共享商家工作台",{exact:true}).count(),0);
+      assert.equal(await desk.getByText("数据来源",{exact:true}).count(),0);
+      for(const width of [1280,1920]){
+        await desk.setViewportSize({width,height:900});
+        assert.ok(await desk.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+      }
+      await desk.reload();await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
+      assert.deepEqual(errors,[]);
+      console.log("PASS authenticated single-store PC UI → real API → PG → private WS → Chromium Slate Enter → UI receipt; draft tooltip, length, idle audio, reload, widths 1280/1920");
     }
-    await second.close();
-    assert.equal(dispatchCount, 0);
-    console.log("PASS all three reply modes persisted across two PC views without dispatching a message");
-    ws.send(JSON.stringify({run,event:{type:"chat",id:"ui-case",roomId:room,ts:Date.now(),user:{nickname:"验收观众"},data:{content:"门店地址在哪里"}}}));
-    const chat=desk.locator(".message").filter({hasText:"门店地址在哪里"}).first();await chat.click();
-    await desk.getByRole("button",{name:"公屏回复与详情",exact:true}).click();
-    const dialog=desk.getByRole("dialog",{name:"回复详情"});
-    const box=dialog.getByRole("textbox",{name:"公屏回复内容"}),send=desk.getByRole("button",{name:"确认发送",exact:true});
-    assert.equal(await box.inputValue(),(await dialog.locator(".dialog-spoken").innerText()).trim());
-    await box.fill("🌊".repeat(50));assert.ok(await send.isEnabled());
-    await box.fill("🌊".repeat(50)+"。");assert.ok(await send.isDisabled());
-    assert.equal(dispatchCount,0);
-    await box.fill("欢迎来荣山寮。");await send.click();
-    await desk.getByText(/手动回复.*已在抖音页面提交/).waitFor();
-    assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);assert.equal(dispatchCount,1);
-    await dialog.getByRole("button",{name:"关闭",exact:true}).click();
-    await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
-    const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
-    await draft.getByRole("tooltip").waitFor();
-    if (process.env.TIDE_TEST_SCREENSHOT) {
-      await desk.setViewportSize({width:1440,height:900});
-      await desk.mouse.move(0,0);
-      await desk.screenshot({path:process.env.TIDE_TEST_SCREENSHOT});
-    }
-    await desk.getByRole("navigation",{name:"主导航"}).getByRole("button",{name:"场次管理",exact:true}).click();
-    await desk.getByRole("heading",{name:"商家直播间",exact:true}).waitFor();
-    assert.equal(await desk.getByText("共享商家工作台",{exact:true}).count(),0);
-    assert.equal(await desk.getByText("数据来源",{exact:true}).count(),0);
-    for(const width of [1280,1920]){
-      await desk.setViewportSize({width,height:900});
-      assert.ok(await desk.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-    }
-    await desk.reload();await desk.getByRole("group",{name:"采集端，监听中"}).waitFor();
-    assert.deepEqual(errors,[]);
-    console.log("PASS authenticated single-store PC UI → real API → PG → private WS → Chromium Slate Enter → UI receipt; draft tooltip, length, idle audio, reload, widths 1280/1920");
   }finally{clearInterval(interval);ws?.terminate();await browser?.close();server.stdin.end();}
 }

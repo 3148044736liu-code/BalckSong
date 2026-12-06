@@ -199,6 +199,36 @@ test("three reply modes on an isolated PostgreSQL", {
   const next = () => tx(c=>claim(c,scope));
   const job = async(id:string) => (await pool.query("SELECT * FROM desktop_replies WHERE session_id=$1 AND event_id=$2",[session,id])).rows[0];
   const reset = () => pool.query("DELETE FROM desktop_replies WHERE session_id=$1",[session]);
+  await t.test("published menu details dispatch automatically with an undated quote, including same-viewer follow-ups", async () => {
+    await set("auto");
+    const seed = await item("套餐","22号｜试吃双人餐","文昌鸡半只、芋头饭，含锅底。","188",{link:22,provisional:true});
+    try {
+      const first = await enqueue("二十二号套餐都有啥");
+      const delivery = await next();
+      assert.equal(delivery.event_id,first);
+      assert.match(delivery.body,/文昌鸡半只/);
+      assert.doesNotMatch(delivery.body,/188/);
+      assert.equal(delivery.mode,"auto");
+      await reset();
+      const price = await enqueue("那22号套餐呢",{viewer:"viewer-a",context:{turns:["3号多少钱"]}});
+      const priceJob = await next();
+      assert.equal(priceJob.event_id,price);
+      assert.match(priceJob.body,/商品页标价/);
+      assert.doesNotMatch(priceJob.body,/188/);
+      await reset();
+      const standAlone = await enqueue("22号套餐呢",{context:{turns:["3号多少钱"]}});
+      const desc = await next();
+      assert.equal(desc.event_id,standAlone);
+      assert.match(desc.body,/芋头饭/);
+      assert.equal((await check("22号套餐能退吗")).fact,null);
+      assert.equal((await check("22号套餐有什么","off")).fact,null);
+      await pool.query("UPDATE knowledge SET detail='特价188元，含芋头饭。' WHERE id=$1",[seed]);
+      assert.equal((await check("22号套餐都有啥")).fact,null);
+    } finally {
+      await reset();
+      await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[seed]);
+    }
+  });
   await t.test("both automatic modes enforce the budget at enqueue and on legacy queued work", async () => {
     const row = (await pool.query("SELECT id,detail FROM knowledge WHERE owner=$1 AND name='营业时间'",[owner])).rows[0];
     try {

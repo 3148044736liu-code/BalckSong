@@ -43,8 +43,16 @@ type RecordRow = {
   expiry: string | null; version: string;
   spec?: { link?: number; aliases?: string[]; people?: number[]; flavor?: string; provisional?: boolean };
 };
+// Published legacy menus can have a confirmed description and an undated quote.
+function undatedMenuQuote(row: { category?: string; price?: unknown; expiry?: unknown; spec?: { provisional?: boolean } }) {
+  return (row.category === "套餐" || row.category === "商品") &&
+    row.spec?.provisional === true && row.price != null && row.expiry === null;
+}
+const commercialCopy = /[¥￥$]|(?:\d|[零一二两三四五六七八九十百千半])\s*(?:元|圆|块钱?|折|毛钱)|优惠|价格|标价|售价|特价|原价|起售|现价|仅售|促销|折扣|满减|代金券|立减|买赠|折后|买单|限量|限时|现货|售罄|售完|补贴|到手价/u;
 function recordFact(row: RecordRow, text: string, minimum: Tier, field: string): Decision {
-  if (row.spec?.provisional || !safe(text) || unconfirmed.test(text))
+  const staticField = ["名称", "套餐内容", "口味", "适用人数"].includes(field);
+  const usableWithoutQuote = staticField && undatedMenuQuote(row) && !commercialCopy.test(text);
+  if ((row.spec?.provisional && !usableWithoutQuote) || !safe(text) || unconfirmed.test(text))
     return manual(field + "的资料待核或包含敏感内容，请主播确认。");
   return { fact: { id: row.id, text, minimum, proof: hash(["merchant", row.id, row.version, field]) } };
 }
@@ -76,7 +84,7 @@ const fields = {
   people: /^(?:适合|标注|是|供)?(?:几|多少)(?:位|个?人)(?:吃|用餐|餐|份)?$/,
   flavor: /^(?:是)?(?:什么口味|什么味道|口味(?:是什么|怎么样)?|味道怎么样)$/,
   name: /^(?:是什么|叫什么|是哪(?:个|款)套餐)$/,
-  detail: /^(?:(?:都)?(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:都)?(?:有|包括|包含)哪些(?:菜品?|内容)?|(?:里|里面)?(?:都)?有(?:什么|啥)(?:菜|内容)?|套餐内容|菜品明细|内容|介绍(?:一下|下)?|详情)$/,
+  detail: /^(?:(?:都)?(?:包含|包括)(?:了)?什么(?:菜|内容)?|(?:都)?(?:有|包括|包含)哪些(?:菜品?|内容)?|(?:里|里面)?(?:都)?有(?:什么|啥)(?:菜品?|内容)?|套餐内容|菜品明细|内容|介绍(?:一下|下)?|详情)$/,
 };
 type Field = keyof typeof fields;
 const fieldNames: Record<Field,string> = {price:"标价",people:"适用人数",flavor:"口味",name:"名称",detail:"套餐内容"};
@@ -102,6 +110,10 @@ function productField(row: RecordRow, field: Field, exact: boolean): Decision {
   const label = caption(row), min = exact && ["name","price","people"].includes(field) ? "smart" : "auto";
   if (field === "price" && row.price !== null && row.expiry && /^\d+(?:\.\d{1,2})?$/.test(row.price))
     return recordFact(row, label + "标价" + Number(row.price) + "元。", min, "标价");
+  if (field === "price" && undatedMenuQuote(row) && row.spec?.link) {
+    return {fact:{id:row.id, text:row.spec.link + "号的最新价格请看商品页标价。", minimum:"auto",
+      proof:hash(["merchant",row.id,row.version,"undated-price"])}};
+  }
   const people = row.spec?.people;
   if (field === "people" && Array.isArray(people) && people.length >= 1 && people.length <= 2 &&
       people.every((n,i) => Number.isInteger(n) && n > 0 && n <= 100 && (!i || n >= people[0])))
@@ -114,14 +126,20 @@ function productField(row: RecordRow, field: Field, exact: boolean): Decision {
     return recordFact(row, label + "：" + row.detail.trim(), min, "套餐内容");
   return manual("还需确认该商品的" + fieldNames[field] + (field === "price" ? "及报价有效期。" : "。"));
 }
-function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): { decision: Decision; row?: RecordRow } | undefined {
+const numberedMenu = /^(?:第)?(\d{1,3}|[一二两三四五六七八九十]{1,3})号(?:链接)?(?:套餐|商品)?(?:的)?(.*)$/u;
+function previousField(previous?: string): Field | undefined {
+  if (!previous || sensitive(previous)) return;
+  const q = clean(previous);
+  return fieldOf(q) ?? fieldOf(numberedMenu.exec(q)?.[2] ?? "");
+}
+function productQuery(q: string, products: RecordRow[], inherited?: RecordRow, previous?: string): { decision: Decision; row?: RecordRow } | undefined {
   if (inherited) {
     const field = fieldOf(q);
     if (field) return {decision:productField(inherited, field, false), row:inherited};
   }
   const intro = q.match(/^(?:能|可以)?(?:给我)?(?:介绍|说说)(?:一下|下)?(.+?)(?:吗)?$/u);
-  const target = (intro ? intro[1] : q).replace(/^(?:你们(?:家|店)?|店里|这家店)的?/u, "");
-  const numbered = target.match(/^(?:第)?(\d{1,3}|[一二两三四五六七八九十]{1,3})号(?:链接)?(?:套餐|商品)?(?:的)?(.*)$/u);
+  const target = (intro ? intro[1] : q).replace(/^(?:那|换成|再看看)(?=(?:第)?[\d一二两三四五六七八九十]+号)/u, "").replace(/^(?:你们(?:家|店)?|店里|这家店)的?/u, "");
+  const numbered = target.match(numberedMenu);
   let matches: RecordRow[] = [], field: Field | undefined;
   let exact = !!numbered;
   if (numbered) {
@@ -131,7 +149,7 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
       const name = clean(title(matches[0]));
       if (name && tail.startsWith(name)) tail = tail.slice(name.length).replace(/^的/u, "");
     }
-    field = intro && !tail ? "detail" : fieldOf(tail);
+    field = tail ? fieldOf(tail) : (intro ? "detail" : previousField(previous) ?? "detail");
     if (!field) return {decision:manual("请确认想问该链接的标价、人数、口味还是套餐内容。")};
   } else {
     for (const row of products) {
@@ -141,7 +159,7 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
         const key = clean(name);
         if (!key || !target.startsWith(key)) continue;
         const tail = target.slice(key.length).replace(/^(?:这款|这个)?(?:套餐)?的?/u,"");
-        const candidate = intro && !tail ? "detail" : fieldOf(tail);
+        const candidate = tail ? fieldOf(tail) : (intro ? "detail" : previousField(previous) ?? "detail");
         if (candidate) {
           matches.push(row);
           field = candidate;
@@ -156,7 +174,7 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
         const count = linkNumber(serving[1]);
         field = intro && !serving[2] ? "detail" : fieldOf(serving[2]);
         if (!field) return;
-        matches = products.filter(row => row.category === "套餐" && !row.spec?.provisional &&
+        matches = products.filter(row => row.category === "套餐" && (!row.spec?.provisional || undatedMenuQuote(row)) &&
           Array.isArray(row.spec?.people) && row.spec.people.length > 0 &&
           count >= row.spec.people[0] && count <= row.spec.people.at(-1)!);
       } else {
@@ -164,7 +182,7 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
         if (!generic) return;
         field = intro && !generic[2] ? "detail" : fieldOf(generic[2]);
         if (!field) return;
-        matches = products.filter(row => row.category === generic[1] && !row.spec?.provisional);
+        matches = products.filter(row => row.category === generic[1] && (!row.spec?.provisional || undatedMenuQuote(row)));
       }
     }
   }
@@ -181,14 +199,14 @@ export function partyMeal<T extends Record<string, any>>(question: string, rows:
   const size = linkNumber(match[1]);
   const matches = rows.filter(row => {
     const range = row.spec?.people;
-    return row.category === "套餐" && row.valid !== false && !row.spec?.provisional &&
+    return row.category === "套餐" && row.valid !== false && (!row.spec?.provisional || undatedMenuQuote(row)) &&
       Array.isArray(range) && range.length >= 1 && range.length <= 2 &&
       range.every(n => Number.isInteger(n) && n > 0) && size >= range[0] && size <= range.at(-1);
   });
   if (matches.length !== 1) return;
   const row = matches[0];
   const name = String(row.name).replace(/^\s*\d+号\s*[｜|]\s*/u,"").trim();
-  if (!name || !safe(name) || unconfirmed.test(name)) return;
+  if (!name || !safe(name) || unconfirmed.test(name) || (row.spec?.provisional && commercialCopy.test(name))) return;
   const label = row.spec.link ? row.spec.link + "号" + name : name;
   const text = size + "位可以看看" + label + "，标注适合" + row.spec.people.join("–") + "人。";
   return { row, text };
@@ -209,7 +227,7 @@ function reviewSubject(q: string) {
 }
 
 const categories = ["营业时间","门店地址","门店信息","常见问题","停车交通","使用规则","环境","套餐","商品"];
-export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now()): Promise<Decision> {
+export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now(), previous?: string): Promise<Decision> {
   if (mode !== "auto" && mode !== "smart") return manual("本场已关闭自动发送，可由主播手动回复。");
   if (typeof question !== "string" || !question.trim() || question.length > 300) return manual("请主播确认具体问题。");
   const q = clean(question), risk = sensitive(question.normalize("NFKC"));
@@ -280,14 +298,14 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       return {fact:{text,id:null,proof:hash(["weather",result.reference,part]),minimum:solar || reading ? "smart" : "auto"}};
     }
     if (/^(?:你们|店里|目前|现在)?(?:有哪些套餐|有什么套餐|套餐有哪些|套餐有哪几种)$/.test(part)) {
-      const menus = products.filter(row => row.category === "套餐" && !row.spec?.provisional);
+      const menus = products.filter(row => row.category === "套餐" && (!row.spec?.provisional || undatedMenuQuote(row)));
       if (!menus.length) return manual("没有已核实的在期套餐，请确认套餐资料。");
       const names = menus.map(caption);
-      if (new Set(names).size !== names.length || names.some(s => !safe(s) || unconfirmed.test(s)))
+      if (new Set(names).size !== names.length || names.some((s,i) => !safe(s) || unconfirmed.test(s) || (menus[i].spec?.provisional && commercialCopy.test(s))))
         return manual("套餐名称有歧义或包含待核内容，请确认套餐清单。");
       return {fact:{text:"已核实的套餐：" + names.join("、") + "。",id:null,proof:hash(menus.map(r=>[r.id,r.version])),minimum:"auto"}};
     }
-    const product = productQuery(part, products, priorProduct);
+    const product = productQuery(part, products, priorProduct, previous);
     if (product) { if (product.row) subject=product.row; return product.decision; }
     const name = /^(?:门店|店里|你们店)(?:怎么停车|停车场在哪[里儿]?)$/.test(part) ? "门店停车" : part;
     const faq = rows.filter(row => row.category !== "套餐" && row.category !== "商品" && clean(row.name) === name);
