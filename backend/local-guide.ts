@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 
+export const villageParkingMapName = "荣山寮村第4停车场";
 export const village = {
   地址: "荣山寮村在海南省海口市秀英区西秀镇，位于海口西海岸。",
   介绍: "荣山寮是个老渔村，可以逛沙滩鱼市、看火山石老屋，傍晚到海边看日落。",
   村名: "寮读 liáo，指简易小屋。早年渔民在海边搭茅屋歇脚，后来逐渐定居。",
   观景: "荣山寮海岸朝西，适合看日落。可以提前半小时到允许通行、视野开阔的海边，能否看到还要看天气。",
-  停车: "高德搜“荣山寮村第4停车场”，百度搜“西秀镇荣山寮村委会-P2地上停车场”。收费和进村路线看当天现场指引。",
+  停车: "高德搜“" + villageParkingMapName + "”，百度搜“西秀镇荣山寮村委会-P2地上停车场”。收费和进村路线看当天现场指引。",
   鱼市: "沙滩鱼市跟着渔船走，没有固定开市时间，专程来买鱼建议先看村里最新通知。",
   流水: "渔民把按潮汐安排的一轮作业叫作流水，通常约十天，具体船期得看当日通知。",
   赶海: "赶鱼市是等船买鱼，赶海是在退潮时到开放的滩涂观察海洋生物。",
@@ -125,7 +126,7 @@ function weatherSpeech(q: string, w: Weather, index: number, dayIndex: number) {
   return (details.length ? details.join("，") + "。" : "") + line;
 }
 
-export function conditions(q: string, w: Weather | undefined, now: number) {
+export function conditions(q: string, w: Weather | undefined, now: number, viewing = false) {
   const day = requestedDay(q, now);
   if (!day) return { text: "您打算哪天来荣山寮？", status: "需追问" };
   const missing = {
@@ -151,10 +152,12 @@ export function conditions(q: string, w: Weather | undefined, now: number) {
     )
       return missing;
     const solar = /日出|日落|夕阳|落日|晚霞|朝霞|火烧云|看得到|能看到/.test(q);
+    let outlook: string | undefined;
+    let summary: string | undefined;
     let text = day.slice(5) + " 荣山寮";
     if (solar) text += "预计" + time.slice(11) + (rise ? "日出。" : "日落。");
     if (
-      !solar ||
+      !solar || viewing ||
       /天气|雨|云|风|温|能看|看到|看得|晚霞|朝霞|火烧云|一定|适合/.test(q)
     ) {
       const h = w.hourly;
@@ -202,6 +205,8 @@ export function conditions(q: string, w: Weather | undefined, now: number) {
           day === localDay(now) && !hour
             ? "这会儿"
             : day.slice(5) + " " + h.time[index].slice(11) + "预报";
+        summary = "荣山寮" + day.slice(5) + " " + h.time[index].slice(11) + "预报：气温" + temp +
+          "℃，降雨概率" + rain + "%，云量" + cloud + "%。";
         text = "荣山寮" + when + weatherSpeech(q, w, index, i);
       } else {
         text +=
@@ -212,18 +217,25 @@ export function conditions(q: string, w: Weather | undefined, now: number) {
           rain +
           "%。";
       }
-      if (solar)
+      if (solar) {
+        const weak = rain >= 50 || cloud > 85 || vis < 5000;
+        const event = rise ? "日出" : "日落";
+        const subject = q.match(/晚霞|朝霞|火烧云/u)?.[0] ?? event;
+        outlook = day.slice(5) + "荣山寮预计" + time.slice(11) + event + "，云量" + cloud + "%。" +
+          (weak ? subject + "观赏条件偏弱，能否看到要看现场。" : subject + "能否看到，还要看现场云层。");
         text +=
           "云量" +
           cloud +
           "%，" +
-          (rain >= 50 || cloud > 85 || vis < 5000
+          (weak
             ? "观赏条件偏弱。"
             : "能否看见还要看现场。");
+      }
     }
     return {
       text,
       status: "可直接答",
+      outlook, summary,
       reference: "Open-Meteo · 荣山寮 " + day + " · " + w.updated,
     };
   } catch {

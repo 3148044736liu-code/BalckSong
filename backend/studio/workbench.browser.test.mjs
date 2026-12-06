@@ -5,7 +5,7 @@ import {randomBytes,randomUUID} from "node:crypto";
 import {once} from "node:events";
 import {resolve,extname,sep} from "node:path";
 import {fileURLToPath} from "node:url";
-import {readFile,mkdtemp} from "node:fs/promises";
+import {readFile,mkdtemp,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {createServer} from "node:http";
 import {spawn} from "node:child_process";
@@ -25,13 +25,21 @@ async function handsFree({desk,context,chrome,base,chat}) {
   const state=await (await saved).json();
   assert.equal(state.sessions.find(s=>s.id===state.view).autoReplyMode,"auto");
   await desk.close();
-  const questions=["一号套餐都有啥","2号套餐呢"];
-  for (const [i,q] of questions.entries()) chat("handsfree-"+i,q);
-  const expected=menus.map(m=>m.link+"号"+m.name+"："+m.detail).join("");
-  await chrome.waitForFunction(s=>window.sent.join("")===s,expected,{timeout:70000});
-  const parts=await chrome.evaluate(()=>window.sent);
-  assert.ok(parts.length>2 && parts.every(x=>x && [...x].length<=50));
-  const more=[
+  const local=process.argv.includes("--local-live");
+  const questions=local?[]:["一号套餐都有啥","2号套餐呢"];
+  if(!local){
+    for(const [i,q] of questions.entries()) chat("handsfree-"+i,q);
+    const expected=menus.map(m=>m.link+"号"+m.name+"："+m.detail).join("");
+    await chrome.waitForFunction(s=>window.sent.join("")===s,expected,{timeout:70000});
+    const parts=await chrome.evaluate(()=>window.sent);
+    assert.ok(parts.length>2 && parts.every(x=>x && [...x].length<=50));
+  }
+  const more=local ? [
+    ["停车位多吗",/荣山寮村第4停车场.*现场/],
+    ["有晚霞吗",/17:59日落.*96%.*晚霞观赏条件偏弱/],
+    ["看得到日落吗",/17:59日落.*96%.*现场/],
+    ["天气咋样",/气温24℃.*降雨概率9%/],
+  ] : [
     ["主播你好",/欢迎|你好|嗨/],
     ["你家有啥好吃的",/1号.*文昌椰奶鸡.*几位/],
     ["三号套餐呢",/3号.*海南椰子鸡.*文昌鸡/],
@@ -55,7 +63,7 @@ async function handsFree({desk,context,chrome,base,chat}) {
     const data=await res.json();
     if (questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
       e.delivery_mode==="auto" && e.delivery==="submitted"))){
-      console.log("PASS hands-free: seven viewer questions, operator page closed; browser submission and automatic receipt for each",parts.map(x=>[...x].length));
+      console.log("PASS hands-free:",questions.length,"viewer questions, workbench closed, browser submitted and acknowledged each",local?"local guide and weather":"menus and conversation");
       return;
     }
     await new Promise(r=>setTimeout(r,300));
@@ -70,6 +78,15 @@ if(process.argv[2]==="fixture") {
   const {receiver}=await import("./receiver.mjs");
   const {EventBus}=await import("../vendor/dyhub/pipeline/eventBus.ts");
   const dir=await mkdtemp(tmpdir()+"/tide-desk-ui-"), studio=dir+"/studio";
+  if(process.argv.includes("--local-live")){
+    const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+    const hours=Array.from({length:24},(_,i)=>day+"T"+String(i).padStart(2,"0")+":00");
+    process.env.TIDE_FORECAST=dir+"/weather.json";
+    await writeFile(process.env.TIDE_FORECAST,JSON.stringify({latitude:20.024,longitude:110.15,timezone:"Asia/Shanghai",
+      updated:new Date().toISOString(),daily:{time:[day],sunrise:[day+"T07:00"],sunset:[day+"T17:59"]},
+      hourly:{time:hours,temperature_2m:hours.map(()=>24),precipitation_probability:hours.map(()=>9),
+        cloud_cover:hours.map(()=>96),visibility:hours.map(()=>17400)}}));
+  }
   const owner=(await db.query("INSERT INTO spaces(digest) VALUES($1) RETURNING id",[randomBytes(32).toString("hex")])).rows[0].id;
   for (const m of [...menus,{link:3,name:"海南椰子鸡",detail:"文昌鸡 1 只、猪五花卷、木瓜，含锅底。"}]) await db.query(
     "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐',$2,$3,188,$4)",
@@ -97,7 +114,7 @@ if(process.argv[2]==="fixture") {
 }else{
   const req=createRequire(process.env.TIDE_TEST_PLAYWRIGHT);
   const {chromium}=req("playwright"), binary=(await import(req.resolve("@sparticuz/chromium"))).default;
-  const server=spawn("runuser",["-u","tide_copilot","--","env","TIDE_DB="+process.env.TIDE_DB,"node",process.env.TIDE_TEST_FIXTURE,"fixture"],{stdio:["pipe","pipe","inherit"]});
+  const server=spawn("runuser",["-u","tide_copilot","--","env","TIDE_DB="+process.env.TIDE_DB,"node",process.env.TIDE_TEST_FIXTURE,"fixture",...process.argv.slice(2)],{stdio:["pipe","pipe","inherit"]});
   let browser,ws,interval;
   try{
     const lines=createInterface({input:server.stdout});

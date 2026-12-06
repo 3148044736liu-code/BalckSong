@@ -1,6 +1,6 @@
 import { fitsPublicReply, publicParts } from "./public-reply-budget.ts";
 import type { PoolClient } from "pg";
-import { conditions, forecast, village, villageVersion } from "./local-guide.ts";
+import { conditions, forecast, village, villageParkingMapName, villageVersion } from "./local-guide.ts";
 import { greeting, hash, isGreeting } from "./agent.ts";
 import { forbiddenClaim } from "./voice-policy.ts";
 
@@ -32,7 +32,7 @@ function clean(value: string) {
 function sensitive(q: string) {
   if (controlOrContact.test(q)) return "涉及联系方式、账号或异常内容，请主播核对。";
   if (/投诉|差评|难吃|不好吃|太咸|过期了|态度差|售后|退款|退单|退券|退钱|退货|退订|能退|可以退|怎么退|退吗|赔偿|没到账|订单|核销失败/.test(q)) return "投诉、退款或订单状态需主播通过平台订单渠道跟进。";
-  if (/库存|余量|房态|余房|余位|空位|空桌|有房|有位|有货|有座|满房|售罄|卖完|排队|还剩|剩几|还有.{0,5}(?:房|座|桌|位置|货)|能订|订座|订位|预订|预约/.test(q)) return "实时库存、房态、座位或预约情况需门店确认。";
+  if (!parkingQuestion.test(clean(q)) && /库存|余量|房态|余房|余位|空位|空桌|有房|有位|有货|有座|满房|售罄|卖完|排队|还剩|剩几|还有.{0,5}(?:房|座|桌|位置|货)|能订|订座|订位|预订|预约/.test(q)) return "实时库存、房态、座位或预约情况需门店确认。";
   if (/过敏|孕妇|儿童能吃|安全吗|忌口|能否换|换菜|调辣/.test(q)) return "配料、过敏原或口味能否调整需门店确认。";
   if (/最低|优惠|折扣|满减|券|到手价|实付|免费|免单|赠送|便宜点|保证|一定能/.test(q)) return "优惠、用券条件或实际成交结果需人工确认。";
   return null;
@@ -68,6 +68,15 @@ export function factCategory(question: string) {
 const place = "(?:荣山寮(?:村)?|村里|当地|那边|海边)";
 const period = "(?:今天|明天|后天|今晚|明早|明晚|现在|这会儿|早上|上午|中午|下午|傍晚|晚上|周[一二三四五六日天]|星期[一二三四五六日天]|(?:\\d{4}年)?\\d{1,2}月\\d{1,2}[日号])";
 const weatherQuestion = new RegExp("^(?:(?:" + place + "|" + period + ")的?){0,4}(?:天气(?:怎么样|如何|怎样|好不好|预报|好吗)?|气温(?:是?多少度?|几度)?|温度(?:是?多少度?|几度)?|几度|多少度|会不会下雨|(?:会)?下雨吗|降雨概率(?:是多少|多大|多少)?|紫外线(?:强吗|高吗|指数(?:多少)?|多少)|UV(?:指数)?(?:多少|高吗)|晒不晒|风速(?:是多少|多少|多大)|能见度(?:是多少|多少)|(?:日出|日落)(?:是)?(?:几点|时间)|几点(?:日出|日落))$", "iu");
+const localPrefix = "^(?:(?:" + place + "|" + period + "|这边|这里|那儿|当地)的?){0,4}";
+const sky = "(?:日落|落日|夕阳|日出|朝霞|晚霞|火烧云)";
+const seeSky = "(?:看得[到见]|看得到|看不看得[到见]|(?:能不能|可不可以|可以|能|会不会|会|适合)(?:看[到见]?|出现|有)|有(?:没有)?)";
+const viewingQuestion = new RegExp(localPrefix + "(?:" + seeSky + sky + "|" + sky + "(?:" + seeSky + "|好看|怎么样|如何|会出现|有机会出现)?)" + "(?:吗|么|不|的机会)?$", "u");
+const generalWeather = new RegExp(localPrefix + "(?:天气(?:咋样|好不|好吗|如何|怎么样)|(?:会不会|会|要)?下雨(?:吗|不)|冷不冷|热不热|凉快吗)$", "u");
+const parkingQuestion = new RegExp(localPrefix + "(?:(?:停车场|停车|泊车)(?:的)?(?:车位|空位|位置)?(?:多不多|多吗|多么|够吗|紧张吗|好停吗|方便吗|好找吗|在哪[里儿]?|怎么走|有位吗|有空位吗)?|(?:停车位|车位)(?:多不多|多吗|够吗|紧张吗|好找吗|还有吗|在哪[里儿]?)?|(?:还有没有|有没有|还有|有|哪里有|在哪[里儿]?有)(?:停车位|空车位|停车场|车位|地方停车)(?:吗|么)?|(?:在哪里|哪里|在哪|怎么|能不能|能|可以|方便|好)(?:可以)?停车(?:吗|么)?)$", "u");
+function isWeatherQuestion(q: string) {
+  return weatherQuestion.test(q) || viewingQuestion.test(q) || generalWeather.test(q);
+}
 function villageTopic(q: string): keyof typeof village | undefined {
   if (/^荣山寮(?:村)?(?:在(?:哪[里儿]?)|地址|的位置|怎么走|怎么去)$/.test(q)) return "地址";
   if (/^(?:(?:能|可以)?(?:给我)?(?:介绍|说说)(?:一下|下)?荣山寮(?:村)?(?:吗)?|荣山寮(?:村)?(?:的?介绍(?:一下|下)?|是什么(?:地方|样的地方)?|是个什么地方|有什么(?:好玩|特色)的?|怎么玩))$/.test(q)) return "介绍";
@@ -217,7 +226,7 @@ function reviewSubject(q: string) {
   if (category) return category;
   if (/几点开|营业时间|开门|打烊/.test(q)) return "指定日期的营业时段";
   if (villageTopic(q)) return "荣山寮村庄资料";
-  if (weatherQuestion.test(q) || /天气|预报|气温|日落|日出/.test(q)) return "对应地点和时段的天气预报";
+  if (isWeatherQuestion(q) || /天气|预报|气温|日落|日出/.test(q)) return "对应地点和时段的天气预报";
   if (/停车|车位/.test(q)) return "停车地点或收费标准";
   if (/几个人|几人|几位|多少人|人数/.test(q)) return "套餐标注人数";
   if (/多少钱|价格|标价|怎么卖/.test(q)) return "商品及有效标价";
@@ -268,8 +277,14 @@ const categories = ["营业时间","门店地址","门店信息","常见问题",
 export async function automaticDecision(c: PoolClient, owner: string, question: string, mode: AutoReplyMode, now = Date.now(), previous?: string, conversation?: Conversation): Promise<Decision> {
   if (mode !== "auto" && mode !== "smart") return manual("本场已关闭自动发送，可由主播手动回复。");
   if (typeof question !== "string" || !question.trim() || question.length > 300) return manual("请主播确认具体问题。");
-  const q = clean(question), risk = sensitive(question.normalize("NFKC"));
+  let q = clean(question);
+  const risk = sensitive(question.normalize("NFKC"));
   if (risk) return manual(risk);
+  const followDay = q.match(/^(?:那|换成)?(今天|明天|后天|今晚|明晚|明早)$/u)?.[1];
+  if (followDay && previous && isWeatherQuestion(clean(previous))) {
+    const subject = clean(previous).replace(new RegExp(period, "gu"), "");
+    if (isWeatherQuestion(followDay + subject)) q = followDay + subject;
+  }
   const settings = (await c.query("SELECT merchant_enabled,common_enabled FROM spaces WHERE id=$1", [owner])).rows[0];
   if (!settings) return manual("请确认当前商家工作区。");
   if (mode === "auto" && isGreeting(question.normalize("NFKC").replace(/\s/gu,"")))
@@ -312,21 +327,29 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       }
       return result;
     }
+    if (parkingQuestion.test(part)) {
+      if (!settings.common_enabled) return manual("本场公共知识库已关闭，请核对停车资料。");
+      const text = "高德搜“" + villageParkingMapName + "”。这里没有实时余位，车位多少以现场为准。";
+      return {fact:{text,id:null,proof:hash([villageVersion,"停车",text]),minimum:"auto"}};
+    }
     const topic = villageTopic(part);
     if (topic) {
       if (!settings.common_enabled) return manual("本场公共知识库已关闭，请确认村庄资料。");
       return {fact:{text:village[topic],id:null,proof:hash([villageVersion,topic]),minimum:topic === "地址" || topic === "村名" ? "smart" : "auto"}};
     }
-    if (weatherQuestion.test(part)) {
+    if (isWeatherQuestion(part)) {
       if (!settings.common_enabled) return manual("本场公共资料已关闭，请人工确认天气。");
       const dates = part.match(/今天|明天|后天|今晚|明早|明晚|(?:周|星期)[一二三四五六日天]|(?:\d{4}年)?\d{1,2}月\d{1,2}[日号]/gu) ?? [];
       const slots = part.match(/今晚|明早|明晚|现在|这会儿|早上|上午|中午|下午|傍晚|晚上/gu) ?? [];
       if (dates.length > 1 || slots.length > 1) return manual("请确认要查询的一个日期和时段。");
-      const result = conditions(part, await (weather ??= forecast()), now);
+      const viewing = viewingQuestion.test(part);
+      const result = conditions(part, await (weather ??= forecast()), now, viewing);
       if (result.status !== "可直接答" || !result.reference || /暂时没查到/.test(result.text) ||
           (/风速/.test(part) && !result.text.includes("风速")) ||
           (/晒不晒/.test(part) && !/紫外线|没那么晒/.test(result.text)))
-        return manual("还需确认荣山寮对应日期、时段的最新预报。");
+        return mode === "auto" && conversation
+          ? conversationalText("暂时没有荣山寮这个时段可核对的最新预报。")
+          : manual("还需确认荣山寮对应日期、时段的最新预报。");
       const observed = result.text.match(/^荣山寮(这会儿|\d{2}-\d{2} \d{2}:\d{2}预报)/u)?.[0];
       const metric = /气温|温度|几度|多少度/.test(part) ? /气温-?\d+(?:\.\d+)?℃/u
         : /降雨概率/.test(part) ? /降雨概率\d+(?:\.\d+)?%/u
@@ -336,8 +359,10 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       const reading = metric && result.text.match(metric)?.[0];
       if (metric && (!observed || !reading)) return manual("该时段缺少所问的气象读数，请人工确认。");
       const solar = /日出|日落/.test(part);
-      const text = observed && reading ? observed + reading + "。" : result.text;
-      return {fact:{text,id:null,proof:hash(["weather",result.reference,part]),minimum:solar || reading ? "smart" : "auto"}};
+      const text = viewing && result.outlook ? result.outlook :
+        /天气/u.test(part) && result.summary ? result.summary :
+        observed && reading ? observed + reading + "。" : result.text;
+      return {fact:{text,id:null,proof:hash(["weather",result.reference,part]),minimum:(solar && !viewingQuestion.test(part)) || reading ? "smart" : "auto"}};
     }
     if (/^(?:你们|店里|目前|现在)?(?:有哪些套餐|有什么套餐|套餐有哪些|套餐有哪几种)$/.test(part)) {
       const menus = products.filter(row => row.category === "套餐" && (!row.spec?.provisional || undatedMenuQuote(row)));

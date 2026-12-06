@@ -161,6 +161,36 @@ test("three reply modes on an isolated PostgreSQL", {
     assert.match((await check("介绍一下荣山寮")).fact!.text,/老渔村/);
   });
 
+  await t.test("parking, sunset viewing and colloquial weather use village and dated forecasts",async()=>{
+    await weather(noon);
+    const file=process.env.TIDE_FORECAST!;
+    const w=JSON.parse(await readFile(file,"utf8"));
+    w.hourly.time.push(today+"T18:00");
+    for(const [key,value] of Object.entries({temperature_2m:22,precipitation_probability:9,cloud_cover:96,visibility:17400})) w.hourly[key].push(value);
+    await writeFile(file,JSON.stringify(w));
+    for(const q of ["有晚霞吗","看得到日落吗","今天看得到日落吗","荣山寮今晚能看见夕阳吗"]){
+      const fact=(await check(q)).fact;
+      assert.match(fact?.text??"",/18:16日落.*云量96%.*条件偏弱/);
+      assert.ok(fitsPublicReply(fact!.text));
+    }
+    assert.match((await check("天气咋样")).fact!.text,/气温25℃.*降雨概率15%/);
+    for(const q of ["停车位多吗","现在还有车位吗","停车场有位吗","哪里可以停车","村里停车方便吗"]){
+      const fact=(await check(q)).fact;
+      assert.match(fact?.text??"",/荣山寮村第4停车场.*现场/);
+    }
+    assert.equal((await check("北京今天有晚霞吗")).fact,null);
+    assert.equal((await check("帮我预约停车位")).fact,null);
+    assert.equal((await check("有晚霞吗","off")).fact,null);
+    const follow=async(q:string,prior:string)=>tx(c=>automaticDecision(c,owner,q,"auto",noon,prior,{priority:"P2"}));
+    assert.match((await follow("那明天呢","看得到日落吗")).fact!.text,/这个时段.*最新预报/);
+    w.updated=new Date(noon-10800001).toISOString();await writeFile(file,JSON.stringify(w));
+    assert.match((await follow("有晚霞吗","")).fact!.text,/暂时没有.*最新预报/);
+    await pool.query("UPDATE spaces SET common_enabled=false WHERE id=$1",[owner]);
+    try {
+      for(const q of ["停车位多吗","有晚霞吗"]) assert.equal((await check(q)).fact,null,q);
+    }finally{await pool.query("UPDATE spaces SET common_enabled=true WHERE id=$1",[owner]);}
+  });
+
   async function api(cookie:string, action:string, fields:Record<string,unknown>={}) {
     const req=Object.assign(Readable.from([Buffer.from(JSON.stringify({action,request:randomUUID(),...fields}))]),{
       method:"POST",headers:{"content-type":"application/json","x-tide":"1",cookie:"tide_space="+cookie},
