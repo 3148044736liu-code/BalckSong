@@ -15,6 +15,7 @@ export function requestedMode(body: Record<string, unknown>): AutoReplyMode | nu
 }
 
 type Fact = {
+  forecastEvidence?: { updated: string; reference: string };
   text: string; id: string | null; proof: string; minimum: Tier; conversational?: boolean; compact?: string; parts?: string[];
 };
 type Decision = { fact: Fact; reason?: never } | { fact: null; reason: string; ask?: string };
@@ -369,8 +370,9 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       const slots = part.match(/今晚|明早|明晚|现在|这会儿|早上|上午|中午|下午|傍晚|晚上/gu) ?? [];
       if (dates.length > 1 || slots.length > 1) return manual("请确认要查询的一个日期和时段。");
       const viewing = viewingQuestion.test(part);
-      const result = conditions(part, await (weather ??= forecast()), now, viewing);
-      if (result.status !== "可直接答" || !result.reference || /暂时没查到/.test(result.text) ||
+      const data = await (weather ??= forecast());
+      const result = conditions(part, data, now, viewing);
+      if (!data || result.status !== "可直接答" || !result.reference || /暂时没查到/.test(result.text) ||
           (/风速/.test(part) && !result.text.includes("风速")) ||
           (/晒不晒/.test(part) && !/紫外线|没那么晒/.test(result.text)))
         return mode === "auto" && conversation
@@ -388,7 +390,7 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       const text = viewing && result.outlook ? result.outlook :
         /天气/u.test(part) && result.summary ? result.summary :
         observed && reading ? observed + reading + "。" : result.text;
-      return {fact:{text,id:null,proof:hash(["weather",result.reference,part]),minimum:(solar && !viewingQuestion.test(part)) || reading ? "smart" : "auto"}};
+      return {fact:{text,id:null,forecastEvidence:{updated:data.updated,reference:result.reference},proof:hash(["weather",result.reference,part,text]),minimum:(solar && !viewingQuestion.test(part)) || reading ? "smart" : "auto"}};
     }
     if (/^(?:你们|店里|目前|现在)?(?:有哪些套餐|有什么套餐|套餐有哪些|套餐有哪几种)$/.test(part)) {
       const menus = products.filter(row => row.category === "套餐" && (!row.spec?.provisional || undatedMenuQuote(row)));

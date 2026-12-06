@@ -1,5 +1,5 @@
 import { publicDraftFor, publicParts } from "./public-reply-budget.ts";
-import { conditions, village, villageVersion } from "./local-guide.ts";
+import { conditions, freshForecast, village, villageVersion } from "./local-guide.ts";
 import { sceneInput, type SceneInput } from "./scene-reply.ts";
 import { db, knowledge, suggestion } from "./workspace.ts";
 import { complete, model, promptVersion } from "./doubao.ts";
@@ -46,6 +46,9 @@ export async function writeSceneReply(
     ? {...r,price:null} : r) : k.items;
   const selected = suggestion({...k,items:publicItems}, p.content, p.context);
   const basis = p.agentPublic?.basis ?? p.adviceBasis ?? "";
+  const source=p.forecastEvidence;
+  const currentForecast=()=>reviewed && !!basis && !!source && k.options.common &&
+    source.updated===k.weather?.updated && freshForecast(source.updated);
   const packet:SceneInput = sceneInput(p.content, selected, p.context, publicItems, k.options);
   if(reviewed){
     packet.公屏决策=true;
@@ -78,22 +81,29 @@ export async function writeSceneReply(
     if (basis) {
       packet.核定事实=basis;
       // This basis was retrieved for the current question. Do not dilute it with unrelated menu rows.
-      packet.有效资料=[];
+      packet.有效资料=currentForecast() ? [{序号:1,名称:"荣山寮预报",描述:basis,
+        编号:undefined,标价:undefined,人数:undefined,口味:undefined}] : [];
       packet.答复状态="可直接答";
       packet.待确认=[];
     }
     Object.assign(packet,{输出位置:"直播公屏"});
   }
-  const response = await complete(
-    p.content,
-    selected.brief,
-    [],
-    transport,
-    p.contextNote,
-    false,
-    packet,
-  );
-  if(reviewed && (!("publicDecision" in response) || response.publicDecision==="skip" ||
+  const forecastReply = () => ({
+    scene:selected.scene, choice:{intents:selected.intents,style:"直接" as const,follow:0},
+    reply:basis, route:"采用已核实预报", validated:true, publicDecision:"grounded" as const,
+    usedForecast:true, citedNames:[source.reference], usage:null,
+  });
+  let response;
+  try {
+    response = await complete(p.content, selected.brief, [], transport, p.contextNote, false, packet);
+  } catch (error) {
+    if (!currentForecast()) throw error;
+    response = forecastReply();
+  }
+  if (currentForecast() && (!("publicDecision" in response) || response.publicDecision!=="grounded" || !response.validated)) {
+    response = {...forecastReply(),usage:response.usage};
+  }
+  if(reviewed && ((source && !currentForecast()) || !("publicDecision" in response) || response.publicDecision==="skip" ||
       !response.validated || !response.reply || !publicParts(response.reply).length)){
     return {...selected,state:"ready",adviceVersion:k.version,publicDecision:"skip",agentAnswer:null,brief:"",reply:"",
       skipReason:"助手已跳过，未发公屏",autoReplyHint:"助手已跳过，留给主播决定是否回应。",
@@ -114,17 +124,17 @@ export async function writeSceneReply(
   return {
     ...selected,
     ...(reviewed ? {modelDraft:reply, adviceVersion:k.version, publicDecision:"publicDecision" in response ? response.publicDecision : "skip"} : {}),
-    ...(p.agentPublic && !negative && response.route==="豆包撰写" &&
+    ...(p.agentPublic && !negative && (response.route==="豆包撰写" || response.route==="采用已核实预报") &&
         (reviewed || p.agentPublic.basis || selected.reference || /[？?]$/u.test(reply)) ? {
       agentAnswer:{text:reply,proof:p.agentPublic.proof,version:k.version,
-        forecast:"usedForecast" in response && response.usedForecast},
+        forecast:!!source || ("usedForecast" in response && response.usedForecast)},
       ...(reviewed && "publicDecision" in response ? {publicDecision:response.publicDecision,publicPlanLocked:"agent",
         publicReplyParts:publicParts(reply),publicReplyPart:0}:{}),
     } : {}),
     scene,
     priority: negative ? "P0" : selected.priority,
     reference:
-      reviewed && "publicDecision" in response && response.publicDecision==="general" ? "模型通识" :
+      currentForecast() ? source.reference : reviewed && "publicDecision" in response && response.publicDecision==="general" ? "模型通识" :
       reviewed && "citedNames" in response && response.citedNames?.length ? response.citedNames.join("；") :
       negative && !selected.reference
         ? selected.policyVersion + " · 服务反馈"

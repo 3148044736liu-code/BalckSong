@@ -99,6 +99,7 @@ export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) 
       (mode === "auto" || (smartFact && smartFact.proof === fact?.proof));
     const patch = {
       adviceBasis: fact?.text ?? null,
+      ...(fact?.forecastEvidence ? {forecastEvidence:fact.forecastEvidence} : {}),
       ...(permit ? {agentPublic:{policy:"answer-or-skip",tier:mode,open:!fact,
         proof:fact?.proof ?? hash(["public-review",p.content,p.version]),basis:fact?.text??null,evidence:fact?.id??null}} : {}),
     };

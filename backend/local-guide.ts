@@ -126,6 +126,11 @@ function weatherSpeech(q: string, w: Weather, index: number, dayIndex: number) {
   return (details.length ? details.join("，") + "。" : "") + line;
 }
 
+export function freshForecast(updated: string | undefined, now = Date.now()) {
+  const age = now - Date.parse(updated ?? "");
+  return age >= -300000 && age <= 10800000;
+}
+
 export function conditions(q: string, w: Weather | undefined, now: number, viewing = false) {
   const day = requestedDay(q, now);
   if (!day) return { text: "您打算哪天来荣山寮？", status: "需追问" };
@@ -140,8 +145,7 @@ export function conditions(q: string, w: Weather | undefined, now: number, viewi
     !(Math.abs(w.longitude - 110.15) < 0.1)
   )
     return missing;
-  const age = now - Date.parse(w.updated);
-  if (!(age >= -300000 && age <= 10800000)) return missing;
+  if (!freshForecast(w.updated, now)) return missing;
   try {
     const i = w.daily.time.indexOf(day);
     const rise = /日出|朝霞/.test(q);

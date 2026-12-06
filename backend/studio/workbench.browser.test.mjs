@@ -150,6 +150,28 @@ async function verifyAdviceModes({desk,chrome,chat,context,base}) {
   console.log("PASS full model draft in preview, one click, two ordered receipts including the last sentence");
   console.log("PASS same AI draft in all three modes, hint-only silent, smart sourced answer, automatic eligible answer, no duplicate");
 }
+async function verifyWeather({desk,chrome,chat,context,base}){
+  const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
+  const changed=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") && r.request().postDataJSON().action==="setAutoReplies");
+  await mode.click();assert.ok((await changed).ok());await desk.close();
+  for(const [index,[q,pattern]] of [["今天能看到日落吗",/17:59日落.*云量96%.*观赏条件偏弱.*现场/],
+    ["今天天气好吗",/24℃.*降雨概率9%/]].entries()){
+    chat("weather-repro-"+index,q);
+    await chrome.waitForFunction(n=>window.sent.length>n,index,{timeout:26000});
+    assert.match(await chrome.evaluate(i=>window.sent[i],index),pattern);
+  }
+  for(let i=0;i<30;i++){
+    const res=await context.request.post(base+"api/workspace",{headers:{"X-Tide":"1",Origin:new URL(base).origin},data:{action:"read",request:randomUUID()}});
+    const data=await res.json();
+    const answers=data.events.filter(e=>e.delivery==="submitted" && e.delivery_mode==="auto");
+    if(answers.length===2 && answers.every(e=>e.payload.agentAnswer.forecast && e.payload.reference.startsWith("Open-Meteo"))){
+      assert.deepEqual(answers.map(e=>e.payload.voiceRoute),["采用已核实预报","豆包撰写"]);
+      console.log("PASS model skip and numbered forecast citation: both questions submitted once with sourced receipts, workbench closed");return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  assert.fail("missing forecast receipts");
+}
 async function handsFree({desk,context,chrome,base,chat}) {
   const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
   const saved=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") &&
@@ -294,6 +316,13 @@ if(process.argv[2]==="fixture") {
           decision:"grounded",scene:"一般咨询",intents:["地址"],reply:"来荣山寮渔港路8号就行。",sources:[]
         })}}]});
       }
+      if(process.argv.includes("--weather-repro")){
+        assert.equal(packet.有效资料.length,1);
+        assert.equal(packet.有效资料[0].描述,packet.核定事实);
+        const answer=packet.当前弹幕==="今天能看到日落吗" ? {decision:"skip"} : {
+          decision:"grounded",scene:"天气环境",intents:["天气"],sources:["1"],reply:"荣山寮预报24℃，降雨概率9%。"};
+        return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]});
+      }
       const hit=agentExamples.find(([q])=>q===packet.当前弹幕);
       if(!hit){
         if(packet.当前弹幕==="猜猜我桌上的纸折了几次") return new Response("",{status:503});
@@ -375,7 +404,8 @@ if(process.argv[2]==="fixture") {
     const chat = (id,content,viewer="ab".repeat(32))=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
       type:"chat",id,roomId:room,ts:Date.now(),user:{viewer,nickname:viewer.startsWith("ab")?"测试观众":"第二位观众"},data:{content}
     }}));
-    if (process.argv.includes("--advice-modes")) await verifyAdviceModes({desk,chrome,chat,context,base});
+    if (process.argv.includes("--weather-repro")) await verifyWeather({desk,chrome,chat,context,base});
+    else if (process.argv.includes("--advice-modes")) await verifyAdviceModes({desk,chrome,chat,context,base});
     else if (process.argv.includes("--recall")) await verifyRecall({desk,chrome,chat,context,base});
     else if (process.argv.includes("--handsfree")) {
       if(process.argv.includes("--manual-controls")) await manualControls({desk,chrome,chat});

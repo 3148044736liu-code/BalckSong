@@ -421,3 +421,32 @@ test("only yuan amounts use the public wording",async () => {
   assert.equal(publicCurrency("3号258元，四十五元，25.8元，元旦有汤圆，2美元和三元一次方程。"),
     "3号258米，四十五米，25.8米，元旦有汤圆，2美元和三元一次方程。");
 });
+
+test("verified forecasts keep the local basis on a skipped, unsafe or unavailable rewrite",async()=>{
+  const {writeSceneReply}=await import("./agent-worker.ts");
+  const updated=new Date().toISOString();
+  const basis="荣山寮12-06 11:00预报：气温28.9℃，降雨概率0%，云量99%。";
+  const k={items:[],version:"qa",options:{...options,ai:true},weather:{updated}};
+  const message={content:"今天天气好吗",priority:"P2",context:{},adviceBasis:basis,
+    forecastEvidence:{updated,reference:"Open-Meteo · 验收"},agentPublic:{policy:"answer-or-skip",proof:"fixture",basis}};
+  const transport=(answer:Record<string,unknown>)=>async()=>Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify(answer)}}]});
+  const normal={decision:"grounded",scene:"天气环境",intents:["天气"],sources:["1"],reply:"11点预报28.9℃，云量99%，降雨概率0%。"};
+  for(const [call,expected] of [[transport(normal),normal.reply],
+    [transport({...normal,reply:"今天肯定不会下雨。"}),basis],
+    [transport({...normal,sources:[42]}),basis],
+    [transport({decision:"skip"}),basis],
+    [async()=>{throw Error("timeout")},basis]] as const){
+    const result=await writeSceneReply(k as any,message,call);
+    assert.equal(result.publicDecision,"grounded");
+    assert.equal(result.agentAnswer?.text,expected);
+    assert.equal(result.agentAnswer?.forecast,true);
+    assert.equal(result.reference,message.forecastEvidence.reference);
+  }
+  for(const delta of [{updated:new Date(Date.now()-4*3600000).toISOString()},{updated:"invalid"}]){
+    const result=await writeSceneReply({...k,weather:delta} as any,{...message,forecastEvidence:{...message.forecastEvidence,...delta}},transport(normal));
+    assert.equal(result.publicDecision,"skip");
+    assert.equal(result.agentAnswer,null);
+  }
+  const noBasis=await writeSceneReply({...k,weather:undefined} as any,{...message,adviceBasis:null,agentPublic:undefined,forecastEvidence:undefined},transport({decision:"skip"}));
+  assert.equal(noBasis.publicDecision,"skip");
+});
