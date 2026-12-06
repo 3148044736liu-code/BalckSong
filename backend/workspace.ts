@@ -1,5 +1,5 @@
 import { roomChoices, preferredRoom, parseLiveRoom } from "./room-sync.ts";
-import { requestedMode } from "./auto-reply.ts";
+import { partyMeal, requestedMode } from "./auto-reply.ts";
 import {
   ownerByDigest,
   deviceRequest,
@@ -31,7 +31,7 @@ import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
 import { safeAvatarUrl } from "./studio/display-user.mjs";
-import { fitsCommentEditor, maxCodePoints } from "./public-reply-budget.ts";
+import { fitsCommentEditor, publicDraftFor, maxCodePoints } from "./public-reply-budget.ts";
 import { finishReplyAttempt, scheduleReplyEcho, settleReplyEchoes } from "./reply-echo.ts";
 import { audienceChat, displayStaffRow, liveStaff, participantRoles, participantSettings, saveParticipantSettings } from "./participants.ts";
 
@@ -482,9 +482,6 @@ async function persist(
     if (!inserted.rowCount) return;
     if (
       origin === "dyhub" && !event.simulated &&
-      desktop?.sender &&
-      desktop.roomId === s.room &&
-      Date.now() - deviceSeen < 8000 &&
       Math.abs(Date.now() - Date.parse(timestamp)) < 30000
     )
       await queueAutomatic(c, s, event_id, payload);
@@ -1072,6 +1069,11 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       ? new Set(rows.map((r) => r.payload.viewer)).size
       : null;
     for (const row of rows) {
+      const p = row.payload;
+      const meal = options.merchant && !p.blocked ? partyMeal(p.content ?? "", items) : undefined;
+      p.publicDraft = publicDraftFor(p.content ?? "", [meal?.text, p.brief, p.reply, p.evidenceDraft]);
+      if (typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
+        p.publicDraft = p.publicReplyParts[p.publicReplyPart] ?? p.publicDraft;
       if (
         row.payload.dialogueVersion >= 2 &&
         !row.payload.blocked &&

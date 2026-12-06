@@ -69,10 +69,15 @@ export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) 
     return;
   }
   const fact = decision.fact;
-  await c.query(
+  const inserted = await c.query(
     "INSERT INTO desktop_replies(session_id,event_id,mode,body,evidence,minimum_mode,proof_key) VALUES($1,$2,'auto',$3,$4,$5,$6) ON CONFLICT DO NOTHING",
-    [s.id, id, fact.text, fact.id, fact.minimum, fact.proof],
+    [s.id, id, fact.parts?.[0] ?? fact.text, fact.id, fact.minimum, fact.proof],
   );
+  if (inserted.rowCount && fact.parts && fact.parts.length > 1) {
+    await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2", [
+      s.id, id, { publicReplyParts: fact.parts, publicReplyPart: 0 },
+    ]);
+  }
 }
 export async function claim(c: PoolClient, s: any) {
   // Workspace catalogue writes take the owner lock before touching a session.
@@ -96,7 +101,7 @@ export async function claim(c: PoolClient, s: any) {
   );
   const next = (
     await c.query(
-      "SELECT r.*,e.payload,e.answered,(e.source<>'dyhub' OR e.kind<>'chat' OR e.event_id IN (SELECT event_id FROM tide_legacy_staff($1))) AS staff_or_nonchat FROM desktop_replies r JOIN events e USING(session_id,event_id) WHERE r.session_id=$1 AND r.status='queued' AND NOT EXISTS (SELECT 1 FROM desktop_replies x WHERE x.session_id=r.session_id AND (x.status='inflight' OR (x.status IN ('submitted','unknown') AND x.updated > now()-interval '8 seconds'))) ORDER BY (r.mode='manual') DESC,r.created LIMIT 1 FOR UPDATE OF r",
+      "SELECT r.*,e.payload,e.answered,(e.source<>'dyhub' OR e.kind<>'chat' OR e.event_id IN (SELECT event_id FROM tide_legacy_staff($1))) AS staff_or_nonchat FROM desktop_replies r JOIN events e USING(session_id,event_id) WHERE r.session_id=$1 AND r.status='queued' AND NOT EXISTS (SELECT 1 FROM desktop_replies x WHERE x.session_id=r.session_id AND (x.status='inflight' OR (x.status='queued' AND x.echo_started_at > now()-interval '8 seconds') OR (x.status IN ('submitted','unknown') AND x.updated > now()-interval '8 seconds'))) ORDER BY (r.mode='manual') DESC,r.created LIMIT 1 FOR UPDATE OF r",
       [s.id],
     )
   ).rows[0];
@@ -121,7 +126,10 @@ export async function claim(c: PoolClient, s: any) {
     const sameProof = next.proof_key != null
       ? fact?.proof === next.proof_key
       : !!next.evidence && !!factCategory(p.content);
-    if (!fact || !sameProof || fact.id !== next.evidence || fact.text !== next.body) {
+    const planned = fact?.parts ?? (fact ? [fact.text] : []);
+    const stored = p.publicReplyParts ?? [next.body];
+    const index = p.publicReplyPart ?? 0;
+    if (!fact || !sameProof || fact.id !== next.evidence || JSON.stringify(stored) !== JSON.stringify(planned) || planned[index] !== next.body) {
       await c.query(
         "UPDATE desktop_replies SET status='cancelled',failure_reason='evidence_changed',updated=now() WHERE id=$1",
         [next.id],

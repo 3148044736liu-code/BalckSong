@@ -196,7 +196,7 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
   const named = products.filter(
     (r) =>
       compact(q).includes(compact(r.name.split("｜").at(-1))) ||
-      r.spec?.aliases.some((a: string) => q.includes(a)),
+      r.spec?.aliases?.some((a: string) => q.includes(a)),
   );
   const pointing =
     /最低价|底价|最便宜|第[一二三123]款|多少钱|啥价|价格|几人|多少人|里面|有什么|有啥|包含|哪些菜|口味|味道|辣不辣|能退|能用|够吃|锅底|这个|那款|第[一二三123]个|前者|后者|后面那款|前面那款/.test(
@@ -253,7 +253,7 @@ function resolve(q: string, rows: QueryResultRow[], context: Context) {
     );
     if (sizes.length)
       matches = matches.filter((r) =>
-        sizes.some((n) => n >= r.spec.people[0] && n <= r.spec.people.at(-1)),
+        Array.isArray(r.spec?.people) && sizes.some((n) => n >= r.spec.people[0] && n <= r.spec.people.at(-1)),
       );
     if (preference)
       matches = matches.filter((r) => matchesFlavor(r, preference));

@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { test } from "node:test";
 import pg, { type PoolClient } from "pg";
 import { automaticDecision, type AutoReplyMode } from "../auto-reply.ts";
+import { finishReplyAttempt } from "../reply-echo.ts";
 import { fitsPublicReply } from "../public-reply-budget.ts";
 import { claim, queueAutomatic } from "../desktop.ts";
 import { localDay } from "../local-guide.ts";
@@ -132,12 +133,12 @@ test("three reply modes on an isolated PostgreSQL", {
     const times = "周一至周日午市10:00–14:00，晚市17:00–20:00。下午三点两市之间休息，晚餐五点开放。";
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='营业时间'",[owner,times]);
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='门店地址'",[owner,street+"，导航搜索“专属模拟餐厅海景路分店”。"]);
-    assert.match((await check("门店地址和营业时间")).reason!, /45字/);
+    assert.ok((await check("门店地址和营业时间")).fact!.parts!.every(fitsPublicReply));
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name=\'营业时间\'",[owner,"每天10点至20点，周三除外。"]);
     const both=(await check("门店地址和营业时间")).fact!.text;
     assert.ok(both.includes(street) && both.includes("周三除外"));
     await pool.query("UPDATE knowledge SET detail=$2 WHERE owner=$1 AND name='门店地址'",[owner,"模拟街道".repeat(17)+"号"]);
-    assert.match((await check("门店地址和营业时间")).reason!,/长度/);
+    assert.ok((await check("门店地址和营业时间")).fact!.parts!.length > 1);
     for (const row of original) await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,row.detail]);
     assert.equal((await check("介绍一下套餐")).fact,null);
     await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[pear]);
@@ -214,15 +215,54 @@ test("three reply modes on an isolated PostgreSQL", {
         await pool.query("UPDATE desktop_replies SET proof_key=NULL,body=$2 WHERE id=$1",[queued.id,"营业时间：" + long]);
         assert.equal(await next(),null);
         assert.equal((await job(id)).status,"cancelled");
-        const blocked = await enqueue("几点开门");
-        assert.equal(await job(blocked),undefined);
-        const hint = (await pool.query("SELECT payload->>'autoReplyHint' AS hint FROM events WHERE session_id=$1 AND event_id=$2",[session,blocked])).rows[0].hint;
-        assert.match(hint,/45字/);
+        const multipart = await enqueue("几点开门");
+        const parts = (await check("几点开门",mode)).fact!.parts!;
+        assert.ok(parts.length >= 2 && parts.every(fitsPublicReply));
+        assert.ok(parts.join("").endsWith("周三休息。"));
+        for (const body of parts) {
+          const claimed = await next();
+          assert.equal(claimed?.body,body);
+          await tx(c=>finishReplyAttempt(c,session,claimed.id,claimed.attempt_id,"submitted",null));
+          await tx(c=>finishReplyAttempt(c,session,claimed.id,claimed.attempt_id,"submitted",null));
+          // Advance the fixture clock past the per-room sending interval.
+          await pool.query("UPDATE desktop_replies SET echo_started_at=now()-interval '10 seconds' WHERE event_id=$1",[multipart]);
+        }
+        assert.equal((await job(multipart)).status,"submitted");
+        await reset();
       }
     } finally {
       await pool.query("UPDATE knowledge SET detail=$2 WHERE id=$1",[row.id,row.detail]);
       await reset();
     }
+  });
+  await t.test("an uncertain receipt stops multipart dispatch",async()=>{
+    await set("auto");
+    const faq = await item("常见问题","测试资料在哪领取","请在前台核对领取时间。".repeat(7));
+    try {
+      const event=await enqueue("测试资料在哪领取");
+      const first=await next();assert.ok(first && fitsPublicReply(first.body));
+      await tx(c=>finishReplyAttempt(c,session,first.id,first.attempt_id,"unknown","receipt_missing"));
+      await tx(c=>finishReplyAttempt(c,session,first.id,first.attempt_id,"submitted",null));
+      assert.equal((await job(event)).status,"unknown");
+      assert.equal(await next(),null);
+    } finally {await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[faq]);await reset();}
+  });
+  await t.test("family of five auto dispatch uses the valid serving range, smart requests confirmation", async () => {
+    const question="荣山寮有什么好吃的 一家五口人过去吃饭 点什么套餐";
+    const id=await item("套餐","5号｜海鲜合家餐","套餐明细","268",{link:5,people:[4,5],aliases:[]},"2099-12-31");
+    try {
+      await set("auto");
+      const event=await enqueue(question);
+      const claimed=await next();
+      assert.equal(claimed?.event_id,event);
+      assert.match(claimed.body,/5位.*海鲜合家餐.*4–5人/);
+      assert.ok(fitsPublicReply(claimed.body));
+      await reset();
+      assert.equal((await check(question,"smart")).fact,null);
+      assert.equal((await check(question+"，有人过敏")).fact,null);
+      assert.equal((await check(question+"，预算只有50元")).fact,null);
+      const status=await enqueue("房间有库存吗");assert.equal(await job(status),undefined);
+    } finally { await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[id]);await reset(); }
   });
   await t.test("a queued manual reply from an older client cannot write a partial draft", async () => {
     await set("off");

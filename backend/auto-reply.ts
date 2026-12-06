@@ -1,4 +1,4 @@
-import { fitsPublicReply } from "./public-reply-budget.ts";
+import { fitsPublicReply, publicParts } from "./public-reply-budget.ts";
 import type { PoolClient } from "pg";
 import { conditions, forecast, village, villageVersion } from "./local-guide.ts";
 import { hash } from "./agent.ts";
@@ -15,7 +15,7 @@ export function requestedMode(body: Record<string, unknown>): AutoReplyMode | nu
 }
 
 type Fact = {
-  text: string; id: string | null; proof: string; minimum: Tier; compact?: string;
+  text: string; id: string | null; proof: string; minimum: Tier; compact?: string; parts?: string[];
 };
 type Decision = { fact: Fact; reason?: never } | { fact: null; reason: string };
 const manual = (reason: string): Decision => ({ fact: null, reason });
@@ -173,6 +173,27 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow): 
   return {decision:productField(matches[0], field, exact),row:matches[0]};
 }
 
+// Accept a party-size recommendation only when the entire request matches.
+export function partyMeal<T extends Record<string, any>>(question: string, rows: T[]) {
+  const q = clean(question);
+  const match = /^(?:荣山寮(?:村)?有(?:什么|啥)好吃的[,，。?？]?)?(?:我们|我家)?(?:一家|全家|一共)?(\d{1,2}|[一二两三四五六七八九十]{1,3})(?:口人|个人|位|人)(?:一起)?(?:过去|过来|去|来)?(?:吃饭|吃|用餐)?[,，。?？]?(?:适合(?:点|吃)?|推荐(?:一下|个)?|(?:该|应该)?点|选|吃)(?:什么|啥|哪种|哪个|哪款)?套餐(?:好|合适|呢|吗)?$/u.exec(q);
+  if (!match) return;
+  const size = linkNumber(match[1]);
+  const matches = rows.filter(row => {
+    const range = row.spec?.people;
+    return row.category === "套餐" && row.valid !== false && !row.spec?.provisional &&
+      Array.isArray(range) && range.length >= 1 && range.length <= 2 &&
+      range.every(n => Number.isInteger(n) && n > 0) && size >= range[0] && size <= range.at(-1);
+  });
+  if (matches.length !== 1) return;
+  const row = matches[0];
+  const name = String(row.name).replace(/^\s*\d+号\s*[｜|]\s*/u,"").trim();
+  if (!name || !safe(name) || unconfirmed.test(name)) return;
+  const label = row.spec.link ? row.spec.link + "号" + name : name;
+  const text = size + "位可以看看" + label + "，标注适合" + row.spec.people.join("–") + "人。";
+  return { row, text };
+}
+
 function reviewSubject(q: string) {
   const category = factCategory(q);
   if (category) return category;
@@ -204,6 +225,8 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
   let weather: ReturnType<typeof forecast> | undefined;
 
   async function one(part: string): Promise<Decision | undefined> {
+    const meal = partyMeal(part, products);
+    if (meal) return recordFact(meal.row, meal.text, "auto", "适用人数");
     const priorProduct = subject;
     subject = undefined;
     const qualified = part.match(/^(今天|明天|后天|周末|(?:周|星期)[一二三四五六日天])(?:的)?(.+)$/u);
@@ -301,9 +324,13 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
   const fact = decision.fact;
   if (!safe(fact.text)) return manual("答复含受限内容，请主播核对。");
   if (!fitsPublicReply(fact.text)) {
-    if (!fact.compact || !safe(fact.compact) || !fitsPublicReply(fact.compact))
-      return manual("完整答复超过自动回复长度（45字，标点算半字，最多50个字符），请主播核对后回复。");
-    fact.text = fact.compact;
+    if (fact.compact && safe(fact.compact) && fitsPublicReply(fact.compact)) {
+      fact.text = fact.compact;
+    } else {
+      const parts = publicParts(fact.text);
+      if (!parts.length) return manual("无法将这条资料整理成有效的公屏消息，请核对原文。");
+      fact.parts = parts;
+    }
   }
   if (mode === "smart" && decision.fact.minimum === "auto")
     return manual("请确认" + reviewSubject(q) + "与观众所问一致，再手动发送。");

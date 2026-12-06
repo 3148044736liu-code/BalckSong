@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { time, type Entry, type Workspace } from "@/lib/workspace";
 import { Avatar } from "@/components/base/avatar/avatar";
 import fishAvatar from "../../public/brand/yuduoduo.webp";
@@ -101,12 +101,13 @@ function publicRows(events: Entry[], messages: Entry[]) {
   }).map(entry => entry.row);
 }
 
-export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children }: {
+export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children, onNext }: {
   w?: Workspace;
   showAll: boolean;
   byPriority: boolean;
   indices: number[];
   empty: string;
+  onNext: (index: number) => void;
   children: (viewerIndex: number) => ReactNode;
 }) {
   const events = w?.data.events;
@@ -124,17 +125,33 @@ export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children 
     rows = indices.map(index => ({ id: messages?.[index].event_id ?? String(index), role: "viewer", index }));
   }
   if (!byPriority) rows = rows.slice().reverse();
-  // Freeze admission to this view, while allowing read receipts and edits to update.
-  const [admitted, setAdmitted] = useState(() => new Set(rows.map(row => row.id)));
-  const newCount = rows.reduce((sum, row) => sum + Number(!admitted.has(row.id)), 0);
-  useLayoutEffect(() => {
-    if (!admitted.size && newCount) setAdmitted(new Set(rows.map(row => row.id)));
-  }, [admitted.size, newCount, rows]);
-  const visibleRows = rows.filter(row => admitted.has(row.id));
+  const newest = rows[0]?.id;
+  useLayoutEffect(() => { list.current?.scrollTo({ top: 0 }); }, [newest]);
+  useEffect(() => {
+    const advance = (event: KeyboardEvent) => {
+      if (event.code !== "Space" || event.repeat || event.isComposing || event.defaultPrevented ||
+          event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !list.current?.getClientRects().length ||
+          document.querySelector("dialog[open], [aria-modal='true']")) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.isContentEditable ||
+          target.closest("input,textarea,select,a,[role=textbox],[role=combobox]") ||
+          (target.closest("button,[role=button]") && !list.current.contains(target))) return;
+      const viewers = rows.filter(row => row.role === "viewer");
+      if (!viewers.length) return;
+      const current = list.current.querySelector("button[aria-pressed=true]")?.closest("li")?.dataset.eventId;
+      const next = viewers[(viewers.findIndex(row => row.id === current) + 1) % viewers.length];
+      event.preventDefault();
+      onNext(next.index);
+      const item = Array.from(list.current.children).find(li => (li as HTMLElement).dataset.eventId === next.id);
+      item?.scrollIntoView({ block: "nearest" });
+    };
+    window.addEventListener("keydown", advance);
+    return () => window.removeEventListener("keydown", advance);
+  }, [rows, onNext]);
   return (
     <>
     <ol ref={list} className={`messages ${styles.feed}`} aria-label="公屏消息">
-      {visibleRows.map(row => row.role === "viewer" ? (
+      {rows.map(row => row.role === "viewer" ? (
         <li key={row.id} data-event-id={row.id} data-participant-role="viewer" className={styles.viewer}>
           {children(row.index)}
         </li>
@@ -149,13 +166,10 @@ export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children 
           <p>{row.event.payload.content}</p>
         </li>
       ))}
-      {!visibleRows.length && <li className="chat-empty">{newCount ? "有新弹幕可查看" : empty}</li>}
+      {!rows.length && <li className="chat-empty">{empty}</li>}
     </ol>
     <div className="chat-feed-foot">
-      {newCount > 0 ? <button type="button" onClick={() => {
-        setAdmitted(new Set(rows.map(row => row.id)));
-        list.current?.scrollTo({ top: 0 });
-      }}>查看 {newCount} 条新弹幕 ↑</button> : <span>已显示 {visibleRows.length} 条消息</span>}
+      <span>已显示 {rows.length} 条消息 · 空格切换观众</span>
     </div>
     </>
   );

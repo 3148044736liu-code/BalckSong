@@ -27,6 +27,23 @@ export async function scheduleReplyEcho(c: PoolClient, session: string, trigger:
 export async function finishReplyAttempt(c: PoolClient, session: string, id: string,
   attempt: string, state: string, reason: string | null) {
   await c.query("SELECT id FROM sessions WHERE id=$1 FOR UPDATE", [session]);
+  if (state === "submitted") {
+    // Advance only a confirmed attempt. Repeated or late receipts cannot move the cursor twice.
+    const advanced = await c.query(
+      `UPDATE desktop_replies r SET body=e.payload->'publicReplyParts'->>((e.payload->>'publicReplyPart')::integer+1),
+         status='queued',attempt_id=NULL,failure_reason=NULL,echo_check_at=NULL,
+         echo_started_at=clock_timestamp(),created=clock_timestamp(),updated=clock_timestamp()
+       FROM events e WHERE r.session_id=$1 AND r.id=$2 AND r.attempt_id=$3 AND r.status='inflight'
+         AND r.mode='auto' AND e.session_id=r.session_id AND e.event_id=r.event_id
+         AND (e.payload->>'publicReplyPart')::integer+1 < jsonb_array_length(e.payload->'publicReplyParts')
+       RETURNING r.event_id`, [session,id,attempt]);
+    if (advanced.rowCount) {
+      await c.query(`UPDATE events SET payload=jsonb_set(payload,'{publicReplyPart}',
+        to_jsonb((payload->>'publicReplyPart')::integer+1)) WHERE session_id=$1 AND event_id=$2`,
+        [session,advanced.rows[0].event_id]);
+      return;
+    }
+  }
   const saved = await c.query(
     `UPDATE desktop_replies SET status=$4,failure_reason=$5,
        echo_started_at=CASE WHEN $4 IN ('submitted','unknown') THEN updated END,updated=clock_timestamp()

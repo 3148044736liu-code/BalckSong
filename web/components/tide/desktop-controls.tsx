@@ -24,7 +24,7 @@ export function DesktopReply({
   suggestion: string;
 }) {
   const [draft, edit] = useState<string | null>(null);
-  const body = draft ?? suggestion ?? "",
+  const body = draft ?? ([...suggestion.trim()].length <= maxPublicCharacters ? suggestion : "这个问题我帮您核对一下，确认后回复。"),
     text = body.trim(),
     count = [...text].length;
   const retry =
@@ -55,6 +55,9 @@ export function DesktopReply({
         <p role="status">
           {event.delivery_mode === "auto" ? "自动回复" : "手动回复"} ·{" "}
           {states[event.delivery] ?? event.delivery}
+          {event.delivery_mode === "auto" && event.payload.publicReplyParts && (
+            <> · 第 {(event.payload.publicReplyPart ?? 0) + 1}/{event.payload.publicReplyParts.length} 段</>
+          )}
           {event.delivery === "failed" && !event.delivery_reason && "。采集端未返回具体原因，请在采集窗口检查登录、发言提示和草稿。"}
           {event.delivery_reason && event.delivery !== "submitted" && (
             <>。{reasonText(event.delivery_reason)}</>

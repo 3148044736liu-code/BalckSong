@@ -64,6 +64,9 @@ export type Entry = {
     priority?: string;
     purchase?: string;
     brief?: string;
+    publicDraft?: string;
+    publicReplyPart?: number;
+    publicReplyParts?: string[];
     followup?: string;
     missing?: string[];
     group?: string;

@@ -235,7 +235,6 @@ export function Live({
   const [viewer, setViewer] = useState("");
   const [copied, setCopied] = useState("");
   const diagnostics = useRef<HTMLDialogElement>(null);
-  const replySettings = useRef<HTMLDialogElement>(null);
   const nick = (i: number) => questions[i][0]?.trim() || "";
   const viewers = new Map<string, number>();
   questions.forEach((_, i) => {
@@ -349,7 +348,7 @@ export function Live({
   const replyDialog = useRef<HTMLDialogElement>(null);
   const replyId = selected === null ? null : w?.messages[selected]?.event_id ?? selected;
   const spoken = question ? (short && record?.brief ? record.brief : question[4]) : "";
-  const brief = w ? record?.brief : selected !== null ? feed.briefs[selected] : undefined;
+  const brief = w ? record?.publicDraft ?? record?.brief : selected !== null ? feed.briefs[selected] : undefined;
   const displayReply = tab === "assist" ? brief || spoken : spoken;
   useEffect(() => setCopied(""), [replyId, displayReply, tab]);
   const lastRead = useRef<{ id: string; question: string; reply: string } | null>(null);
@@ -558,7 +557,7 @@ export function Live({
               </Button>
             </form>
           )}
-          <LiveChatFeed key={JSON.stringify([session?.id ?? demoSeed, filter, category, viewer])} w={w} showAll={filter === "全部" && !category && !viewer}
+          <LiveChatFeed onNext={i => { choose(i); setTab("assist"); setPane("reply"); }} key={JSON.stringify([session?.id ?? demoSeed, filter, category, viewer])} w={w} showAll={filter === "全部" && !category && !viewer}
             byPriority={filter === "优先"} indices={ids}
             empty={category ? `暂无「${category}」分类下的${filter === "全部" ? "消息" : filter + "消息"}`
               : session?.mode === "dyhub" && filter === "全部"
@@ -603,16 +602,7 @@ export function Live({
         </section>
         <div className="focus-stack">
           <ReplyPanel tab={tab} switchTab={setTab} openAssistant={openAssistant} alert={active && alertPerch}
-            controls={w && session?.mode === "dyhub" && !session.ended && <div className="assist-settings">
-              <button type="button" aria-haspopup="dialog" onClick={() => replySettings.current?.showModal()}>
-                <RiEqualizerLine size={15} />自动回复设置
-              </button>
-              <dialog className="kb-dialog" ref={replySettings} aria-label="自动回复设置">
-                <header className="kb-dialog-head"><h2>自动回复设置</h2>
-                  <Button variant="ghost" onClick={() => replySettings.current?.close()}>关闭</Button></header>
-                <div className="kb-dialog-body"><AutoReply w={w} /></div>
-              </dialog>
-            </div>}>
+            controls={w && session?.mode === "dyhub" && !session.ended && <AutoReply w={w} />}>
           {tab === "topics" ? <LiveTopics w={w} active={active} topic={w ? stages[stage]?.[3] ?? "暂无本环节提问" : feed.topic} /> : (question ? (
               <>
                 <div
@@ -690,7 +680,7 @@ export function Live({
                   !session.ended &&
                   selected !== null &&
                   w.messages[selected]?.source === "dyhub" && (
-                    <DesktopReply suggestion={displayReply}
+                    <DesktopReply suggestion={record?.publicDraft ?? record?.brief ?? displayReply}
                       key={w.messages[selected].event_id}
                       w={w}
                       event={w.messages[selected]}

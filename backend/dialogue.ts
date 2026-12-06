@@ -72,7 +72,7 @@ export function needs(q: string) {
   );
   const counts = [
     ...partyText.matchAll(
-      /(\d+|[一二两三四五六七八九十双]+)个?[人位](?!餐|套餐|份)/g,
+      /(\d+|[一二两三四五六七八九十双]+)(?:口人|个?[人位])(?!餐|套餐|份)/g,
     ),
   ]
     .map((m) => numeral(m[1]))
