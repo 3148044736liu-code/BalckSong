@@ -1,4 +1,4 @@
-import { publicDraftFor } from "./public-reply-budget.ts";
+import { publicDraftFor, publicParts } from "./public-reply-budget.ts";
 import { sceneInput } from "./scene-reply.ts";
 import { db, knowledge, suggestion } from "./workspace.ts";
 import { complete, model, promptVersion } from "./doubao.ts";
@@ -15,7 +15,7 @@ async function load(owner: string) {
     c.release();
   }
 }
-async function run(row: QueryResultRow) {
+async function run(row: QueryResultRow, transport: typeof fetch) {
   const p = row.payload;
   const k = await load(row.owner);
   if (
@@ -30,7 +30,7 @@ async function run(row: QueryResultRow) {
       voiceRoute: "规则建议",
       skipReason: "配置或场次已变化，或弹幕已处理",
     };
-  return writeSceneReply(k, p);
+  return writeSceneReply(k, p, transport);
 }
 
 export async function writeSceneReply(
@@ -38,8 +38,21 @@ export async function writeSceneReply(
   p: QueryResultRow,
   transport = fetch,
 ) {
-  const selected = suggestion(k, p.content, p.context);
-  const packet = sceneInput(p.content, selected, p.context, k.items, k.options);
+  // Undated legacy prices are never public evidence. Keep the published menu details.
+  const publicItems=p.agentPublic ? k.items.map(r=>r.price!=null && (!r.expiry || r.spec?.provisional)
+    ? {...r,price:null} : r) : k.items;
+  const selected = suggestion({...k,items:publicItems}, p.content, p.context);
+  const packet = sceneInput(p.content, selected, p.context, publicItems, k.options);
+  if (p.agentPublic) {
+    if (typeof p.agentPublic.basis==="string") {
+      packet.核定事实=p.agentPublic.basis;
+      // This basis was retrieved for the current question. Do not dilute it with unrelated menu rows.
+      packet.有效资料=[];
+      packet.答复状态="可直接答";
+      packet.待确认=[];
+    }
+    Object.assign(packet,{输出位置:"直播公屏"});
+  }
   const response = await complete(
     p.content,
     selected.brief,
@@ -51,7 +64,7 @@ export async function writeSceneReply(
   );
   const scene = "scene" in response ? response.scene : selected.scene;
   const negative = scene === "负面反馈";
-  const evidenceDraft = selected.brief;
+  const evidenceDraft = packet.核定事实;
   const reply =
     negative &&
     response.route.includes("采用核实") &&
@@ -59,9 +72,15 @@ export async function writeSceneReply(
       ? "很抱歉让您有这样的体验。可以在平台私信店铺，说说当时遇到了什么，我们帮您跟进。"
       : response.reply;
   // Prefer a complete, grounded short version when the model runs long.
-  const brief = publicDraftFor(p.content, [reply, scene === selected.scene ? evidenceDraft : null]);
+  const authored=response.route==="豆包撰写" && !negative;
+  const brief = publicDraftFor(p.content, [reply, authored ? publicParts(reply)[0] : null,
+    scene === selected.scene ? evidenceDraft : null]);
   return {
     ...selected,
+    ...(p.agentPublic && !negative && response.route==="豆包撰写" &&
+        (p.agentPublic.basis || selected.reference || /[？?]$/u.test(reply)) ? {
+      agentAnswer:{text:reply,proof:p.agentPublic.proof,version:k.version},
+    } : {}),
     scene,
     priority: negative ? "P0" : selected.priority,
     reference:
@@ -78,7 +97,7 @@ export async function writeSceneReply(
     reply: brief,
     brief,
     evidenceDraft,
-    voiceRoute: brief === reply ? response.route : "采用核实短答",
+    voiceRoute: authored || brief === reply ? response.route : "采用核实短答",
     skipReason: null,
     state: "ready",
     usage: response.usage,
@@ -89,7 +108,7 @@ const audienceEvent = `e.kind='chat' AND NOT EXISTS (
   SELECT 1 FROM tide_legacy_staff(e.session_id) staff WHERE staff.event_id=e.event_id
 )`;
 
-export async function step() {
+export async function step(transport: typeof fetch = fetch) {
   const job = crypto.randomUUID();
   const {
     rows: [row],
@@ -108,7 +127,7 @@ export async function step() {
   let patch;
   try {
     if (row.recovered) throw Error("expired");
-    patch = await run(row);
+    patch = await run(row,transport);
   } catch (error) {
     patch = {
       state: "failed",

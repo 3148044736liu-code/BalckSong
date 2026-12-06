@@ -1,9 +1,10 @@
-import { fitsCommentEditor } from "./public-reply-budget.ts";
+import { fitsCommentEditor, fitsPublicReply, publicParts } from "./public-reply-budget.ts";
 import { request } from "node:http";
 import { source } from "./collector.ts";
 import type { PoolClient } from "pg";
-import { isGreeting } from "./agent.ts";
-import { automaticDecision, factCategory } from "./auto-reply.ts";
+import { knowledge } from "./workspace.ts";
+import { hash, isGreeting } from "./agent.ts";
+import { automaticDecision, factCategory, sensitive } from "./auto-reply.ts";
 import { roomChoices } from "./room-sync.ts";
 
 export function deviceRequest(path: string, payload?: object): Promise<any> {
@@ -64,10 +65,20 @@ function canAutoReply(priority: string, content: string, mode: string) {
     isGreeting(content.normalize("NFKC").replace(/\s/gu,"")));
 }
 // Use the viewer's stored, time-bounded question history for both enqueue and revalidation.
-function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" | "smart") {
+async function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" | "smart") {
   const previous = p.viewer && Array.isArray(p.context?.turns) ? p.context.turns.at(-1) : undefined;
-  return automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined,
+  const decision = await automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined,
     {priority:p.priority, intent:p.intent, seed:p.context?.greetingSeed});
+  // A retrieved, low-risk source can ground an agent answer even when no fixed wording matched.
+  if (!decision.fact && mode==="auto" && (p.agentPublic || p.state==="queued") && p.priority==="P2" &&
+      !sensitive(p.content.normalize("NFKC")) && !decision.reason?.includes("已关闭") &&
+      (p.status==="可直接答" || (p.intent==="停车" && p.status==="需实时查询") ||
+       p.agentPublic?.proof===hash(["retrieval",p.content,p.version])) && p.reference && p.version) {
+    return {fact:{id:null,minimum:"auto" as const,conversational:true,
+      text:"这个细节我还没核实，方便说下你最想了解哪一点吗？",
+      proof:hash(["retrieval",p.content,p.version])}};
+  }
+  return decision;
 }
 export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) {
   const mode = s.auto_reply_mode ?? (s.auto_replies ? "smart" : "off");
@@ -84,6 +95,11 @@ export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) 
     "INSERT INTO desktop_replies(session_id,event_id,mode,body,evidence,minimum_mode,proof_key) VALUES($1,$2,'auto',$3,$4,$5,$6) ON CONFLICT DO NOTHING",
     [s.id, id, fact.parts?.[0] ?? fact.text, fact.id, fact.minimum, fact.proof],
   );
+  if (inserted.rowCount && mode==="auto" && p.state==="queued" && p.version) {
+    await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",[
+      s.id,id,{agentPublic:{proof:fact.proof,basis:fact.conversational ? null : fact.text}},
+    ]);
+  }
   if (inserted.rowCount && fact.parts && fact.parts.length > 1) {
     await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2", [
       s.id, id, { publicReplyParts: fact.parts, publicReplyPart: 0 },
@@ -112,7 +128,7 @@ export async function claim(c: PoolClient, s: any) {
   );
   const next = (
     await c.query(
-      "SELECT r.*,e.payload,e.answered,(e.source<>'dyhub' OR e.kind<>'chat' OR e.event_id IN (SELECT event_id FROM tide_legacy_staff($1))) AS staff_or_nonchat FROM desktop_replies r JOIN events e USING(session_id,event_id) WHERE r.session_id=$1 AND r.status='queued' AND NOT EXISTS (SELECT 1 FROM desktop_replies x WHERE x.session_id=r.session_id AND (x.status='inflight' OR (x.status='queued' AND x.echo_started_at > now()-interval '8 seconds') OR (x.status IN ('submitted','unknown') AND x.updated > now()-interval '8 seconds'))) ORDER BY (r.mode='manual') DESC,r.created LIMIT 1 FOR UPDATE OF r",
+      "SELECT r.*,e.payload,e.answered,(e.source<>'dyhub' OR e.kind<>'chat' OR e.event_id IN (SELECT event_id FROM tide_legacy_staff($1))) AS staff_or_nonchat FROM desktop_replies r JOIN events e USING(session_id,event_id) WHERE r.session_id=$1 AND r.status='queued' AND NOT (r.mode='auto' AND e.payload ? 'agentPublic' AND NOT (e.payload ? 'publicPlanLocked') AND e.payload->>'state' IN ('queued','running') AND r.created>now()-interval '11 seconds') AND NOT EXISTS (SELECT 1 FROM desktop_replies x WHERE x.session_id=r.session_id AND (x.status='inflight' OR (x.status='queued' AND x.echo_started_at > now()-interval '8 seconds') OR (x.status IN ('submitted','unknown') AND x.updated > now()-interval '8 seconds'))) ORDER BY (r.mode='manual') DESC,r.created LIMIT 1 FOR UPDATE OF r",
       [s.id],
     )
   ).rows[0];
@@ -137,16 +153,36 @@ export async function claim(c: PoolClient, s: any) {
     const sameProof = next.proof_key != null
       ? fact?.proof === next.proof_key
       : !!next.evidence && !!factCategory(p.content);
-    const planned = fact?.parts ?? (fact ? [fact.text] : []);
+    const authored=p.agentAnswer;
+    let useAgent = false;
+    if (fact && sameProof && live.auto_reply_mode==="auto" && authored?.proof===fact.proof &&
+        typeof authored.text==="string" && authored.text.trim() && authored.text.length<=280 &&
+        (!p.publicPlanLocked || p.publicPlanLocked==="agent")) {
+      const current=await knowledge(c,s.owner);
+      useAgent=current.options.ai && current.version===authored.version;
+    }
+    const authoredParts=useAgent ? publicParts(authored.text) : [];
+    useAgent=useAgent && authoredParts.length>0 && authoredParts.every(fitsPublicReply);
+    const planned = useAgent ? authoredParts : fact?.parts ?? (fact ? [fact.text] : []);
     const stored = p.publicReplyParts ?? [next.body];
     const index = p.publicReplyPart ?? 0;
-    if (!fact || !sameProof || fact.id !== next.evidence || JSON.stringify(stored) !== JSON.stringify(planned) || planned[index] !== next.body) {
+    const firstChoice=p.agentPublic && !p.publicPlanLocked && index===0;
+    const matchesPlan=firstChoice || (JSON.stringify(stored)===JSON.stringify(planned) && planned[index]===next.body);
+    if (!fact || !sameProof || fact.id !== next.evidence || !matchesPlan || !planned.length ||
+        (p.publicPlanLocked==="agent" && !useAgent)) {
       await c.query(
         "UPDATE desktop_replies SET status='cancelled',failure_reason='evidence_changed',updated=now() WHERE id=$1",
         [next.id],
       );
       if (eligible) await manualHint(c, s.id, next.event_id, decision?.reason ?? "资料版本或正文已变化，请按最新资料确认后回复。");
       return null;
+    }
+    if (firstChoice) {
+      next.body=planned[0];
+      await c.query("UPDATE desktop_replies SET body=$2 WHERE id=$1",[next.id,next.body]);
+      await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",[
+        s.id,next.event_id,{publicReplyParts:planned,publicReplyPart:0,publicPlanLocked:useAgent?"agent":"basis"},
+      ]);
     }
   }
   const claimed = await c.query(

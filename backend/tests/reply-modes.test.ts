@@ -343,6 +343,48 @@ test("three reply modes on an isolated PostgreSQL", {
       assert.equal(await next(),null);
     } finally {await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[faq]);await reset();}
   });
+  await t.test("four diners get grounded alternatives when several serving ranges match", async()=>{
+    const ids=[];
+    try {
+      for(const [link,name,range,flavor] of [
+        [24,"海南糟粕醋",[3,4],"糟粕醋锅底，酸辣口"],[25,"大桌椰奶鸡",[4,5],"椰香浓"],
+        [23,"清甜椰子鸡",[3,4],"汤底清甜"],[22,"海岛小聚椰奶鸡",[3,4],"椰奶锅底，椰香浓"],
+        [29,"小桌餐",[2],"清甜"],
+      ] as const) ids.push(await item("套餐",name,"菜单详情","199",{link,people:range,flavor,provisional:true}));
+      await set("auto");
+      for(const question of ["四个人推荐什么套餐","我们4个人吃，推荐哪个套餐？","有没有适合四个人的套餐"]){
+        const fact=(await check(question)).fact;
+        assert.match(fact?.text??"",/4位.*22号海岛小聚椰奶鸡（椰香）.*24号海南糟粕醋（酸辣）/);
+        assert.doesNotMatch(fact!.text,/199|29号/);
+        assert.ok(fitsPublicReply(fact!.text));
+      }
+      const question="四个人推荐什么套餐";
+      const auto=await enqueue(question);
+      const send=await next();
+      assert.equal(send?.event_id,auto);assert.equal(send.mode,"auto");
+      await reset();
+      const stale=await enqueue(question);
+      await pool.query("UPDATE knowledge SET deleted=true WHERE id=$1",[ids[0]]);
+      assert.equal(await next(),null);assert.equal((await job(stale)).status,"cancelled");
+      assert.equal((await check(question,"smart")).fact,null);
+      assert.equal((await check(question+"，其中有人过敏")).fact,null);
+    } finally {
+      await reset();await pool.query("UPDATE knowledge SET deleted=true WHERE id=ANY($1::uuid[])",[ids]);
+    }
+  });
+  await t.test("an unavailable worker releases the grounded answer once, with no editor click",async()=>{
+    await set("auto");
+    const id=await enqueue("门店地址",{state:"queued",version:"fixture-v1"});
+    try{
+      assert.equal(await next(),null);
+      await pool.query("UPDATE desktop_replies SET created=now()-interval '12 seconds' WHERE event_id=$1 AND session_id=$2",[id,session]);
+      const sent=await next();
+      assert.equal(sent.event_id,id);assert.match(sent.body,/测试村12号/);
+      const {rows:[event]}=await pool.query("SELECT payload FROM events WHERE session_id=$1 AND event_id=$2",[session,id]);
+      assert.equal(event.payload.publicPlanLocked,"basis");
+      assert.equal(await next(),null);
+    }finally{await reset();}
+  });
   await t.test("family of five auto dispatch uses the valid serving range, smart requests confirmation", async () => {
     const question="荣山寮有什么好吃的 一家五口人过去吃饭 点什么套餐";
     const id=await item("套餐","5号｜海鲜合家餐","套餐明细","268",{link:5,people:[4,5],aliases:[]},"2099-12-31");

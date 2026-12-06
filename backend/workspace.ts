@@ -973,7 +973,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
              SELECT e.*,l.participant_role AS legacy_role FROM legacy l JOIN events e ON e.session_id=$1 AND e.event_id=l.event_id
            ) staff ORDER BY staff.seq DESC LIMIT 250)
          ) SELECT recent.event_id,recent.kind,recent.source,recent.occurred,recent.received,recent.answered,recent.payload,recent.seq,
-           recent.legacy_role,r.status AS delivery,r.mode AS delivery_mode,r.failure_reason AS delivery_reason
+           recent.legacy_role,r.status AS delivery,r.mode AS delivery_mode,r.body AS delivery_body,r.failure_reason AS delivery_reason
            FROM recent LEFT JOIN desktop_replies r USING(session_id,event_id) ORDER BY recent.seq`,
         [current],
       )
@@ -1071,9 +1071,11 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     for (const row of rows) {
       const p = row.payload;
       const meal = options.merchant && !p.blocked ? partyMeal(p.content ?? "", items) : undefined;
-      p.publicDraft = publicDraftFor(p.content ?? "", [meal?.text, p.brief, p.reply, p.evidenceDraft]);
-      if (typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
+      p.publicDraft = publicDraftFor(p.content ?? "", [p.agentAnswer?.text, p.voiceRoute==="豆包撰写" ? p.brief : null, p.agentPublic?.basis, meal?.text, p.brief, p.reply, p.evidenceDraft]);
+      if ((!p.agentAnswer || p.publicPlanLocked) && typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
         p.publicDraft = p.publicReplyParts[p.publicReplyPart] ?? p.publicDraft;
+      if (row.delivery_mode==="auto" && ["inflight","submitted","unknown"].includes(row.delivery) && row.delivery_body)
+        p.publicDraft=row.delivery_body;
       if (
         row.payload.dialogueVersion >= 2 &&
         !row.payload.blocked &&

@@ -26,15 +26,20 @@ async function handsFree({desk,context,chrome,base,chat}) {
   assert.equal(state.sessions.find(s=>s.id===state.view).autoReplyMode,"auto");
   await desk.close();
   const local=process.argv.includes("--local-live");
-  const questions=local?[]:["一号套餐都有啥","2号套餐呢"];
-  if(!local){
+  const party=process.argv.includes("--party-menu");
+  const agent=process.argv.includes("--agent-public");
+  const questions=local||party||agent?[]:["一号套餐都有啥","2号套餐呢"];
+  if(!local && !party && !agent){
     for(const [i,q] of questions.entries()) chat("handsfree-"+i,q);
     const expected=menus.map(m=>m.link+"号"+m.name+"："+m.detail).join("");
     await chrome.waitForFunction(s=>window.sent.join("")===s,expected,{timeout:70000});
     const parts=await chrome.evaluate(()=>window.sent);
     assert.ok(parts.length>2 && parts.every(x=>x && [...x].length<=50));
   }
-  const more=local ? [
+  const more=agent ? agentExamples.map(([q,reply])=>[q,new RegExp("^"+reply+"$","u")]) : party ? [
+    ["四个人推荐什么套餐",/4位.*2号海岛小聚椰奶鸡.*4号海南糟粕醋（酸辣）/],
+    ["有没有适合四个人的套餐",/4位.*2号海岛小聚椰奶鸡.*4号海南糟粕醋（酸辣）/],
+  ] : local ? [
     ["停车位多吗",/荣山寮村第4停车场.*现场/],
     ["有晚霞吗",/17:59日落.*96%.*晚霞观赏条件偏弱/],
     ["看得到日落吗",/17:59日落.*96%.*现场/],
@@ -62,14 +67,20 @@ async function handsFree({desk,context,chrome,base,chat}) {
     assert.ok(res.ok());
     const data=await res.json();
     if (questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
-      e.delivery_mode==="auto" && e.delivery==="submitted"))){
-      console.log("PASS hands-free:",questions.length,"viewer questions, workbench closed, browser submitted and acknowledged each",local?"local guide and weather":"menus and conversation");
+      e.delivery_mode==="auto" && e.delivery==="submitted" && (!agent || (e.payload?.publicPlanLocked==="agent" && e.payload?.publicDraft===agentExamples.find(([ask])=>ask===q)?.[1]))))){
+      console.log("PASS hands-free:",questions.length,"viewer questions, workbench closed, browser submitted and acknowledged each",agent?"authored replies and matching assistant cards":party?"party menus":local?"local guide and weather":"menus and conversation");
       return;
     }
     await new Promise(r=>setTimeout(r,300));
   }
   assert.fail("missing automatic submission receipts");
 }
+const agentExamples=[
+  ["四个人推荐什么套餐","4位想吃椰香可以选2号，想吃酸辣可以选4号。","套餐"],
+  ["好停车吗","高德搜荣山寮村第4停车场就行，空位还得看现场。","停车"],
+  ["能看到晚霞吗","预计17:59日落，云量96%，晚霞不一定能看到。","日出日落"],
+  ["好停车吗？能看到晚霞吗","高德搜荣山寮村第4停车场，余位看现场。预计17:59日落，晚霞不一定看得到。","停车"],
+];
 assert.match(process.env.TIDE_DB??"",/^tide_[a-z0-9_]+_test$/);
 if(process.argv[2]==="fixture") {
   const {db,startAuthorized}=await import("../workspace.ts");
@@ -78,7 +89,7 @@ if(process.argv[2]==="fixture") {
   const {receiver}=await import("./receiver.mjs");
   const {EventBus}=await import("../vendor/dyhub/pipeline/eventBus.ts");
   const dir=await mkdtemp(tmpdir()+"/tide-desk-ui-"), studio=dir+"/studio";
-  if(process.argv.includes("--local-live")){
+  if(process.argv.includes("--local-live") || process.argv.includes("--agent-public")){
     const day=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
     const hours=Array.from({length:24},(_,i)=>day+"T"+String(i).padStart(2,"0")+":00");
     process.env.TIDE_FORECAST=dir+"/weather.json";
@@ -92,7 +103,30 @@ if(process.argv[2]==="fixture") {
     "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐',$2,$3,188,$4)",
     [owner,m.link+"号｜"+m.name,m.detail,{link:m.link,aliases:[],people:m.link===1?[2]:[3,4],flavor:"椰香",provisional:true}],
   );
+  if(process.argv.includes("--party-menu") || process.argv.includes("--agent-public")) await db.query(
+    "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐','4号｜海南糟粕醋','菜单菜品',188,$2)",
+    [owner,{link:4,people:[3,4],aliases:[],flavor:"糟粕醋锅底，酸辣口",provisional:true}],
+  );
   Object.assign(process.env,{TIDE_SINGLE_STORE:"1",TIDE_COLLECTOR_SOCKET:dir+"/collector",TIDE_HUB_BINDINGS:JSON.stringify([{owner,room,roomId:room}])});
+  if(process.argv.includes("--agent-public")){
+    await db.query("UPDATE spaces SET ai_enabled=true WHERE id=$1",[owner]);
+    const {step}=await import("../agent-worker.ts");
+    const transport=async(_url,options)=>{
+      const request=JSON.parse(options.body),packet=JSON.parse(request.messages[1].content);
+      assert.match(request.messages[0].content,/45字/);
+      assert.equal(packet.输出位置,"直播公屏");
+      const hit=agentExamples.find(([q])=>q===packet.当前弹幕);
+      assert.ok(hit);
+      if(hit[0].includes("套餐")){assert.match(packet.核定事实,/2号.*4号/);assert.doesNotMatch(packet.核定事实,/188元/);}
+      if(hit[0].includes("停车"))assert.match(packet.核定事实,/第4停车场/);
+      if(hit[0].includes("晚霞"))assert.match(packet.核定事实,/17:59/);
+      return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+        scene:hit[2]==="套餐"?"意向客户":"天气环境",intents:[hit[2]],reply:hit[1],sources:[]
+      })}}],usage:{prompt_tokens:1,completion_tokens:1}});
+    };
+    let busy=false;
+    setInterval(async()=>{if(busy)return;busy=true;try{await step(transport);}finally{busy=false;}},100);
+  }
   const bus=new EventBus(), receiverServer=await receiver(studio,room,randomBytes(32).toString("hex"),bus);
   await serve(process.env.TIDE_COLLECTOR_SOCKET,new Set([room]),receiverServer,bus);
   const api=createApp(), root=fileURLToPath(new URL("../../web/out/",import.meta.url));

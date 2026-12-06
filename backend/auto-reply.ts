@@ -15,7 +15,7 @@ export function requestedMode(body: Record<string, unknown>): AutoReplyMode | nu
 }
 
 type Fact = {
-  text: string; id: string | null; proof: string; minimum: Tier; compact?: string; parts?: string[];
+  text: string; id: string | null; proof: string; minimum: Tier; conversational?: boolean; compact?: string; parts?: string[];
 };
 type Decision = { fact: Fact; reason?: never } | { fact: null; reason: string; ask?: string };
 const manual = (reason: string, ask?: string): Decision => ({ fact: null, reason, ask });
@@ -29,7 +29,7 @@ function clean(value: string) {
     .replace(/^(?:(?:主播|老板)?(?:您好|你好)[,，!！。]?|(?:请问|想问|麻烦问)(?:一下|下)?[,，]?)+/u, "")
     .replace(/[?？!！。~～]+$/u, "").replace(/[呢呀啊嘛啦]+$/u, "");
 }
-function sensitive(q: string) {
+export function sensitive(q: string) {
   if (controlOrContact.test(q)) return "涉及联系方式、账号或异常内容，请主播核对。";
   if (/投诉|差评|难吃|不好吃|太咸|过期了|态度差|售后|退款|退单|退券|退钱|退货|退订|能退|可以退|怎么退|退吗|赔偿|没到账|订单|核销失败/.test(q)) return "投诉、退款或订单状态需主播通过平台订单渠道跟进。";
   if (!parkingQuestion.test(clean(q)) && /库存|余量|房态|余房|余位|空位|空桌|有房|有位|有货|有座|满房|售罄|卖完|排队|还剩|剩几|还有.{0,5}(?:房|座|桌|位置|货)|能订|订座|订位|预订|预约/.test(q)) return "实时库存、房态、座位或预约情况需门店确认。";
@@ -204,21 +204,43 @@ function productQuery(q: string, products: RecordRow[], inherited?: RecordRow, p
 export function partyMeal<T extends Record<string, any>>(question: string, rows: T[]) {
   const q = clean(question);
   const match = /^(?:荣山寮(?:村)?有(?:什么|啥)好吃的[,，。?？]?)?(?:我们|我家)?(?:一家|全家|一共)?(\d{1,2}|[一二两三四五六七八九十]{1,3})(?:口人|个人|位|人)(?:一起)?(?:过去|过来|去|来)?(?:吃饭|吃|用餐)?[,，。?？]?(?:适合(?:点|吃)?|推荐(?:一下|个)?|(?:该|应该)?点|选|吃)(?:什么|啥|哪种|哪个|哪款)?套餐(?:好|合适|呢|吗)?$/u.exec(q);
-  if (!match) return;
-  const size = linkNumber(match[1]);
+  const number = match?.[1] ?? /^(?:有没有|有|推荐|想找|想要)(?:一[个款份])?适合(\d{1,2}|[一二两三四五六七八九十]{1,3})(?:个?人|位)(?:一起)?(?:吃|用餐)?的套餐(?:吗)?$/u.exec(q)?.[1];
+  if (!number) return;
+  const size = linkNumber(number);
   const matches = rows.filter(row => {
     const range = row.spec?.people;
     return row.category === "套餐" && row.valid !== false && (!row.spec?.provisional || undatedMenuQuote(row)) &&
       Array.isArray(range) && range.length >= 1 && range.length <= 2 &&
       range.every(n => Number.isInteger(n) && n > 0) && size >= range[0] && size <= range.at(-1);
   });
-  if (matches.length !== 1) return;
-  const row = matches[0];
-  const name = String(row.name).replace(/^\s*\d+号\s*[｜|]\s*/u,"").trim();
-  if (!name || !safe(name) || unconfirmed.test(name) || (row.spec?.provisional && commercialCopy.test(name))) return;
-  const label = row.spec.link ? row.spec.link + "号" + name : name;
-  const text = size + "位可以看看" + label + "，标注适合" + row.spec.people.join("–") + "人。";
-  return { row, text };
+  const options = matches.flatMap(row => {
+    const name = String(row.name).replace(/^\s*\d+号\s*[｜|]\s*/u,"").trim();
+    if (!name || !safe(name) || unconfirmed.test(name) || (row.spec?.provisional && commercialCopy.test(name))) return [];
+    const flavor = typeof row.spec.flavor === "string" ? row.spec.flavor : "";
+    const taste = /不|无|非|可调|可选/.test(flavor) ? "" :
+      flavor.match(/(?:^|[，,、；;]|锅底|汤底)(酸辣|香辣|麻辣|椰香|清甜|咸香|清淡|浓香)/u)?.[1] ?? "";
+    const range = row.spec.people;
+    const label = (row.spec.link ? row.spec.link + "号" : "") + name;
+    // The group size is already in the sentence. Strip only the verified serving suffix.
+    const suffix = new RegExp("\\s*" + range.join("\\s*[-–—至]\\s*") + "\\s*人餐$","u");
+    const shortName = name.replace(suffix,"").trim() || name;
+    const short = (row.spec.link ? row.spec.link+"号" : "") + shortName + (taste ? "（"+taste+"）" : "");
+    return [{row, range, label, short, taste}];
+  });
+  options.sort((a,b) => (a.range.at(-1)-a.range[0])-(b.range.at(-1)-b.range[0]) ||
+    a.range.at(-1)-b.range.at(-1) || (a.row.spec.link ?? Infinity)-(b.row.spec.link ?? Infinity) ||
+    a.label.localeCompare(b.label,"zh-CN") || String(a.row.id).localeCompare(String(b.row.id)));
+  const [first,...others] = options;
+  if (!first) return;
+  const distinct = others.filter(o=>o.label!==first.label &&
+    (!o.row.spec.link || o.row.spec.link!==first.row.spec.link));
+  const second = distinct.find(o=>o.taste && first.taste && o.taste.includes("辣") !== first.taste.includes("辣")) ??
+    distinct.find(o=>o.taste && o.taste!==first.taste) ?? distinct[0];
+  if (second) return {
+    row:first.row, alternative:second.row,
+    text:size+"位可以选"+first.short+"或"+second.short+"。",
+  };
+  return {row:first.row, text:size+"位可以看看"+first.label+"，标注适合"+first.range.join("–")+"人。"};
 }
 
 function reviewSubject(q: string) {
@@ -237,7 +259,7 @@ function reviewSubject(q: string) {
 
 type Conversation = { priority?: string; intent?: string; seed?: string };
 function conversationalText(text: string): Decision {
-  return {fact:{text, minimum:"auto", id:null, proof:hash(["conversation",text])}};
+  return {fact:{text, minimum:"auto", id:null, conversational:true, proof:hash(["conversation",text])}};
 }
 
 const discoverFood = /^(?:(?:主播|老板)[，,]?)?(?:(?:你们家?|你家|店里|这家店|咱家|这里|这边|店内)(?:的)?)?(?:有(?:什么|啥|哪些)(?:好吃的|好菜|特色菜|招牌菜|好吃的菜|菜品|好吃的推荐)(?:推荐)?|(?:有)?(?:什么|啥|哪些)(?:菜|套餐)(?:好吃|值得点|推荐)|推荐(?:一下|点|个|几道)?(?:菜品?|套餐|好吃的)|吃点(?:什么|啥)(?:好)?)(?:吗|么)?$/u;
@@ -301,6 +323,10 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
 
   async function one(part: string): Promise<Decision | undefined> {
     const meal = partyMeal(part, products);
+    if (meal?.alternative) return {fact:{
+      text:meal.text, id:null, minimum:"auto",
+      proof:hash(["party-choice",meal.row.id,meal.row.version,meal.alternative.id,meal.alternative.version,meal.text]),
+    }};
     if (meal) return recordFact(meal.row, meal.text, "auto", "适用人数");
     const priorProduct = subject;
     subject = undefined;
