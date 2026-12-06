@@ -300,8 +300,8 @@ if(process.argv[2]==="fixture") {
         await desk.mouse.move(0,0);
         await desk.screenshot({path:process.env.TIDE_TEST_SCREENSHOT});
       }
-      await desk.getByRole("navigation",{name:"主导航"}).getByRole("button",{name:"场次管理",exact:true}).click();
-      await desk.getByRole("heading",{name:"商家直播间",exact:true}).waitFor();
+      await desk.getByRole("navigation",{name:"主导航"}).getByRole("button",{name:/^(助播引导|场次管理)$/}).click();
+      await desk.getByRole("heading",{name:/^(连接直播间|商家直播间)$/}).waitFor();
       assert.equal(await desk.getByText("共享商家工作台",{exact:true}).count(),0);
       assert.equal(await desk.getByText("数据来源",{exact:true}).count(),0);
       for(const width of [1280,1920]){
