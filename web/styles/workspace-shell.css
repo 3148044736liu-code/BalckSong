@@ -1,0 +1,124 @@
+.workspace {
+  --canvas: #edf4fa;
+  --surface: #fbfdff;
+  --wash: #e9f3ff;
+  --line: #cbdceb;
+  --ink: #142e46;
+  --muted: #506a81;
+  --ocean: #0868ac;
+  --action: #076cc3;
+  --on-action: white;
+  --card-top: #fff;
+  --card-bottom: #f6faff;
+  --selected-line: #1984cd;
+  background: var(--canvas);
+  color: var(--ink);
+}
+.dark .workspace {
+  --canvas: #081424;
+  --surface: #112236;
+  --wash: #193451;
+  --line: #263f58;
+  --ink: #eff6ff;
+  --muted: #acc1d6;
+  --ocean: #67beff;
+  --action: #126abb;
+  --card-top: #14283e;
+  --card-bottom: #101e30;
+  --selected-line: #319cf5;
+}
+.workspace > nav,
+.workspace .desk > header {
+  padding-block-start: var(--workspace-top-inset);
+}
+.workspace > nav {
+  height: 100%;
+  min-height: 0;
+  background: linear-gradient(160deg, var(--surface), var(--card-bottom));
+}
+.workspace .nav-mascot {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  align-items: flex-end;
+  justify-content: center;
+  margin-bottom: -8px;
+  pointer-events: none;
+}
+.nav-mascot::after {
+  content: "";
+  width: min(82%, 112px);
+  height: min(100%, 94px);
+  transform: translateY(3px);
+  background: url("../public/brand/yuduoduo-perch-rest.png") center bottom / contain no-repeat;
+  opacity: .56;
+}
+.dark .nav-mascot::after { opacity: .48; }
+.workspace[data-live-screen="true"]:has(.reply-perch[data-alert="true"]) .nav-mascot::after {
+  background-image: url("../public/brand/yuduoduo-perch-alert.png");
+}
+.workspace > nav:has(.settings-trigger[aria-expanded="true"]) .nav-mascot { visibility: hidden; }
+.workspace nav .nav-page[aria-current] {
+  color: white;
+  background: linear-gradient(115deg, #075caa, #106dc3);
+}
+.workspace .desk > header {
+  background: linear-gradient(90deg, var(--card-top) 18%, color-mix(in srgb, var(--card-top) 72%, transparent) 52%, var(--card-top) 86%),
+    url("../public/weather/sanya-bay-sunset.jpg") center 51% / cover;
+  border-bottom: 1px solid var(--line);
+}
+.workspace .page-title { font-size: clamp(19px, 1.72vw, 30px); white-space: nowrap; }
+.workspace .desk > header > .wrap, .workspace .desk > main.wrap { width: calc(100% - clamp(20px, 2vw, 36px)); max-width: none; }
+
+.workspace {
+  box-sizing: border-box;
+  height: 100dvh;
+  --workspace-top-inset: max(12px, env(safe-area-inset-top));
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: clip;
+}
+.workspace .desk {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding-block-end: 0;
+}
+.workspace .desk > header { flex: none; }
+.workspace .desk > main.wrap {
+  flex: 1;
+  min-height: 0;
+  margin-block: 0;
+  padding-bottom: 12px;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.workspace:is([data-live-screen="true"], [data-rooms-screen="true"]) .desk > main.wrap {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+.workspace :is(.panel, .kb-options, .kb-sheet) {
+  border-color: var(--line);
+  border-radius: 15px;
+}
+.workspace :is(.rooms-manager > .panel, .kb-options, .kb-sheet) {
+  background: linear-gradient(155deg, var(--card-top), var(--card-bottom));
+}
+@media (max-width: 840px) {
+  .workspace .desk > main.wrap { padding-bottom: 70px; }
+}
+@media (max-width: 700px) {
+  .workspace .desk > header .bar {
+    display: flex;
+    height: auto;
+    min-height: 54px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding-block: 5px;
+  }
+  .workspace { --workspace-top-inset: max(8px, env(safe-area-inset-top)); }
+  .workspace .page-title { flex: 1; }
+  .workspace .bar > .demo { margin: 0; }
+}

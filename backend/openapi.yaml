@@ -1,0 +1,224 @@
+openapi: 3.1.0
+info:
+  title: Tide Copilot 直播工作区
+  version: 1.0.0
+servers:
+  - url: /tide-copilot/api
+security: []
+paths:
+  /demo/events:
+    get:
+      summary: 订阅固定模拟场次，末尾为 complete
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema: {type: integer, minimum: 0, maximum: 12, default: 0}
+      responses:
+        '200':
+          description: SSE，data 为 JSON 事件，见 README.md
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '400': {description: 无效游标}
+        '404': {description: 未知路径或参数}
+        '405': {description: 仅支持 GET}
+  /livez:
+    get:
+      responses:
+        '204': {description: 服务存活}
+  /readyz:
+    get:
+      responses:
+        '204': {description: 回放管道就绪}
+        '503': {description: 样例数量异常}
+  /dbready:
+    get:
+      responses:
+        '204': {description: PostgreSQL 就绪}
+        '503': {description: 数据库不可用}
+  /workspace:
+    post:
+      summary: 单商家模式下，匿名 open 返回登录入口，获得采集助手授权后可读取商家数据
+      parameters:
+        - {in: header, name: X-Tide, required: true, schema: {type: string, const: "1"}}
+        - {in: cookie, name: tide_space, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              allOf:
+                - if: {properties: {action: {const: setAutoReplies}}}
+                  then:
+                    required: [session, request]
+                    anyOf:
+                      - {required: [autoReplyMode]}
+                      - {required: [enabled]}
+              properties:
+                action: {enum: [open, read, desktopLogin, connectionStatus, participantSettings, saveParticipantSettings, participantRoles, libraryAsk, libraryAnswer, libraryAskCancel, libraryDraft, libraryStatus, libraryCancel, librarySave, configure, retry, ignore, report, savePlan, probe, pair, inviteWorkspace, joinWorkspace, sendReply, setAutoReplies, save, remove, file, start, switchRoom, note, speech, step, answer, stage, end]}
+                code: {type: string, pattern: '^(?:[a-f0-9]{24}|[a-f0-9]{48})$', description: desktopLogin 使用 48 位小写十六进制字符串。兼容接口 joinWorkspace 使用 24 位。两种凭据均五分钟内限用一次}
+                hostNickname: {type: string, maxLength: 64, description: 主播公屏显示昵称，空串关闭回退}
+                assistantNickname: {type: string, maxLength: 64, description: 副播公屏显示昵称，空串关闭回退}
+                eventIds: {type: array, minItems: 1, maxItems: 500, items: {type: string, minLength: 1, maxLength: 160}, description: participantRoles 所查场次的事件标识}
+                confirmSwitch: {type: boolean, description: switchRoom 须确认归档当前 session 并提供 workspace、mode dyhub、room 和 title}
+                autoReplyMode: {type: string, enum: ['off', smart, auto], description: setAutoReplies 设置本场公屏回复模式；两个字段同时提供时以此字段为准}
+                enabled: {type: boolean, deprecated: true, description: 旧 setAutoReplies 字段；true 映射 smart，false 映射 off}
+                text: {type: string, minLength: 1, maxLength: 50, description: sendReply 单行公屏消息（按 Unicode 码点计数）}
+                workspace: {type: string, format: uuid, description: 知识库及房间切换动作校验当前工作区}
+                scope: {enum: [service, village, merchant, all], description: 知识库问答范围}
+                question: {type: string, minLength: 1, maxLength: 500}
+                target: {enum: [service, village, merchant]}
+                simulated: {type: boolean, description: 仅作模拟演示，独立返回 simulationItems}
+                autoImport: {type: boolean, description: 新增时为 true，须携带豆包任务 job 和相同的 parts。rows 仅用于编辑已有条目}
+                consent: {type: boolean, description: 提交豆包整理或知识库问答须显式为 true}
+                job: {type: string, format: uuid}
+                parts: {type: array, minItems: 1, maxItems: 180, items: {type: string, maxLength: 960}, description: 总计不超过 12000 字}
+                rows:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [name, detail]
+                    properties:
+                      id: {type: string, format: uuid}
+                      name: {type: string, maxLength: 60}
+                      detail: {type: string, maxLength: 1000}
+                      category: {type: string}
+                      price: {type: string}
+                      expiry: {type: string}
+                      link: {type: string}
+                request: {type: string, format: uuid, description: 写入必填}
+                id: {type: string, format: uuid}
+                session: {type: string, format: uuid}
+                view: {type: string, format: uuid}
+                source: {type: [string, "null"], format: uuid}
+                basis: {type: string, minLength: 1, maxLength: 100}
+                slot: {type: string, format: date-time, description: 北京时间含秒及 +08:00 时区}
+                method: {enum: [manual, vosk]}
+                at: {type: integer, description: 讲解起始毫秒时间戳}
+                revision: {type: [string, 'null'], format: uuid, description: 保存公屏身份时须回传当前 revision，初次保存为 null}
+                opening: {type: string, minLength: 1, maxLength: 400}
+                test: {type: string, minLength: 1, maxLength: 400}
+                check: {type: string, minLength: 1, maxLength: 400}
+                room: {type: string, maxLength: 1024, description: 已授权房间号。dyhub 的 start 和 switchRoom 也可输入抖音直播间链接}
+                title: {type: string, maxLength: 80}
+                mode: {enum: [manual, demo, dyhub]}
+                content: {type: string, maxLength: 1000, description: note 最多 500 字，speech 最多 1000 字}
+                person: {type: string, enum: [A, B], default: A, description: 仅限模拟验收时 note 选择独立观众}
+                ocr: {type: boolean, default: false, description: DyHub 场次 note 仅允许 ocr 为 true 且提供 content 并省略 online。记录来源为 ocr。}
+                online: {type: string, pattern: '^[0-9]{1,9}$'}
+                stage: {type: integer, minimum: 0, maximum: 5}
+                event: {type: string, maxLength: 160}
+                ai: {type: boolean, description: configure 必填，仅绑定工作区可开启}
+                merchant: {type: boolean, description: configure 必填，是否匹配当前工作区}
+                common: {type: boolean, description: configure 必填，是否匹配荣山寮公共资料}
+                ignored: {type: boolean, description: ignore 忽略或恢复单条问题}
+                together: {type: boolean, description: 同组未答问题一起标记}
+                link: {type: string, description: 商品编号 1–999，空串移除}
+                aliases: {type: string, maxLength: 200}
+                flavor: {type: string, maxLength: 50}
+                people: {type: string, maxLength: 10}
+                answered: {type: boolean}
+                category: {enum: [商品, 套餐, 房型, 预约规则, 停车交通, 环境, 优惠, 其他, 门店信息, 门店地址, 营业时间, 使用规则, 常见问题]}
+                name: {type: string, maxLength: 60}
+                detail: {type: string, maxLength: 1000}
+                price: {type: string, maxLength: 11}
+                expiry: {type: string, format: date}
+                file: {type: string, contentEncoding: base64, maxLength: 7000000}
+                removeFile: {type: boolean, default: false}
+      responses:
+        '202':
+          description: libraryDraft 或 libraryAsk 已受理，按 id 查询，详见 docs/library.md 和 docs/library-qa.md
+          content:
+            application/json:
+              schema: {type: object, required: [id, target, state]}
+        '200':
+          description: 工作区快照、场次报告、接入检查、一次性配对码或附件
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {type: object, required: [id, target, state], description: 整理任务及可选 sections 和 usage}
+                  - type: object
+                    required: [workspace, sessions, events, items, view, configured, plan, options, allowed, village, villageVersion]
+                    description: 'chat.payload 返回 hasViewer、contextNote、context.trail（最多六个上文事件标识）、status（可直接答、需追问、需实时查询、需人工核实）、intents、priority、purchase、group、count、people、state、reply、reference、ids、version、missing、usage 等，旧归档允许缺失。弹幕事件含 delivery、delivery_mode 和可空 delivery_reason，公屏发送状态详见 docs/DESKTOP_REPLIES.md'
+                    properties:
+                      sessions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            autoReplyMode: {type: string, enum: ['off', smart, auto], default: 'off', description: 所有有权窗口共享的本场模式}
+                            auto_replies: {type: boolean, description: 兼容旧客户端；smart 和 auto 均为 true}
+                      events:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            payload:
+                              type: object
+                              properties:
+                                autoReplyHint: {type: string, description: 本条自动判定转人工时的具体核实事项，仅展示给主播}
+                            delivery_reason: {type: [string, 'null'], description: 降档撤队为 auto_mode_changed，派发前重验失败可为 evidence_changed}
+                  - type: object
+                    required: [access, singleStore, workspace, items, sessions, events]
+                    properties:
+                      access: {const: locked}
+                      singleStore: {const: true}
+                      workspace: {const: ''}
+                      sessions: {type: array, maxItems: 0}
+                      items: {type: array, maxItems: 0}
+                      events: {type: array, maxItems: 0}
+                  - {type: object, required: [joined], properties: {joined: {const: true}}, description: desktopLogin 或 joinWorkspace 成功，响应设置 HttpOnly 凭证}
+                  - type: object
+                    required: [connection, senderReady]
+                    additionalProperties: false
+                    properties:
+                      configured: {type: [string, 'null'], description: 最近连接且仍在授权范围内的采集房间}
+                      activeSession: {type: [string, 'null'], description: 当前场次 ID}
+                      senderReady: {type: boolean}
+                      connection:
+                        type: object
+                        required: [connected, sender, reason, roomStatus, seenAt, version]
+                        properties:
+                          targetRoom: {type: [string, 'null'], description: 网关正在同步的房间}
+                          synced: {type: boolean, description: 当前房间和本次采集已由新版助手确认}
+                          connected: {type: boolean}
+                          sender: {type: boolean}
+                          reason: {type: string, description: 采集助手或网关报告的状态码，见 docs/DESKTOP_REPLIES.md}
+                          roomStatus: {type: string}
+                          seenAt: {type: [integer, 'null'], description: 上次能力心跳的 Unix 毫秒}
+                          version: {type: [string, 'null']}
+                  - {type: object, required: [workspace, room, hostNickname, assistantNickname, revision], description: 已绑定商家的公屏身份设置}
+                  - {type: object, required: [roles], properties: {roles: {type: object, additionalProperties: {enum: [host, assistant, viewer, unknown]}}}}
+                  - {type: object, required: [id, scope, question, state, created, revision], description: 知识库问答任务及来源，详见 docs/library-qa.md}
+                  - {type: object, required: [room, authorized]}
+                  - type: object
+                    required: [code, expires]
+                    properties:
+                      code: {type: string, pattern: '^[a-f0-9]{24}$', description: 已绑定工作区调用 pair 并传 room 获取，五分钟内单次有效}
+                      expires: {type: integer, description: 到期 Unix 毫秒}
+                  - {type: object, required: [session, comments, questions, answered, samples, series, peak, low, pending, intents, matches, stages, host]}
+            'image/*': {schema: {type: string, format: binary}}
+            application/pdf: {schema: {type: string, format: binary}}
+            video/mp4: {schema: {type: string, format: binary}}
+        '400': {description: 参数或归属错误}
+        '403': {description: 来源或请求头错误，或凭证不属于已绑定的商家}
+        '405': {description: 仅支持 POST}
+        '413': {description: 网关大小限制}
+        '503': {description: 工作区暂时不可用}
+  /weather.json:
+    servers:
+      - url: /tide-copilot
+    get:
+      summary: 荣山寮区域天气预报缓存
+      responses:
+        '200':
+          description: 日出日落、小时数据及抓取时间
+          content:
+            application/json:
+              schema: {type: object, required: [timezone, updated, daily, hourly]}
+        '404': {description: 预报缓存尚未建立}

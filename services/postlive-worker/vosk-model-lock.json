@@ -1,0 +1,8 @@
+{
+  "engine": "vosk",
+  "model": "vosk-model-small-cn-0.22",
+  "source": "https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip",
+  "project_tar_sha256": "e661a886626a7053bfa96f79b86c6cb033c8631d86761e5420963ed73e5ea49d",
+  "distribution": "Existing project browser model tar.gz; checksum is not the upstream ZIP checksum",
+  "license": "Apache-2.0"
+}

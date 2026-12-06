@@ -1,0 +1,128 @@
+.area {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.board {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-top: 2px solid var(--fin-blue);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.top,
+.top strong,
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.top {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.top strong {
+  color: var(--ocean);
+}
+.controls button {
+  min-width: 32px;
+  min-height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+.controls button:hover {
+  background: var(--wash);
+}
+.controls svg {
+  width: 17px;
+  height: 17px;
+}
+.controls span,
+.line small,
+.pause {
+  font-size: 12px;
+  color: var(--muted);
+}
+.line {
+  animation: arrive 0.24s ease-out;
+}
+.line p {
+  font-size: clamp(20px, 2vw, 34px);
+  line-height: 1.48;
+  margin: 5px 0 0;
+  font-weight: 600;
+}
+.pause {
+  justify-self: end;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.choices {
+  display: grid;
+  gap: 6px;
+}
+.choices strong {
+  font-size: 13px;
+  color: var(--ocean);
+}
+.choices p {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--fin-blue);
+  background: var(--wash);
+}
+.area[data-mode="docked"] .board,
+.area[data-mode="closing"] .board {
+  gap: 3px;
+  padding-block: 10px;
+}
+.area[data-mode="docked"] .line p,
+.area[data-mode="closing"] .line p {
+  font-size: 16px;
+  font-weight: 500;
+}
+.area[data-mode="docked"] .board {
+  animation: lift 0.3s ease-out;
+}
+.area[data-mode="docked"] .reply {
+  animation: arrive 0.3s ease-out;
+}
+.area[data-mode="closing"] .board {
+  animation: leave 0.23s ease-in both;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes lift {
+  from {
+    transform: translateY(14px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes leave {
+  to {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .area *,
+  .area[data-mode] .board,
+  .area[data-mode] .reply {
+    animation: none;
+  }
+}

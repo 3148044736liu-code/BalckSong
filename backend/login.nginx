@@ -1,0 +1,13 @@
+location = /tide-copilot/api/login {
+    client_max_body_size 4k;
+    proxy_pass http://unix:/run/hai-tide-copilot-login.sock:/login;
+    proxy_pass_request_headers off;
+    proxy_set_header Host localhost;
+    proxy_set_header Origin $http_origin;
+    proxy_set_header Cookie "tide_space=$cookie_tide_space";
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Tide $http_x_tide;
+    proxy_set_header Content-Type $http_content_type;
+    proxy_cache off;
+    access_log off;
+}

@@ -1,0 +1,23 @@
+[Unit]
+Description=Tide live topic suggestions
+Requires=hai-tide-copilot-cues.socket
+After=postgresql.service network-online.target
+[Service]
+User=tide_copilot
+Group=tide_copilot
+WorkingDirectory=/run/tide-cues/backend
+BindReadOnlyPaths=/opt/hai-apps/tide-copilot/cues-current:/run/tide-cues
+BindReadOnlyPaths=/var/lib/hai-apps/tide-copilot/forecast:/run/tide-cue-forecast
+Environment=TIDE_FORECAST=/run/tide-cue-forecast/weather.json
+Environment=TIDE_SINGLE_STORE=1
+Environment=TIDE_POSTLIVE_ALLOW_MODEL=1
+EnvironmentFile=/etc/hai-apps/tide-copilot/hub.env
+EnvironmentFile=/etc/hai-apps/tide-copilot/agent.env
+ExecStart=/usr/local/bin/node live-cues.ts
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=220M
+Restart=on-failure
