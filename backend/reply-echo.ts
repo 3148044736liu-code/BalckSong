@@ -30,17 +30,21 @@ export async function finishReplyAttempt(c: PoolClient, session: string, id: str
   if (state === "submitted") {
     // Advance only a confirmed attempt. Repeated or late receipts cannot move the cursor twice.
     const advanced = await c.query(
-      `UPDATE desktop_replies r SET body=e.payload->'publicReplyParts'->>((e.payload->>'publicReplyPart')::integer+1),
-         status='queued',attempt_id=NULL,failure_reason=NULL,echo_check_at=NULL,
-         echo_started_at=clock_timestamp(),created=clock_timestamp(),updated=clock_timestamp()
-       FROM events e WHERE r.session_id=$1 AND r.id=$2 AND r.attempt_id=$3 AND r.status='inflight'
-         AND r.mode='auto' AND e.session_id=r.session_id AND e.event_id=r.event_id
-         AND (e.payload->>'publicReplyPart')::integer+1 < jsonb_array_length(e.payload->'publicReplyParts')
-       RETURNING r.event_id`, [session,id,attempt]);
+      `WITH plan AS (
+         SELECT r.id,r.event_id,
+           CASE WHEN r.mode='manual' THEN 'manualReplyPart' ELSE 'publicReplyPart' END AS cursor_key,
+           CASE WHEN r.mode='manual' THEN e.payload->'manualReplyParts' ELSE e.payload->'publicReplyParts' END AS parts,
+           CASE WHEN r.mode='manual' THEN (e.payload->>'manualReplyPart')::int ELSE (e.payload->>'publicReplyPart')::int END + 1 AS next
+         FROM desktop_replies r JOIN events e USING(session_id,event_id)
+         WHERE r.session_id=$1 AND r.id=$2 AND r.attempt_id=$3 AND r.status='inflight')
+       UPDATE desktop_replies r SET body=p.parts->>p.next,status='queued',attempt_id=NULL,
+         failure_reason=NULL,echo_check_at=NULL,echo_started_at=clock_timestamp(),created=clock_timestamp(),updated=clock_timestamp()
+       FROM plan p WHERE p.id=r.id AND p.next < jsonb_array_length(p.parts)
+       RETURNING r.event_id,p.cursor_key,p.next`,[session,id,attempt]);
     if (advanced.rowCount) {
-      await c.query(`UPDATE events SET payload=jsonb_set(payload,'{publicReplyPart}',
-        to_jsonb((payload->>'publicReplyPart')::integer+1)) WHERE session_id=$1 AND event_id=$2`,
-        [session,advanced.rows[0].event_id]);
+      const part=advanced.rows[0];
+      await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",
+        [session,part.event_id,{[part.cursor_key]:part.next}]);
       return;
     }
   }

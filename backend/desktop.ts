@@ -85,22 +85,28 @@ async function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" 
 }
 export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) {
   const mode = s.auto_reply_mode ?? (s.auto_replies ? "smart" : "off");
-  // Smart mode can share a suggestion group. Full auto tracks each platform event independently.
-  if ((mode !== "auto" && mode !== "smart") || s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
-      p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant" ||
-      (mode === "smart" && p.group !== id) || !canAutoReply(p.priority,p.content,mode)) return;
-  const decision = await eventDecision(c, s.owner, p, mode);
-  if (mode==="auto" && p.state==="queued" && p.version && p.priority!=="P0" &&
-      !sensitive(p.content.normalize("NFKC"))) {
-    const verified=decision.fact && !decision.fact.conversational ? decision.fact : null;
-    const proof=verified?.proof ?? hash(["public-review",p.content,p.version]);
-    await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",[
-      s.id,id,{agentPublic:{policy:"answer-or-skip",open:!verified,proof,basis:verified?.text??null,
-        evidence:verified?.id??null}},
-    ]);
-    // The worker creates a delivery only after it has chosen and validated an answer.
+  if (s.mode !== "dyhub" || s.ended || !roomChoices(s.owner).includes(s.room) ||
+      p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant") return;
+  const mayDispatch = (mode === "auto" || mode === "smart") &&
+    (mode === "auto" || p.group === id) && canAutoReply(p.priority,p.content,mode);
+  if (p.state === "queued" && p.version && p.priority !== "P0") {
+    // Retrieval is independent of the selector. Only agentPublic authorizes delivery.
+    const source = await eventDecision(c,s.owner,p,"auto");
+    const fact = source.fact && !source.fact.conversational ? source.fact : null;
+    const smartFact = mode === "smart" && mayDispatch && fact?.minimum === "smart"
+      ? (await eventDecision(c,s.owner,p,"smart")).fact : null;
+    const permit = mayDispatch && !sensitive(p.content.normalize("NFKC")) &&
+      (mode === "auto" || (smartFact && smartFact.proof === fact?.proof));
+    const patch = {
+      adviceBasis: fact?.text ?? null,
+      ...(permit ? {agentPublic:{policy:"answer-or-skip",tier:mode,open:!fact,
+        proof:fact?.proof ?? hash(["public-review",p.content,p.version]),basis:fact?.text??null,evidence:fact?.id??null}} : {}),
+    };
+    await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",[s.id,id,patch]);
     return;
   }
+  if (!mayDispatch) return;
+  const decision = await eventDecision(c, s.owner, p, mode);
   const noAnswer=mode==="auto" && decision.fact?.conversational && !isGreeting(p.content.normalize("NFKC").replace(/\s/gu,""));
   if (!decision.fact || p.priority === "P0" || noAnswer) {
     if(mode==="auto") await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",
@@ -168,7 +174,7 @@ export async function claim(c: PoolClient, s: any) {
       : !!next.evidence && !!factCategory(p.content);
     const authored=p.agentAnswer;
     let useAgent = false;
-    if (fact && sameProof && live.auto_reply_mode==="auto" && authored?.proof===fact.proof &&
+    if (fact && sameProof && (live.auto_reply_mode==="auto" || (p.agentPublic?.tier==="smart" && next.minimum_mode==="smart")) && authored?.proof===fact.proof &&
         typeof authored.text==="string" && authored.text.trim() && authored.text.length<=280 &&
         (!p.publicPlanLocked || p.publicPlanLocked==="agent")) {
       const current=await knowledge(c,s.owner);

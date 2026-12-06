@@ -66,6 +66,8 @@ export type Entry = {
     brief?: string;
     publicDraft?: string;
     publicDecision?: "general" | "grounded" | "skip";
+    manualReplyPart?: number;
+    manualReplyParts?: string[];
     publicReplyPart?: number;
     publicReplyParts?: string[];
     followup?: string;

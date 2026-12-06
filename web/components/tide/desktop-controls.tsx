@@ -5,7 +5,7 @@ import { type Entry, type Workspace } from "@/lib/workspace";
 
 import { ReplyReader } from "./reply-reader";
 import { reasonText } from "./connection-strip";
-const maxPublicCharacters = 50;
+import { maxReplyLength, publicParts } from "@/lib/public-reply";
 const states: Record<string, string> = {
   queued: "等待采集电脑",
   inflight: "正在提交",
@@ -33,10 +33,14 @@ export function DesktopReply({ w, event, suggestion, active }: {
   const body = editable ? draft ?? suggestion : suggestion;
   const text = body.trim().replace(/(?:\r\n|[\r\n])+/gu, " ");
   const count = [...text].length;
+  const parts = count <= maxReplyLength ? publicParts(text) : [];
+  const plan = event.delivery_mode === "manual" ? event.payload.manualReplyParts : event.payload.publicReplyParts;
+  const cursor = event.delivery_mode === "manual" ? event.payload.manualReplyPart : event.payload.publicReplyPart;
   const reason = !count ? "请输入回复内容"
-    : count > maxPublicCharacters ? "超过 50 个字符，请编辑后发送"
+    : count > maxReplyLength ? "整条回复最多280个字符，请精简后发送"
     : /[\u0000-\u001f\u007f]/u.test(text) ? "回复含无效字符，请编辑后发送"
     : w.refreshFailed ? "连接中断，正在刷新发送状态"
+    : !parts.length ? "当前内容无法分段，请编辑后发送"
     : !w.data.senderReady ? reasonText(w.data.connection?.reason === "ready" ? "sender_unready" : w.data.connection?.reason)
     : "";
   const canSend = editable && !reason && !w.busy && !sending;
@@ -46,6 +50,7 @@ export function DesktopReply({ w, event, suggestion, active }: {
     setSending(true);
     try {
       if (await w.act("sendReply", { session: w.session?.id, event: event.event_id, text })) {
+        setDraft(null);
         setEditing(false);
       }
     } finally {
@@ -79,16 +84,19 @@ export function DesktopReply({ w, event, suggestion, active }: {
       <textarea aria-label="公屏回复内容" ref={editor} autoFocus rows={2} value={body}
         onChange={e => setDraft(e.target.value)} />
     </label>}
+    {editable && parts.length > 1 && <details><summary>分 {parts.length} 段发送 · 查看分段</summary>
+      <ol>{parts.map((part,index) => <li key={index}>{part}</li>)}</ol>
+    </details>}
     <div className="reply-actions">
       <small className="send-hint" role="status">
         {event.delivery && <>{event.delivery_mode === "auto" ? "自动回复" : "手动回复"} · {states[event.delivery] ?? event.delivery}
-          {event.delivery_mode === "auto" && (event.payload.publicReplyParts?.length ?? 0) > 1 &&
-            <> · 第 {(event.payload.publicReplyPart ?? 0) + 1}/{event.payload.publicReplyParts?.length} 段</>}
+          {(plan?.length ?? 0) > 1 &&
+            <> · 第 {(cursor ?? 0) + 1}/{plan?.length} 段</>}
           {event.delivery_reason && event.delivery !== "submitted" && <> · {reasonText(event.delivery_reason)}</>}
         </>}
         {editable && <>{event.delivery && " · "}{reason || (pendingReview ? "智能体正在判断是否自动回复" :
           event.payload.autoReplyHint && w.session?.autoReplyMode !== "off" ? event.payload.autoReplyHint : "回车发送")}
-          {editing && <> · Shift + 回车换行 · {count}/50</>}</>}
+          {editing && <> · Shift + 回车换行 · {count}/{maxReplyLength}</>}</>}
       </small>
       <div className="public-reply-buttons">
         <Button size="small" variant="secondary" disabled={!text} onClick={async () => {

@@ -229,6 +229,22 @@ test("three reply modes on an isolated PostgreSQL", {
   const next = () => tx(c=>claim(c,scope));
   const job = async(id:string) => (await pool.query("SELECT * FROM desktop_replies WHERE session_id=$1 AND event_id=$2",[session,id])).rows[0];
   const reset = () => pool.query("DELETE FROM desktop_replies WHERE session_id=$1",[session]);
+  await t.test("manual parts advance once per confirmed attempt and stop on an unknown receipt",async()=>{
+    await set("off");
+    const event=await enqueue("门店地址",{manualReplyParts:["第一段","第二段"],manualReplyPart:0});
+    await pool.query("INSERT INTO desktop_replies(session_id,event_id,body,mode) VALUES($1,$2,'第一段','manual')",[session,event]);
+    const first=await next();
+    await tx(c=>finishReplyAttempt(c,session,first.id,first.attempt_id,"submitted",null));
+    await tx(c=>finishReplyAttempt(c,session,first.id,first.attempt_id,"submitted",null));
+    assert.equal((await job(event)).body,"第二段");
+    assert.equal(await next(),null);
+    await pool.query("UPDATE desktop_replies SET echo_started_at=now()-interval '9 seconds' WHERE id=$1",[first.id]);
+    const second=await next();
+    await tx(c=>finishReplyAttempt(c,session,second.id,second.attempt_id,"unknown","receipt_missing"));
+    assert.equal((await job(event)).status,"unknown");
+    assert.equal(await next(),null);
+    await reset();
+  });
   await t.test("published menu details dispatch automatically with an undated quote, including same-viewer follow-ups", async () => {
     await set("auto");
     const seed = await item("套餐","22号｜试吃双人餐","文昌鸡半只、芋头饭，含锅底。","188",{link:22,provisional:true});

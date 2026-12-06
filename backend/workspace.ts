@@ -31,7 +31,7 @@ import { randomBytes, createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, type TideEvent } from "./pipeline.ts";
 import { safeAvatarUrl } from "./studio/display-user.mjs";
-import { fitsCommentEditor, publicDraftFor, maxCodePoints } from "./public-reply-budget.ts";
+import { fitsPublicReply, publicParts, publicDraftFor, maxReplyLength } from "./public-reply-budget.ts";
 import { finishReplyAttempt, scheduleReplyEcho, settleReplyEchoes } from "./reply-echo.ts";
 import { audienceChat, displayStaffRow, liveStaff, participantRoles, participantSettings, saveParticipantSettings } from "./participants.ts";
 
@@ -692,14 +692,16 @@ async function mutate(
         const mode = requestedMode(b);
         check(mode, "请选择 off、smart 或 auto 自动回复模式");
         await c.query("UPDATE sessions SET auto_reply_mode=$2 WHERE id=$1", [s.id, mode]);
-        if(mode!=="auto" && s.auto_reply_mode==="auto") await c.query(
+        if(mode!==s.auto_reply_mode && (mode==="off" || s.auto_reply_mode==="auto")) await c.query(
           "UPDATE events SET payload=jsonb_set(payload,'{agentPublic,revoked}','true') WHERE session_id=$1 AND payload->'agentPublic'->>'policy'='answer-or-skip' AND payload->>'state' IN ('queued','running')",
           [s.id],
         );
         return;
       }
       const text = typeof b.text === "string" ? publicCurrency(b.text.trim()) : "";
-      check(fitsCommentEditor(text), `公屏回复限 1 至 ${maxCodePoints} 个字符，须为单行`);
+      check([...text].length <= maxReplyLength, "整条回复最多280个字符");
+      const parts = publicParts(text);
+      check(parts.length > 0 && parts.every(fitsPublicReply), "请输入有效的公屏回复");
       check(
         desktop?.roomId === s.room &&
           desktop.sender &&
@@ -718,9 +720,11 @@ async function mutate(
       );
       const sent = await c.query(
         "INSERT INTO desktop_replies(session_id,event_id,mode,body) VALUES($1,$2,'manual',$3) ON CONFLICT(session_id,event_id) DO UPDATE SET status='queued',mode='manual',body=excluded.body,evidence=NULL,proof_key=NULL,minimum_mode='smart',created=clock_timestamp(),updated=clock_timestamp(),failure_reason=NULL,attempt_id=NULL WHERE desktop_replies.status IN ('failed','expired','cancelled')",
-        [s.id, id, text],
+        [s.id, id, parts[0]],
       );
       check(sent.rowCount, "这条回复已进入发送流程，请查看发送状态");
+      await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",
+        [s.id,id,{manualReplyParts:parts,manualReplyPart:0}]);
       return;
     }
     case "speech": {
@@ -1035,7 +1039,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       }
       if (
         p.version !== version ||
-        p.intents?.some((t: string) => ["天气", "日出日落"].includes(t))
+        (p.adviceVersion !== version && p.intents?.some((t: string) => ["天气", "日出日落"].includes(t)))
       ) {
         const fresh = suggestion(k, p.content, p.context);
         if (
@@ -1046,6 +1050,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
           event.payload = {
             ...p,
             ...fresh,
+            modelDraft:null,adviceVersion:null,agentAnswer:null,publicDecision:null,publicPlanLocked:null,publicReplyParts:null,
             version,
             state: "rules",
             voiceRoute: "规则建议",
@@ -1077,13 +1082,23 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
     for (const row of rows) {
       const p = row.payload;
       const meal = options.merchant && !p.blocked ? partyMeal(p.content ?? "", items) : undefined;
-      p.publicDraft = publicDraftFor(p.content ?? "", [p.agentAnswer?.text, p.voiceRoute==="豆包撰写" ? p.brief : null, p.agentPublic?.basis, meal?.text, p.brief, p.reply, p.evidenceDraft]);
+      p.publicDraft = publicDraftFor([p.agentAnswer?.text, p.voiceRoute==="豆包撰写" ? p.brief : null, p.agentPublic?.basis, meal?.text, p.brief, p.reply, p.evidenceDraft]);
       if ((!p.agentAnswer || p.publicPlanLocked) && typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
         p.publicDraft = p.publicReplyParts[p.publicReplyPart] ?? p.publicDraft;
-      if (p.publicDecision==="skip" && !row.delivery) p.publicDraft="";
+      if (!row.delivery && (p.publicDecision==="skip" ||
+          (["queued","running"].includes(p.state) && !p.blocked && p.priority!=="P0"))) p.publicDraft="";
+      if (!row.delivery && p.modelDraft && p.adviceVersion===version && p.publicDecision!=="skip")
+        p.publicDraft=p.modelDraft;
       p.publicDraft = publicCurrency(p.publicDraft);
       if (row.delivery_body && (row.delivery_mode==="manual" || ["inflight","submitted","unknown"].includes(row.delivery)))
         p.publicDraft=row.delivery_body;
+      if (row.delivery_mode==="auto" && ["failed","cancelled","expired"].includes(row.delivery) &&
+          Array.isArray(p.publicReplyParts) && p.publicReplyParts.length)
+        p.publicDraft=publicCurrency(p.publicReplyParts.slice(p.publicReplyPart ?? 0).join(""));
+      if (row.delivery_mode==="manual" && Array.isArray(p.manualReplyParts)) {
+        const cursor=p.manualReplyPart ?? 0;
+        p.publicDraft=p.manualReplyParts.slice(cursor).join("");
+      }
       if (
         row.payload.dialogueVersion >= 2 &&
         !row.payload.blocked &&

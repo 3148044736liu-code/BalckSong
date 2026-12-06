@@ -21,6 +21,7 @@ async function manualControls({desk, chrome, chat}) {
   const actions=desk.getByRole("group",{name:"公屏回复操作"});
   const button=name=>actions.getByRole("button",{name,exact:true});
   const receipt=()=>actions.getByText(/手动回复.*已在抖音页面提交/).waitFor({timeout:25000});
+  const longText="这道菜用椰奶煮鸡，汤底带椰香，喜欢清淡口味可以尝尝。"+"一家人来吃可以先确认人数，再看套餐里的配菜和份量。";
   chat("manual-edit","主播你好");
   await desk.locator(".chat button.message").filter({hasText:"主播你好"}).first().click();
   for(const label of ["复制","编辑","发送"]) await button(label).waitFor();
@@ -35,27 +36,29 @@ async function manualControls({desk, chrome, chat}) {
   assert.match(await box.inputValue(),/海边见\na/);
   await box.dispatchEvent("keydown",{key:"Enter",code:"Enter",isComposing:true,bubbles:true});
   assert.deepEqual(await chrome.evaluate(()=>window.sent),[]);
-  await box.fill("🌊".repeat(51));assert.ok(await button("发送").isDisabled());
-  await box.fill("欢迎来荣山寮。");
+  await box.fill("🌊".repeat(281));assert.ok(await button("发送").isDisabled());
+  await box.fill(longText);
+  await actions.getByText(/分 2 段发送/).waitFor();
   await ready();
   await desk.context().grantPermissions(["clipboard-read","clipboard-write"],{origin:new URL(desk.url()).origin});
   await button("复制").click();
-  assert.equal(await desk.evaluate(()=>navigator.clipboard.readText()),"欢迎来荣山寮。");
+  assert.equal(await desk.evaluate(()=>navigator.clipboard.readText()),longText);
   await box.press("Enter");
   await desk.keyboard.press("Enter");
   await receipt();
-  assert.deepEqual(await chrome.evaluate(()=>window.sent),["欢迎来荣山寮。"]);
+  await chrome.waitForFunction(()=>window.sent.length===2,null,{timeout:20000});
+  assert.equal(await chrome.evaluate(()=>window.sent.join("")),longText);
   chat("manual-button","大家好");
   const select=desk.locator(".chat button.message").filter({hasText:"大家好"}).first();
   await select.click();
   await button("发送").click();
   await receipt();
-  assert.equal(await chrome.evaluate(()=>window.sent.length),2);
+  assert.equal(await chrome.evaluate(()=>window.sent.length),3);
   chat("manual-shortcut","晚上好");
   await desk.locator(".chat button.message").filter({hasText:"晚上好"}).first().click();
   await desk.keyboard.press("Enter");
   await receipt();
-  assert.equal(await chrome.evaluate(()=>window.sent.length),3);
+  assert.equal(await chrome.evaluate(()=>window.sent.length),4);
   console.log("PASS inline copy/edit/send, click, Enter from selection and editor, IME, Shift+Enter, length and duplicate-press protection");
 }
 async function verifyRecall({desk,chrome,chat,context,base}) {
@@ -97,6 +100,55 @@ async function verifyRecall({desk,chrome,chat,context,base}) {
   assert.ok(other && !other.payload.publicDraft,"unknown viewer must not inherit another viewer's context");
   console.log("PASS automatic verified price written as 258米, third viewer receives no borrowed history");
   console.log("PASS screen replay, two interleaved viewer identities, manual currency conversion, automatic own-turn recall");
+}
+const longQuestion="为什么落日有时候看起来比中午红";
+const longAnswer="夕阳的光要穿过更长的大气，蓝光更容易在路上被散射掉。" +
+  "剩下的暖色光进入眼睛，所以傍晚常能看到偏红的太阳。";
+async function verifyAdviceModes({desk,chrome,chat,context,base}) {
+  await desk.getByRole("region",{name:"本场自动回复"}).waitFor();
+  const ask="为什么海水是咸的", expected=agentExamples[0][1];
+  async function snapshot(){
+    const r=await context.request.post(base+"api/workspace",{headers:{"X-Tide":"1",Origin:new URL(base).origin},data:{action:"read",request:randomUUID()}});
+    assert.ok(r.ok(),"read status "+r.status());return r.json();
+  }
+  async function result(q,index,sent){
+    for(let i=0;i<110;i++){
+      const data=await snapshot();
+      const row=data.events.filter(e=>e.payload?.content===q)[index];
+      if(row?.payload.state==="ready" && (sent ? row.delivery==="submitted" : !row.delivery)) return row;
+      await new Promise(resolve=>setTimeout(resolve,230));
+    }
+    throw Error("missing expected advice or receipt: "+q);
+  }
+  for(const [i,label] of ["仅提示","智能模式","完全自动"].entries()){
+    if(i){
+      const changed=desk.waitForResponse(r=>r.url().endsWith("/api/workspace") && r.request().postDataJSON().action==="setAutoReplies");
+      await desk.getByRole("region",{name:"本场自动回复"}).getByText(label,{exact:true}).click();assert.ok((await changed).ok());
+    }
+    chat("mode-advice-"+i,ask);
+    const row=await result(ask,i,i===2);
+    assert.equal(row.payload.publicDraft,expected);
+    assert.equal(row.payload.publicDecision,"general");
+    if(i===0){
+      chat("long-preview",longQuestion);
+      assert.equal((await result(longQuestion,0,false)).payload.publicDraft,longAnswer);
+      await desk.locator(".chat button.message").filter({hasText:longQuestion}).first().click();
+      const panel=desk.getByRole("group",{name:"公屏回复操作"});
+      await panel.getByText(/分 2 段发送/).waitFor();
+      await panel.getByRole("button",{name:"发送",exact:true}).click();
+      await result(longQuestion,0,true);
+      assert.equal(await chrome.evaluate(()=>window.sent.join("")),longAnswer);
+    }
+    if(i===1) {
+      chat("smart-grounded","门店地址");
+      const grounded=await result("门店地址",0,true);
+      assert.equal(grounded.payload.publicDraft,"来荣山寮渔港路8号就行。");
+      assert.equal(grounded.delivery_mode,"auto");
+    }
+  }
+  assert.deepEqual(await chrome.evaluate(()=>window.sent.slice(2)),["来荣山寮渔港路8号就行。",expected]);
+  console.log("PASS full model draft in preview, one click, two ordered receipts including the last sentence");
+  console.log("PASS same AI draft in all three modes, hint-only silent, smart sourced answer, automatic eligible answer, no duplicate");
 }
 async function handsFree({desk,context,chrome,base,chat}) {
   const mode=desk.getByRole("region",{name:"本场自动回复"}).getByText("完全自动",{exact:true});
@@ -207,6 +259,8 @@ if(process.argv[2]==="fixture") {
     "INSERT INTO knowledge(owner,category,name,detail,price,spec) VALUES ($1,'套餐',$2,$3,188,$4)",
     [owner,m.link+"号｜"+m.name,m.detail,{link:m.link,aliases:[],people:m.link===1?[2]:[3,4],flavor:"椰香",provisional:true}],
   );
+  if(process.argv.includes("--advice-modes")) await db.query(
+    "INSERT INTO knowledge(owner,category,name,detail) VALUES($1,'门店信息','门店地址','荣山寮渔港路8号')",[owner]);
   if(process.argv.includes("--recall")) await db.query(
     "UPDATE knowledge SET price=258,valid_until=current_date+7,spec=spec-'provisional' WHERE owner=$1 AND spec->>'link'='3'",[owner]);
   if(process.argv.includes("--party-menu") || process.argv.includes("--agent-public")) await db.query(
@@ -230,6 +284,16 @@ if(process.argv[2]==="fixture") {
         }
       }
       assert.equal(packet.输出位置,"直播公屏");
+      if(process.argv.includes("--advice-modes") && packet.当前弹幕===longQuestion)
+        return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+          decision:"general",scene:"一般咨询",intents:["咨询"],reply:longAnswer,sources:[]
+        })}}]});
+      if(process.argv.includes("--advice-modes") && packet.当前弹幕==="门店地址"){
+        assert.match(packet.核定事实,/渔港路8号/);
+        return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
+          decision:"grounded",scene:"一般咨询",intents:["地址"],reply:"来荣山寮渔港路8号就行。",sources:[]
+        })}}]});
+      }
       const hit=agentExamples.find(([q])=>q===packet.当前弹幕);
       if(!hit){
         if(packet.当前弹幕==="猜猜我桌上的纸折了几次") return new Response("",{status:503});
@@ -311,7 +375,8 @@ if(process.argv[2]==="fixture") {
     const chat = (id,content,viewer="ab".repeat(32))=>ws.send(JSON.stringify({run,sync,roomId:room,event:{
       type:"chat",id,roomId:room,ts:Date.now(),user:{viewer,nickname:viewer.startsWith("ab")?"测试观众":"第二位观众"},data:{content}
     }}));
-    if (process.argv.includes("--recall")) await verifyRecall({desk,chrome,chat,context,base});
+    if (process.argv.includes("--advice-modes")) await verifyAdviceModes({desk,chrome,chat,context,base});
+    else if (process.argv.includes("--recall")) await verifyRecall({desk,chrome,chat,context,base});
     else if (process.argv.includes("--handsfree")) {
       if(process.argv.includes("--manual-controls")) await manualControls({desk,chrome,chat});
       await handsFree({desk,context,chrome,base,chat});
@@ -343,7 +408,7 @@ if(process.argv[2]==="fixture") {
       assert.equal(dispatchCount, 0);
       console.log("PASS all three reply modes persisted across two PC views without dispatching a message");
       await manualControls({desk,chrome,chat});
-      assert.equal(dispatchCount,3);
+      assert.equal(dispatchCount,4);
       await chrome.evaluate(()=>document.querySelector("[contenteditable]").textContent="手写草稿");await signal();
       const draft=desk.getByRole("group",{name:"公屏发送，有草稿"});await draft.hover();
       await draft.getByRole("tooltip").waitFor();

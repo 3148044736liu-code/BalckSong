@@ -24,7 +24,7 @@ async function run(row: QueryResultRow, transport: typeof fetch) {
     k.version !== p.version ||
     row.ended ||
     row.answered ||
-    p.ignored || p.agentPublic?.revoked
+    p.ignored
   )
     return {
       ...(p.agentPublic?.policy==="answer-or-skip" ? {publicDecision:"skip",agentAnswer:null} : {}),
@@ -41,15 +41,19 @@ export async function writeSceneReply(
   transport = fetch,
 ) {
   // Undated legacy prices are never public evidence. Keep the published menu details.
-  const publicItems=p.agentPublic ? k.items.map(r=>r.price!=null && (!r.expiry || r.spec?.provisional)
+  const reviewed = !p.blocked && !p.viewerRecall && p.priority !== "P0";
+  const publicItems=reviewed ? k.items.map(r=>r.price!=null && (!r.expiry || r.spec?.provisional)
     ? {...r,price:null} : r) : k.items;
   const selected = suggestion({...k,items:publicItems}, p.content, p.context);
-  const reviewed=p.agentPublic?.policy==="answer-or-skip";
+  const basis = p.agentPublic?.basis ?? p.adviceBasis ?? "";
   const packet:SceneInput = sceneInput(p.content, selected, p.context, publicItems, k.options);
   if(reviewed){
     packet.公屏决策=true;
     packet.通识可用=k.options.common;
-    packet.核定事实=p.agentPublic.basis ?? "";
+    packet.输出位置="直播公屏";
+    packet.核定事实=basis;
+    packet.答复状态="由智能体按资料和常识判断";
+    packet.待确认=[];
     if(!packet.核定事实){
       // Supply approved context even if the lightweight classifier found no item IDs.
       const bounded=(v:string)=>v.length>220 ? v.slice(0,218)+"（节选）" : v;
@@ -70,9 +74,9 @@ export async function writeSceneReply(
       }
     }
   }
-  if (p.agentPublic) {
-    if (typeof p.agentPublic.basis==="string") {
-      packet.核定事实=p.agentPublic.basis;
+  if (reviewed) {
+    if (basis) {
+      packet.核定事实=basis;
       // This basis was retrieved for the current question. Do not dilute it with unrelated menu rows.
       packet.有效资料=[];
       packet.答复状态="可直接答";
@@ -91,7 +95,7 @@ export async function writeSceneReply(
   );
   if(reviewed && (!("publicDecision" in response) || response.publicDecision==="skip" ||
       !response.validated || !response.reply || !publicParts(response.reply).length)){
-    return {...selected,state:"ready",publicDecision:"skip",agentAnswer:null,brief:"",reply:"",
+    return {...selected,state:"ready",adviceVersion:k.version,publicDecision:"skip",agentAnswer:null,brief:"",reply:"",
       skipReason:"助手已跳过，未发公屏",autoReplyHint:"助手已跳过，留给主播决定是否回应。",
       voiceRoute:"智能体跳过",usage:response.usage};
   }
@@ -106,10 +110,10 @@ export async function writeSceneReply(
       : response.reply;
   // Prefer a complete, grounded short version when the model runs long.
   const authored=response.route==="豆包撰写" && !negative;
-  const brief = publicDraftFor(p.content, [reply, authored ? publicParts(reply)[0] : null,
-    scene === selected.scene ? evidenceDraft : null]);
+  const brief = reviewed ? publicDraftFor([reply]) : publicDraftFor([reply, scene === selected.scene ? evidenceDraft : null]);
   return {
     ...selected,
+    ...(reviewed ? {modelDraft:reply, adviceVersion:k.version, publicDecision:"publicDecision" in response ? response.publicDecision : "skip"} : {}),
     ...(p.agentPublic && !negative && response.route==="豆包撰写" &&
         (reviewed || p.agentPublic.basis || selected.reference || /[？?]$/u.test(reply)) ? {
       agentAnswer:{text:reply,proof:p.agentPublic.proof,version:k.version,
@@ -126,10 +130,10 @@ export async function writeSceneReply(
         ? selected.policyVersion + " · 服务反馈"
         : selected.reference,
     missing:
-      negative && !selected.missing.length
+      reviewed && response.validated ? [] : negative && !selected.missing.length
         ? ["门店跟进反馈"]
         : selected.missing,
-    status: negative ? "需人工核实" : selected.status,
+    status: negative ? "需人工核实" : reviewed && response.validated ? "可直接答" : selected.status,
     intents: [...new Set([...selected.intents, ...response.choice.intents])],
     choice: response.choice,
     reply: brief,
@@ -168,7 +172,7 @@ export async function step(transport: typeof fetch = fetch) {
     patch = await run(row,transport);
   } catch (error) {
     patch = {
-      ...(row.payload.agentPublic?.policy==="answer-or-skip" ? {publicDecision:"skip",agentAnswer:null,
+      ...(!row.payload.blocked && row.payload.priority!=="P0" ? {publicDecision:"skip",agentAnswer:null,
         brief:"",reply:"",autoReplyHint:"智能体未完成判断，本条未发公屏。"}:{}),
       state: "failed",
       voiceRoute: "规则建议",
@@ -201,10 +205,7 @@ export async function step(transport: typeof fetch = fetch) {
   await db
     .query(
       `WITH live AS MATERIALIZED (SELECT * FROM sessions WHERE id=$4 FOR UPDATE),
- recorded AS (UPDATE events e SET payload=e.payload||$2::jsonb||
- CASE WHEN e.payload->'agentPublic'->>'policy'='answer-or-skip' AND
-   (s.auto_reply_mode<>'auto' OR coalesce((e.payload->'agentPublic'->>'revoked')::boolean,false))
- THEN '{"publicDecision":"skip","agentAnswer":null,"publicReplyParts":[],"publicPlanLocked":null}'::jsonb ELSE '{}'::jsonb END
+ recorded AS (UPDATE events e SET payload=e.payload||$2::jsonb
  FROM live s,spaces a
  WHERE e.seq=$1 AND e.payload->>'job'=$3 AND ${audienceEvent}
  AND s.id=e.session_id AND a.id=s.owner AND s.ended IS NULL AND NOT e.answered
@@ -212,8 +213,8 @@ export async function step(transport: typeof fetch = fetch) {
  RETURNING e.session_id,e.event_id,e.payload,e.received,s.mode,s.auto_reply_mode),
  sent AS (INSERT INTO desktop_replies(session_id,event_id,mode,body,evidence,minimum_mode,proof_key)
  SELECT session_id,event_id,'auto',payload->'publicReplyParts'->>0,(payload->'agentPublic'->>'evidence')::uuid,
- 'auto',payload->'agentPublic'->>'proof' FROM recorded
- WHERE mode='dyhub' AND auto_reply_mode='auto' AND received>clock_timestamp()-interval '45 seconds'
+ coalesce(payload->'agentPublic'->>'tier','auto'),payload->'agentPublic'->>'proof' FROM recorded
+ WHERE mode='dyhub' AND (auto_reply_mode='auto' OR (auto_reply_mode='smart' AND payload->'agentPublic'->>'tier'='smart')) AND received>clock_timestamp()-interval '45 seconds'
  AND payload->'agentPublic'->>'policy'='answer-or-skip' AND NOT coalesce((payload->'agentPublic'->>'revoked')::boolean,false)
  AND payload->>'publicDecision' IN ('general','grounded')
  AND payload->'agentAnswer'->>'proof'=payload->'agentPublic'->>'proof'
