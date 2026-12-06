@@ -691,6 +691,10 @@ async function mutate(
         const mode = requestedMode(b);
         check(mode, "请选择 off、smart 或 auto 自动回复模式");
         await c.query("UPDATE sessions SET auto_reply_mode=$2 WHERE id=$1", [s.id, mode]);
+        if(mode!=="auto" && s.auto_reply_mode==="auto") await c.query(
+          "UPDATE events SET payload=jsonb_set(payload,'{agentPublic,revoked}','true') WHERE session_id=$1 AND payload->'agentPublic'->>'policy'='answer-or-skip' AND payload->>'state' IN ('queued','running')",
+          [s.id],
+        );
         return;
       }
       const text = typeof b.text === "string" ? b.text.trim() : "";
@@ -1074,6 +1078,7 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       p.publicDraft = publicDraftFor(p.content ?? "", [p.agentAnswer?.text, p.voiceRoute==="豆包撰写" ? p.brief : null, p.agentPublic?.basis, meal?.text, p.brief, p.reply, p.evidenceDraft]);
       if ((!p.agentAnswer || p.publicPlanLocked) && typeof p.publicReplyPart === "number" && Array.isArray(p.publicReplyParts))
         p.publicDraft = p.publicReplyParts[p.publicReplyPart] ?? p.publicDraft;
+      if (p.publicDecision==="skip" && !row.delivery) p.publicDraft="";
       if (row.delivery_mode==="auto" && ["inflight","submitted","unknown"].includes(row.delivery) && row.delivery_body)
         p.publicDraft=row.delivery_body;
       if (

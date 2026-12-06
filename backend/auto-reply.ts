@@ -420,8 +420,7 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
       const facts: Fact[] = [];
       for (const part of parts) {
         const answer = await one(part);
-        if (!answer?.fact && canClarify && (answer?.ask || !answer))
-          return conversationalText(answer?.ask ?? "你提了几个问题，想先了解哪一项？");
+        if (!answer?.fact && canClarify && answer?.ask) return conversationalText(answer.ask);
         if (!answer?.fact) return manual(answer?.reason ??
           "还需确认" + reviewSubject(part) + "，请核对整条问题后回复。");
         if (!facts.some(f => f.proof === answer.fact.proof)) facts.push(answer.fact);
@@ -439,10 +438,6 @@ export async function automaticDecision(c: PoolClient, owner: string, question: 
   // A low-risk question with no exact knowledge match can still receive a
   // clarification. Explicit manual decisions (e.g. stale evidence) stay manual.
   if (canClarify && decision?.fact === null && decision.ask) return conversationalText(decision.ask);
-  if (!decision && canClarify &&
-      /[?？吗呢]|怎么|如何|什么|有啥|哪里|多少|哪种|能不能|有没有|请问|想看|想了解|想知道|介绍|推荐|讲讲|说说|帮我/u.test(question)) {
-    return conversationalText("这个细节我还没查到，能说下你想了解的具体商品或服务吗？");
-  }
   if (!decision?.fact) return decision ?? manual("还需确认" + reviewSubject(q) + "，资料未能唯一对应。");
   const fact = decision.fact;
   if (!safe(fact.text)) return manual("答复含受限内容，请主播核对。");

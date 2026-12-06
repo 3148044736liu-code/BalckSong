@@ -69,14 +69,10 @@ async function eventDecision(c: PoolClient, owner: string, p: any, mode: "auto" 
   const previous = p.viewer && Array.isArray(p.context?.turns) ? p.context.turns.at(-1) : undefined;
   const decision = await automaticDecision(c, owner, p.content, mode, Date.now(), typeof previous === "string" ? previous : undefined,
     {priority:p.priority, intent:p.intent, seed:p.context?.greetingSeed});
-  // A retrieved, low-risk source can ground an agent answer even when no fixed wording matched.
-  if (!decision.fact && mode==="auto" && (p.agentPublic || p.state==="queued") && p.priority==="P2" &&
-      !sensitive(p.content.normalize("NFKC")) && !decision.reason?.includes("已关闭") &&
-      (p.status==="可直接答" || (p.intent==="停车" && p.status==="需实时查询") ||
-       p.agentPublic?.proof===hash(["retrieval",p.content,p.version])) && p.reference && p.version) {
-    return {fact:{id:null,minimum:"auto" as const,conversational:true,
-      text:"这个细节我还没核实，方便说下你最想了解哪一点吗？",
-      proof:hash(["retrieval",p.content,p.version])}};
+  const plan=p.agentPublic;
+  if (mode==="auto" && plan?.policy==="answer-or-skip" && plan.open && p.agentAnswer &&
+      plan.proof===hash(["public-review",p.content,p.version])) {
+    return {fact:{id:null,minimum:"auto" as const,proof:plan.proof,text:p.agentAnswer.text}};
   }
   return decision;
 }
@@ -86,7 +82,21 @@ export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) 
       p.blocked || p.ignored || p.participantRole === "host" || p.participantRole === "assistant" ||
       p.group !== id || !canAutoReply(p.priority,p.content,mode)) return;
   const decision = await eventDecision(c, s.owner, p, mode);
-  if (!decision.fact || p.priority === "P0") {
+  if (mode==="auto" && p.state==="queued" && p.version && p.priority!=="P0" &&
+      !sensitive(p.content.normalize("NFKC"))) {
+    const verified=decision.fact && !decision.fact.conversational ? decision.fact : null;
+    const proof=verified?.proof ?? hash(["public-review",p.content,p.version]);
+    await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",[
+      s.id,id,{agentPublic:{policy:"answer-or-skip",open:!verified,proof,basis:verified?.text??null,
+        evidence:verified?.id??null}},
+    ]);
+    // The worker creates a delivery only after it has chosen and validated an answer.
+    return;
+  }
+  const noAnswer=mode==="auto" && decision.fact?.conversational && !isGreeting(p.content.normalize("NFKC").replace(/\s/gu,""));
+  if (!decision.fact || p.priority === "P0" || noAnswer) {
+    if(mode==="auto") await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",
+      [s.id,id,{publicDecision:"skip"}]);
     await manualHint(c, s.id, id, decision.reason ?? "需主播确认：" + (p.missing?.join("、") || "服务或订单情况"));
     return;
   }
@@ -95,11 +105,6 @@ export async function queueAutomatic(c: PoolClient, s: any, id: string, p: any) 
     "INSERT INTO desktop_replies(session_id,event_id,mode,body,evidence,minimum_mode,proof_key) VALUES($1,$2,'auto',$3,$4,$5,$6) ON CONFLICT DO NOTHING",
     [s.id, id, fact.parts?.[0] ?? fact.text, fact.id, fact.minimum, fact.proof],
   );
-  if (inserted.rowCount && mode==="auto" && p.state==="queued" && p.version) {
-    await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2",[
-      s.id,id,{agentPublic:{proof:fact.proof,basis:fact.conversational ? null : fact.text}},
-    ]);
-  }
   if (inserted.rowCount && fact.parts && fact.parts.length > 1) {
     await c.query("UPDATE events SET payload=payload||$3::jsonb WHERE session_id=$1 AND event_id=$2", [
       s.id, id, { publicReplyParts: fact.parts, publicReplyPart: 0 },
@@ -159,7 +164,9 @@ export async function claim(c: PoolClient, s: any) {
         typeof authored.text==="string" && authored.text.trim() && authored.text.length<=280 &&
         (!p.publicPlanLocked || p.publicPlanLocked==="agent")) {
       const current=await knowledge(c,s.owner);
-      useAgent=current.options.ai && current.version===authored.version;
+      const age=Date.now()-Date.parse(current.weather?.updated??"");
+      useAgent=current.options.ai && current.version===authored.version &&
+        (!authored.forecast || (age >= -300000 && age <= 10800000));
     }
     const authoredParts=useAgent ? publicParts(authored.text) : [];
     useAgent=useAgent && authoredParts.length>0 && authoredParts.every(fitsPublicReply);

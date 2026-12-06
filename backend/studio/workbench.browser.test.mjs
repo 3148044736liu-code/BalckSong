@@ -49,7 +49,7 @@ async function handsFree({desk,context,chrome,base,chat}) {
     ["你家有啥好吃的",/1号.*文昌椰奶鸡.*几位/],
     ["三号套餐呢",/3号.*海南椰子鸡.*文昌鸡/],
     ["文昌鸡大吗",/3号套餐.*文昌鸡1只.*重量还没核实/],
-    ["这个细节怎么理解",/细节.*具体商品或服务/],
+
   ];
   for (const [i,[question,expect]] of more.entries()) {
     const before=await chrome.evaluate(()=>window.sent.length);
@@ -60,15 +60,20 @@ async function handsFree({desk,context,chrome,base,chat}) {
     assert.ok([...text].length<=50);
     questions.push(question);
   }
-  for(let i=0;i<30;i++){
+  const quiet=["你猜我口袋里有几枚硬币","这个细节怎么理解","海浪卷起来是什么形状","猜猜我桌上的纸折了几次"];
+  const beforeQuiet=await chrome.evaluate(()=>window.sent.length);
+  if(agent) for(const [i,q] of quiet.entries()) chat("quiet-"+i,q);
+  for(let i=0;i<90;i++){
     const res=await context.request.post(base+"api/workspace",{
       headers:{"X-Tide":"1",Origin:new URL(base).origin}, data:{action:"read",request:randomUUID()},
     });
     assert.ok(res.ok());
     const data=await res.json();
-    if (questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
+    const withheld=!agent || quiet.every(q=>data.events?.some(e=>e.payload?.content===q && e.payload.publicDecision==="skip" && !e.delivery && !e.payload.publicDraft));
+    if (withheld && questions.every(q=>data.events?.some(e=>e.payload?.content===q &&
       e.delivery_mode==="auto" && e.delivery==="submitted" && (!agent || (e.payload?.publicPlanLocked==="agent" && e.payload?.publicDraft===agentExamples.find(([ask])=>ask===q)?.[1]))))){
-      console.log("PASS hands-free:",questions.length,"viewer questions, workbench closed, browser submitted and acknowledged each",agent?"authored replies and matching assistant cards":party?"party menus":local?"local guide and weather":"menus and conversation");
+      if(agent) assert.equal(await chrome.evaluate(()=>window.sent.length),beforeQuiet);
+      console.log("PASS hands-free:",questions.length,"viewer questions, workbench closed, browser submitted and acknowledged each",agent?"general and grounded answers; four abstentions without delivery":party?"party menus":local?"local guide and weather":"menus and conversation");
       return;
     }
     await new Promise(r=>setTimeout(r,300));
@@ -76,6 +81,8 @@ async function handsFree({desk,context,chrome,base,chat}) {
   assert.fail("missing automatic submission receipts");
 }
 const agentExamples=[
+  ["为什么海水是咸的","河流把岩石里的盐分带进海里，海水蒸发后盐分留了下来。","咨询"],
+  ["彩虹为什么是弯的","不同方向的水滴把特定角度的光送到眼睛里，我们看到的就是一段圆弧。","咨询"],
   ["四个人推荐什么套餐","4位想吃椰香可以选2号，想吃酸辣可以选4号。","套餐"],
   ["好停车吗","高德搜荣山寮村第4停车场就行，空位还得看现场。","停车"],
   ["能看到晚霞吗","预计17:59日落，云量96%，晚霞不一定能看到。","日出日落"],
@@ -116,12 +123,18 @@ if(process.argv[2]==="fixture") {
       assert.match(request.messages[0].content,/45字/);
       assert.equal(packet.输出位置,"直播公屏");
       const hit=agentExamples.find(([q])=>q===packet.当前弹幕);
-      assert.ok(hit);
+      if(!hit){
+        if(packet.当前弹幕==="猜猜我桌上的纸折了几次") return new Response("",{status:503});
+        const filler=packet.当前弹幕==="这个细节怎么理解";
+        return Response.json({choices:[{finish_reason:"stop",message:{content:packet.当前弹幕==="海浪卷起来是什么形状"?"{":JSON.stringify({
+          decision:filler?"general":"skip",scene:"一般咨询",intents:["咨询"],reply:filler?"这个细节我还没查到。":"",sources:[]
+        })}}]});
+      }
       if(hit[0].includes("套餐")){assert.match(packet.核定事实,/2号.*4号/);assert.doesNotMatch(packet.核定事实,/188元/);}
       if(hit[0].includes("停车"))assert.match(packet.核定事实,/第4停车场/);
       if(hit[0].includes("晚霞"))assert.match(packet.核定事实,/17:59/);
       return Response.json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({
-        scene:hit[2]==="套餐"?"意向客户":"天气环境",intents:[hit[2]],reply:hit[1],sources:[]
+        decision:hit[2]==="咨询"?"general":"grounded",scene:hit[2]==="咨询"?"一般咨询":hit[2]==="套餐"?"意向客户":"天气环境",intents:[hit[2]],reply:hit[1],sources:[]
       })}}],usage:{prompt_tokens:1,completion_tokens:1}});
     };
     let busy=false;

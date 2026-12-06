@@ -267,9 +267,6 @@ test("three reply modes on an isolated PostgreSQL", {
         ["主播你好",{priority:"P3",intent:"问候"},/你好|欢迎|嗨/],
         ["你家有啥好吃的",{intent:"口味"},/菜单里有.+几位/],
         ["文昌鸡大吗",{viewer:"one",context:{turns:["二十一号套餐呢"]}},/21号套餐.*文昌鸡1只.*重量还没核实/],
-        ["这个细节怎么理解",{intent:"咨询"},/细节.*具体商品或服务/],
-        ["21号套餐怎么选配菜",{intent:"套餐"},/菜品、人数/],
-        ["推荐一个",{intent:"咨询"},/具体商品或服务/],
       ] as const) {
         const id=await enqueue(message,extra);
         const dispatch=await next();
@@ -372,18 +369,17 @@ test("three reply modes on an isolated PostgreSQL", {
       await reset();await pool.query("UPDATE knowledge SET deleted=true WHERE id=ANY($1::uuid[])",[ids]);
     }
   });
-  await t.test("an unavailable worker releases the grounded answer once, with no editor click",async()=>{
+  await t.test("a missing, failed or late worker cannot release a placeholder to the room",async()=>{
     await set("auto");
-    const id=await enqueue("门店地址",{state:"queued",version:"fixture-v1"});
-    try{
-      assert.equal(await next(),null);
-      await pool.query("UPDATE desktop_replies SET created=now()-interval '12 seconds' WHERE event_id=$1 AND session_id=$2",[id,session]);
-      const sent=await next();
-      assert.equal(sent.event_id,id);assert.match(sent.body,/测试村12号/);
+    for (const question of ["门店地址","为什么海水是咸的","推荐一个"]) {
+      const id=await enqueue(question,{state:"queued",version:"fixture-v1"});
       const {rows:[event]}=await pool.query("SELECT payload FROM events WHERE session_id=$1 AND event_id=$2",[session,id]);
-      assert.equal(event.payload.publicPlanLocked,"basis");
+      assert.equal(event.payload.agentPublic.policy,"answer-or-skip");
+      assert.equal(await job(id),undefined);
+      await pool.query("UPDATE events SET payload=payload||$2::jsonb WHERE event_id=$1",[id,{state:"failed"}]);
       assert.equal(await next(),null);
-    }finally{await reset();}
+      assert.equal(await job(id),undefined);
+    }
   });
   await t.test("family of five auto dispatch uses the valid serving range, smart requests confirmation", async () => {
     const question="荣山寮有什么好吃的 一家五口人过去吃饭 点什么套餐";

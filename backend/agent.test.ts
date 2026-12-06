@@ -385,3 +385,20 @@ test("weather-only speech rejects invented low UV and unrelated sales", () => {
   assert.equal(check("去店里看看咱们的海鲜套餐。"), false);
   assert.equal(check("不用防晒，放心来玩。"), false);
 });
+
+test("public decisions accept useful general knowledge with new numbers and reject unsafe or unanswered drafts",()=>{
+  const q="一天分成多少个小时？";
+  const packet={...sceneInput(q,analyze(q,rows,options,{}),{},rows,options),公屏决策:true,通识可用:true,核定事实:""};
+  const output=(decision:string,reply:string,change={})=>readScene(JSON.stringify({
+    decision,scene:"一般咨询",intents:["咨询"],reply,sources:[],
+  }),{...packet,...change},["咨询"]);
+  assert.equal(output("general","一天通常分成24个小时。").publicDecision,"general");
+  for(const [decision,reply,change] of [
+    ["skip","不发这一段",{}],["invalid","猜一下",{}],["general","这个细节我还没查到。",{}],
+    ["general","现在有15个空位。",{}],["general","挺多的。",{当前弹幕:"现在还有多少空位？"}],
+    ["general","一天24小时。",{通识可用:false}],["grounded","本店允许带宠物。",{}],
+  ] as const){
+    assert.equal(output(decision,reply,change).publicDecision,"skip");
+    assert.equal(output(decision,reply,change).reply,"");
+  }
+});

@@ -65,6 +65,7 @@ export type Entry = {
     purchase?: string;
     brief?: string;
     publicDraft?: string;
+    publicDecision?: "general" | "grounded" | "skip";
     publicReplyPart?: number;
     publicReplyParts?: string[];
     followup?: string;

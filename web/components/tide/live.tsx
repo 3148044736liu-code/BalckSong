@@ -349,7 +349,8 @@ export function Live({
   const replyId = selected === null ? null : w?.messages[selected]?.event_id ?? selected;
   const spoken = question ? (short && record?.brief ? record.brief : question[4]) : "";
   const brief = w ? record?.publicDraft ?? record?.brief : selected !== null ? feed.briefs[selected] : undefined;
-  const displayReply = tab === "assist" ? brief || spoken : spoken;
+  const skipped = tab === "assist" && record?.publicDecision === "skip";
+  const displayReply = skipped ? "" : tab === "assist" ? brief || spoken : spoken;
   useEffect(() => setCopied(""), [replyId, displayReply, tab]);
   const lastRead = useRef<{ id: string; question: string; reply: string } | null>(null);
   useEffect(() => {
@@ -642,7 +643,7 @@ export function Live({
                 <div className="assist-answer">
                   <h3>{tab === "voice" ? <RiChatVoiceLine /> : <RiMessage3Line />}
                     {tab === "voice" ? "主播口播建议" : "助手回复建议"}</h3>
-                  <ReplyReader key={replyId} text={displayReply || "正在等待回复建议"} />
+                  <ReplyReader key={replyId} text={skipped ? "助手已跳过，本条未发公屏。" : displayReply || "正在等待回复建议"} />
                   <div className="assist-actions">
                     <Button leadingIcon={RiFileCopyLine} variant="secondary" size="small" disabled={!displayReply}
                       onClick={async () => {
