@@ -11,6 +11,8 @@ let desktop:
   | undefined;
 let deviceSeen = 0;
 import { addressViewer, servicePolicy, policyVersion } from "./voice-policy.ts";
+import { questionRequest } from "./library-qa.ts";
+import { sourceSnapshot } from "./library-qa-sources.ts";
 import { DraftError, destination, draftRequest, materializeDraft } from "./library-drafts.ts";
 import { dialogue, needs } from "./dialogue.ts";
 import {
@@ -525,7 +527,9 @@ async function mutate(
     let forecast;
     if (source) {
       const archive = await c.query(
-        "SELECT 1 FROM sessions WHERE id=$1 AND owner=$2 AND ended IS NOT NULL",
+        `SELECT 1 FROM sessions s WHERE s.id=$1 AND s.owner=$2 AND
+          (EXISTS (SELECT 1 FROM review_archives a WHERE a.session_id=s.id)
+           OR EXISTS (SELECT 1 FROM next_plans p WHERE p.owner=s.owner AND p.source=s.id))`,
         [source, owner],
       );
       check(archive.rowCount, "参考场次不可用");
@@ -944,7 +948,9 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       `SELECT s.id,room,title,mode,stage,step,started,ended,auto_replies,s.auto_reply_mode AS "autoReplyMode",
  ((SELECT count(*) FROM events WHERE session_id=s.id AND kind='chat') -
   (SELECT count(*) FROM tide_legacy_staff(s.id)))::int AS chats
- FROM sessions s WHERE owner=$1 ORDER BY started DESC LIMIT 100`,
+ FROM sessions s WHERE owner=$1
+   AND (s.ended IS NULL OR EXISTS (SELECT 1 FROM review_archives a WHERE a.session_id=s.id))
+ ORDER BY started DESC LIMIT 100`,
       [owner],
     )
   ).rows;
@@ -1118,7 +1124,8 @@ async function snapshot(c: PoolClient, owner: string, b: Body) {
       (
         await c.query(
           `SELECT p.draft || jsonb_build_object('revision',p.revision,'source',CASE WHEN p.source IS NULL THEN p.draft->'source' ELSE jsonb_build_object(
-    'id',s.id,'room',s.room,'mode',s.mode,'title',s.title,'started',s.started) END) AS plan
+    'id',s.id,'room',s.room,'mode',s.mode,'title',s.title,'started',s.started,
+    'reviewable',EXISTS (SELECT 1 FROM review_archives a WHERE a.session_id=s.id)) END) AS plan
     FROM next_plans p LEFT JOIN sessions s ON p.source=s.id AND s.owner=p.owner WHERE p.owner=$1`,
           [owner],
         )
@@ -1239,6 +1246,12 @@ export async function workspace(
         const connection=publicConnection(owner,configured,active?.mode==="dyhub");
         return {data:{connection,configured,activeSession:active?.id??null,senderReady:connection.sender}};
       }
+      if (["libraryAsk", "libraryAnswer", "libraryAskCancel"].includes(String(b.action))) {
+        check(b.workspace === owner, "请在当前工作区使用知识库问答。");
+        check(destination(b.scope) || b.scope === "all", "请选择查询范围。");
+        const snapshot = sourceSnapshot(await catalog(c, owner), b.scope);
+        return { data: await questionRequest(owner, b, snapshot) };
+      }
       if (["libraryDraft","libraryStatus","libraryCancel"].includes(String(b.action))) {
         check(b.workspace === owner, "请在当前工作区使用豆包整理。");
         const draft = await draftRequest(owner, b);
@@ -1247,10 +1260,10 @@ export async function workspace(
       if (b.action === "report") {
         const id = uuid(b.session);
         const archive = await c.query(
-          "SELECT 1 FROM sessions WHERE owner=$1 AND id=$2 AND ended IS NOT NULL",
+          "SELECT 1 FROM review_archives a JOIN sessions s ON s.id=a.session_id WHERE s.owner=$1 AND s.id=$2",
           [owner, id],
         );
-        check(archive.rowCount, "只能复盘自己已结束的场次");
+        check(archive.rowCount, "只能复盘本工作区录满 5 分钟并已结束的场次");
         return { data: await buildReport(c, id) };
       }
       if (b.action === "file") {
@@ -1283,6 +1296,14 @@ export async function workspace(
       }
       const summary = ["open", "read"].includes(String(b.action)) ? undefined : await mutate(c, owner, b, replay);
       const data = await snapshot(c, owner, b);
+      if ((b.action === "end" || b.action === "switchRoom") && b.session) {
+        const result = await c.query(
+          `SELECT EXISTS (SELECT 1 FROM review_archives a WHERE a.session_id=s.id) AS archived
+           FROM sessions s WHERE s.id=$1 AND s.owner=$2 AND s.ended IS NOT NULL`,
+          [uuid(b.session), owner],
+        );
+        if (result.rows[0]) return { data: { ...data, endedReview: result.rows[0] } };
+      }
       return { data: b.action === "librarySave" ? { ...data, libraryResult:summary } : data };
     });
     if ((!key && process.env.TIDE_SINGLE_STORE!=="1") || b.action === "joinWorkspace" || b.action==="desktopLogin")
@@ -1302,7 +1323,7 @@ export async function workspace(
         .end(result.file.media);
     } else
       res
-        .writeHead(b.action === "libraryDraft" ? 202 : 200, { "Content-Type": "application/json" })
+        .writeHead(["libraryDraft", "libraryAsk"].includes(String(b.action)) ? 202 : 200, { "Content-Type": "application/json" })
         .end(JSON.stringify(result.data));
   } catch (e) {
     const userError = e instanceof Invalid || e instanceof DraftError || e instanceof SyntaxError;
@@ -1324,7 +1345,7 @@ export async function workspace(
 export async function databaseReady() {
   try {
     await db.query(
-      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_reply_mode,desktop_replies.minimum_mode,desktop_replies.proof_key,desktop_replies.failure_reason,desktop_replies.echo_started_at,desktop_replies.echo_check_at,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings LIMIT 0",
+      "SELECT spaces.ai_enabled,knowledge.spec,sessions.auto_reply_mode,desktop_replies.minimum_mode,desktop_replies.proof_key,desktop_replies.failure_reason,desktop_replies.echo_started_at,desktop_replies.echo_check_at,workspace_devices.digest,participant_settings.revision FROM sessions,next_plans,spaces,knowledge,desktop_replies,workspace_devices,participant_settings,review_archives LIMIT 0",
     );
     return true;
   } catch {

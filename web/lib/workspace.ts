@@ -89,7 +89,7 @@ export type Entry = {
 export type NextPlan = {
   reportId?: string;
   source:
-    | Pick<Session, "id" | "title" | "mode" | "room" | "started">
+    | (Pick<Session, "id" | "title" | "mode" | "room" | "started"> & { reviewable?: boolean })
     | {
         id: null;
         title: string;
@@ -127,6 +127,7 @@ type Snapshot = {
   simulationItems?: Item[];
   pendingItems?: Item[];
   sessions: Session[];
+  endedReview?: { archived: boolean };
   events: Entry[];
   view: string | null;
   activeSession?: string|null;
@@ -176,6 +177,7 @@ export function useWorkspace() {
     view: null,
   });
   const [actionError, setActionError] = useState("");
+  const [archiveNotice, setArchiveNotice] = useState("");
   const [refreshError, setRefreshError] = useState("");
   function fail(message: string) {
     setActionError(message);
@@ -223,6 +225,9 @@ export function useWorkspace() {
       } else {
         const snapshot:Snapshot=await r.json();
         set(snapshot);
+        if (snapshot.endedReview) {
+          setArchiveNotice(snapshot.endedReview.archived ? "本场已归档，可在播后复盘中查看。" : "本场录入不足 5 分钟，已按试播结束。");
+        } else if (action === "start") setArchiveNotice("");
         if (snapshot.libraryResult) onLibrary?.(snapshot.libraryResult);
         if(loginError && snapshot.access==="locked") fail(loginError);
         setProbe(undefined);
@@ -290,6 +295,8 @@ export function useWorkspace() {
     session,
     events: data.events,
     messages,
+    archiveNotice,
+    setArchiveNotice,
     metrics,
     probe,
     busy,

@@ -116,35 +116,6 @@ export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children 
     [events, messages],
   );
   const list = useRef<HTMLOListElement>(null);
-  const following = useRef(true);
-  const seen = useRef<Set<string> | null>(null);
-  useLayoutEffect(() => {
-    if (!timeline) return;
-    // The feed is keyed by session. Its first snapshot is history.
-    if (!seen.current) {
-      seen.current = new Set(timeline.map(row => row.id));
-      return;
-    }
-    const arrivals = new Set<string>();
-    for (const { id } of timeline) {
-      if (!seen.current.has(id)) {
-        seen.current.add(id);
-        arrivals.add(id);
-      }
-    }
-    // Record hidden arrivals too, so changing filters or panes never replays them.
-    if (!arrivals.size || !list.current?.getClientRects().length ||
-        !window.matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
-    for (const item of list.current.children) {
-      if (!(item instanceof HTMLElement) || !arrivals.has(item.dataset.eventId ?? "")) continue;
-      const offset = item.dataset.participantRole === "viewer" ? -14 : 14;
-      item.animate([
-        { transform: `translateX(${offset}px)`, opacity: 0.45 },
-        { transform: "translateX(0)", opacity: 1 },
-      ], { duration: 180, easing: "ease-out" });
-    }
-  }, [timeline]);
-
   let rows: ChatRow[];
   if (timeline && !byPriority) {
     const visible = new Set(indices);
@@ -152,26 +123,18 @@ export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children 
   } else {
     rows = indices.map(index => ({ id: messages?.[index].event_id ?? String(index), role: "viewer", index }));
   }
+  if (!byPriority) rows = rows.slice().reverse();
+  // Freeze admission to this view, while allowing read receipts and edits to update.
+  const [admitted, setAdmitted] = useState(() => new Set(rows.map(row => row.id)));
+  const newCount = rows.reduce((sum, row) => sum + Number(!admitted.has(row.id)), 0);
   useLayoutEffect(() => {
-    const el = list.current;
-    if (showAll && following.current && el?.clientHeight) el.scrollTop = el.scrollHeight;
-  }, [rows, showAll]);
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!el || !showAll) return;
-    const observer = new ResizeObserver(() => {
-      if (following.current && el.clientHeight) el.scrollTop = el.scrollHeight;
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [showAll]);
+    if (!admitted.size && newCount) setAdmitted(new Set(rows.map(row => row.id)));
+  }, [admitted.size, newCount, rows]);
+  const visibleRows = rows.filter(row => admitted.has(row.id));
   return (
-    <ol ref={list} className={`messages ${styles.feed}`} aria-label="公屏消息"
-      onScroll={e => {
-        const el = e.currentTarget;
-        if (showAll && el.clientHeight) following.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 8;
-      }}>
-      {rows.map(row => row.role === "viewer" ? (
+    <>
+    <ol ref={list} className={`messages ${styles.feed}`} aria-label="公屏消息">
+      {visibleRows.map(row => row.role === "viewer" ? (
         <li key={row.id} data-event-id={row.id} data-participant-role="viewer" className={styles.viewer}>
           {children(row.index)}
         </li>
@@ -186,7 +149,14 @@ export function LiveChatFeed({ w, showAll, byPriority, indices, empty, children 
           <p>{row.event.payload.content}</p>
         </li>
       ))}
-      {!rows.length && <li>{empty}</li>}
+      {!visibleRows.length && <li className="chat-empty">{newCount ? "有新弹幕可查看" : empty}</li>}
     </ol>
+    <div className="chat-feed-foot">
+      {newCount > 0 ? <button type="button" onClick={() => {
+        setAdmitted(new Set(rows.map(row => row.id)));
+        list.current?.scrollTo({ top: 0 });
+      }}>查看 {newCount} 条新弹幕 ↑</button> : <span>已显示 {visibleRows.length} 条消息</span>}
+    </div>
+    </>
   );
 }

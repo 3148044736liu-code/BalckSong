@@ -1,7 +1,7 @@
-import { captureName } from "@/lib/capture-client";
+import { createPortal } from "react-dom";
 import { LargeReply, ReplyReader } from "./reply-reader";
 import { ClosingCue } from "./closing-cue";
-import { LivePrompter } from "./live-prompter";
+import { LiveTopics } from "./live-prompter";
 import { AnswerDot, ChatAvatar, LiveChatFeed, chatClock } from "./live-chat-feed";
 import chatStyles from "./live-chat-feed.module.css";
 import { LiveWeather } from "./live-weather";
@@ -11,6 +11,8 @@ import { ScreenReader } from "./screen-reader";
 import { time, type Workspace } from "@/lib/workspace";
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
+  RiChatVoiceLine, RiLightbulbFlashLine, RiFileCopyLine, RiUserLine, RiEqualizerLine,
+  RiRobot2Line,
   RiZoomInLine,
   RiZoomOutLine,
   RiPulseLine,
@@ -20,20 +22,32 @@ import {
   RiArrowRightLine,
   RiArrowGoBackLine,
 } from "@remixicon/react";
-import perchRest from "../../public/brand/yuduoduo-perch-rest.png";
-import perchAlert from "../../public/brand/yuduoduo-perch-alert.png";
 import { Button } from "@/components/base/buttons/button";
 import {
   SegmentedControl,
   SegmentedControlItem,
 } from "@/components/base/segmented-control/segmented-control";
 import type { Feed } from "@/lib/use-danmaku";
-import { questions as sample, stages } from "@/lib/demo";
+import { previewSelection } from "@/lib/use-danmaku";
+import { stages } from "@/lib/demo";
 import { AudienceChart } from "./audience-chart";
 
 
 import { DesktopReply, AutoReply } from "./desktop-controls";
 type Pane = "chat" | "reply" | "traffic" | "weather";
+function SessionDuration({ started, ended }: { started: string; ended: string | null }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (ended) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [ended]);
+  const elapsed = Math.max(0, Math.floor(((ended ? Date.parse(ended) : now) - Date.parse(started)) / 1000));
+  if (!Number.isFinite(elapsed)) return null;
+  return <time className="session-clock" aria-label="本场时长">{[
+    Math.floor(elapsed / 3600), Math.floor(elapsed / 60) % 60, elapsed % 60,
+  ].map(n => String(n).padStart(2, "0")).join(":")}</time>;
+}
 const paneLabels = { chat: "弹幕", reply: "回复", traffic: "流量", weather: "天气" } as const;
 
 function PanePicker({ value, onChange }: { value: Pane; onChange: (pane: Pane) => void }) {
@@ -47,7 +61,7 @@ function TrafficCard({ points, answered, pending, children }: {
   points: Feed["points"]; answered: number; pending: number; children?: ReactNode;
 }) {
   return <section className="panel live-traffic" aria-label="本场流量">
-    <h2><RiPulseLine />实时流量</h2>
+    <h2><RiPulseLine />直播实时数据</h2>
     <div className="metrics">
       <div>最近在线<strong>{points.at(-1)?.online ?? "—"}</strong></div>
       <div>已回答<strong>{answered}</strong></div>
@@ -63,7 +77,7 @@ function ChatFilter({ value, onChange, pending, priority }: {
 }) {
   const labels = priority === undefined ? ["全部", "待回答", "已回答"] : ["全部", "优先", "待回答", "已回答"];
   return (
-    <SegmentedControl aria-label="筛选弹幕" selectedKeys={[value]}
+    <SegmentedControl aria-label="筛选弹幕" className="chat-state-filter" variant="plain" selectedKeys={[value]}
       onSelectionChange={keys => onChange(String(Array.from(keys)[0]))}>
       {labels.map(label => (
         <SegmentedControlItem key={label} id={label}>
@@ -74,7 +88,17 @@ function ChatFilter({ value, onChange, pending, priority }: {
   );
 }
 
-function ReplyPanel({ alert, children, controls, openAssistant }: { openAssistant: () => void; alert: boolean; children: ReactNode; controls?: ReactNode }) {
+const replyTabs = [
+  { id: "assist", label: "AI 助播", Icon: RiSparkling2Fill },
+  { id: "voice", label: "口播建议", Icon: RiChatVoiceLine },
+  { id: "topics", label: "冷场话题", Icon: RiLightbulbFlashLine },
+] as const;
+type ReplyTab = (typeof replyTabs)[number]["id"];
+
+function ReplyPanel({ alert, children, controls, openAssistant, tab, switchTab }: {
+  openAssistant: () => void; alert: boolean; children: ReactNode; controls?: ReactNode;
+  tab: ReplyTab; switchTab: (value: ReplyTab) => void;
+}) {
   const [large, zoom] = useState(false);
   const zoomLabel = large ? "恢复标准字号" : "放大回复字号";
   return (
@@ -85,17 +109,16 @@ function ReplyPanel({ alert, children, controls, openAssistant }: { openAssistan
         </span>
         <button type="button" className="perch-open" onClick={openAssistant}
           aria-label="打开鱼多多助手" title="打开鱼多多助手" aria-haspopup="dialog">
-          <span className="perch-pose" aria-hidden="true">
-            <img className="perch-rest" src={perchRest.src} alt="" width={340} height={285} />
-            <img className="perch-alert" src={perchAlert.src} alt="" width={340} height={285} />
-          </span>
+          <RiRobot2Line size={18} aria-hidden="true" />
         </button>
       </div>
       <div className="between">
-        <h2>
-          <RiSparkling2Fill />
-          AI 回复建议
-        </h2>
+        <div className="assist-tabs" role="group" aria-label="AI 助播视图">
+          {replyTabs.map(({ id, label, Icon }) =>
+            <button type="button" key={id} aria-pressed={tab === id} onClick={() => switchTab(id)}>
+              <Icon size={17} aria-hidden />{label}
+            </button>)}
+        </div>
         <Button variant="ghost" size="small" iconOnly
           className="reply-zoom"
           leadingIcon={large ? RiZoomOutLine : RiZoomInLine}
@@ -116,6 +139,7 @@ export function LiveStandby({ statusRow, openAssistant }: {
   statusRow: ReactNode;
 }) {
   const [pane, setPane] = useState<Pane>("reply");
+  const [tab, setTab] = useState<ReplyTab>("assist");
   const [filter, setFilter] = useState("全部");
   return (
     <>
@@ -124,16 +148,19 @@ export function LiveStandby({ statusRow, openAssistant }: {
       <div className="live-grid live-standby" data-pane={pane}>
         <section className="panel chat">
           <div className="between"><h2><RiMessage3Line />实时弹幕</h2></div>
+          <div className="audience-filters"><label><RiUserLine size={15} />
+            <select aria-label="观众昵称" disabled><option>全部观众</option></select></label>
+            <label><RiEqualizerLine size={15} /><select aria-label="问题分类" disabled><option>全部分类</option></select></label></div>
           <ChatFilter value={filter} onChange={setFilter} pending={0} priority={0} />
           <div className="messages"><p className="standby-chat-empty">
             {filter === "全部" ? "接入本场直播后，这里会显示观众弹幕。" : "暂无此类弹幕。"}
           </p></div>
         </section>
         <div className="focus-stack">
-          <ReplyPanel openAssistant={openAssistant} alert={false}>
+          <ReplyPanel tab={tab} switchTab={setTab} openAssistant={openAssistant} alert={false}>
             <div className="standby-reply">
-              <blockquote className="reply-copy">等待第一条观众提问</blockquote>
-              <p>收到咨询后，鱼多多会在这里给出回复建议。</p>
+              <blockquote className="reply-copy">{tab === "topics" ? "等待本场话题" : tab === "voice" ? "等待口播建议" : "等待第一条观众提问"}</blockquote>
+              <p>{tab === "topics" ? "开播后可在这里翻看本场冷场话题。" : "点选左侧观众弹幕，即可查看对应建议。"}</p>
             </div>
           </ReplyPanel>
         </div>
@@ -147,6 +174,7 @@ export function LiveStandby({ statusRow, openAssistant }: {
 }
 
 type LiveProps = {
+  headerSlot?: HTMLElement | null;
   openAssistant: () => void;
   statusRow?: ReactNode;
   w?: Workspace;
@@ -166,14 +194,15 @@ export function Live({
   title,
   review,
   active,
+  headerSlot,
   selected: selectedIndex,
   choose: selectIndex,
   stage: sampleStage,
   w,
   finish,
 }: LiveProps) {
-  const { last } = feed;
   const [pane, setPane] = useState<Pane>("reply");
+  const [tab, setTab] = useState<ReplyTab>("assist");
   const session = w?.session;
   const [demoSeed, setDemoSeed] = useState("demo:" + title);
   const [, refresh] = useState(0);
@@ -203,7 +232,16 @@ export function Live({
       }))
     : feed.points;
   const [pinned, pin] = useState<{ session?: string; id: string } | null>(null);
-  const [manualPick,setManualPick]=useState(0);
+  const [viewer, setViewer] = useState("");
+  const [copied, setCopied] = useState("");
+  const diagnostics = useRef<HTMLDialogElement>(null);
+  const replySettings = useRef<HTMLDialogElement>(null);
+  const nick = (i: number) => questions[i][0]?.trim() || "";
+  const viewers = new Map<string, number>();
+  questions.forEach((_, i) => {
+    const name = nick(i);
+    if (name) viewers.set(name, (viewers.get(name) ?? 0) + 1);
+  });
   const [short, setShort] = useState(false);
   const pinnedIndex = w && pinned && pinned.session === session?.id
     ? w.messages.findIndex(message => message.event_id === pinned.id)
@@ -219,6 +257,10 @@ export function Live({
     pin(message ? { session: session?.id, id: message.event_id } : null);
     selectIndex(index);
   }
+  useEffect(() => {
+    const initial = selectedIndex === null ? undefined : w?.messages[selectedIndex];
+    if (!pinned && initial) pin({ session: session?.id, id: initial.event_id });
+  }, [pinned, selectedIndex, w?.messages, session?.id]);
   const record = selected !== null ? w?.messages[selected]?.payload : undefined;
   const [filter, filterBy] = useState("全部");
   const [category, setCategory] = useState("");
@@ -234,14 +276,14 @@ export function Live({
     const primary = [w?.messages[i].payload.scene, questions[i][2]];
     return categoryTags[i].length > 0 && !primary.includes("互动") && !primary.includes("问候");
   }
-  const [demoAnswered, mark] = useState<number[]>([]);
+  const [demoMarks, setDemoMarks] = useState<Record<number, boolean>>({});
   const answered = w
     ? w.messages.flatMap((m, i) => (m.answered ? [i] : []))
-    : demoAnswered;
+    : questions.flatMap((_, i) => (demoMarks[i] ?? feed.answered.includes(i)) ? [i] : []);
   const answeredQuestions = answered.filter(isQuestion);
-  const alertPerch = !!w?.messages.some(message =>
+  const alertPerch = w ? w.messages.some(message =>
     message.payload.scene === "负面反馈" && !message.answered && !message.payload.ignored
-  );
+  ) : questions.some((row, i) => row[2] === "负面反馈" && !answered.includes(i));
   const seen = new Set<string>();
   function first(i: number) {
     const group = w?.messages[i].payload.group;
@@ -263,7 +305,7 @@ export function Live({
     .filter(
       (i) =>
         ["P0", "P1"].includes(w?.messages[i].payload.priority ?? "") ||
-        ["购买意向", "售后", "预约"].includes(questions[i][2]),
+        ["购买意向", "售后", "预约", "负面反馈"].includes(questions[i][2]),
     )
     .sort((a, b) =>
       (w?.messages[a].payload.priority ?? "").localeCompare(
@@ -271,10 +313,14 @@ export function Live({
       ),
     );
   const all = questions.map((_, i) => i);
-  function visible(group: string, selectedCategory = category) {
-    const indices = group === "全部" ? all : group === "优先" ? priority :
-      group === "待回答" ? pending : answeredQuestions;
-    return indices.filter(i => !selectedCategory || categoryTags[i].includes(selectedCategory));
+  function visible(group: string, selectedCategory = category, name = viewer) {
+    // Queue grouping spans viewers. Within a nickname show every matching turn.
+    const indices = name && (group === "优先" || group === "待回答")
+      ? all.filter(i => isQuestion(i) && !answered.includes(i) && !w?.messages[i].payload.ignored &&
+          (group !== "优先" || ["P0", "P1"].includes(w?.messages[i].payload.priority ?? "") ||
+            ["购买意向", "售后", "预约", "负面反馈"].includes(questions[i][2])))
+      : group === "全部" ? all : group === "优先" ? priority : group === "待回答" ? pending : answeredQuestions;
+    return indices.filter(i => (!name || nick(i) === name) && (!selectedCategory || categoryTags[i].includes(selectedCategory)));
   }
   const ids = visible(filter);
   // The standalone replay carries a Shanghai clock string, but no workspace event or seq.
@@ -284,35 +330,39 @@ export function Live({
       feed.stop();
       return;
     }
-    mark(answered.filter((i) => i < sample.length));
+    setDemoMarks({});
     filterBy("全部");
     setCategory("");
-    choose(0);
+    choose(previewSelection);
+    setViewer("");
     setDemoSeed(crypto.randomUUID());
     feed.start();
   }
-  function switchGroup(group: string, selectedCategory = category) {
+  function switchGroup(group: string, selectedCategory = category, name = viewer) {
+    setViewer(name);
     filterBy(group);
     setCategory(selectedCategory);
-    const options = visible(group, selectedCategory);
-    if (selected === null || !options.includes(selected)) choose(options[0] ?? null);
+    const options = visible(group, selectedCategory, name);
+    if (selected === null || !options.includes(selected)) choose((w ? options.at(-1) : options[0]) ?? null);
   }
   const question = selected === null ? null : questions[selected];
   const replyDialog = useRef<HTMLDialogElement>(null);
   const replyId = selected === null ? null : w?.messages[selected]?.event_id ?? selected;
   const spoken = question ? (short && record?.brief ? record.brief : question[4]) : "";
+  const brief = w ? record?.brief : selected !== null ? feed.briefs[selected] : undefined;
+  const displayReply = tab === "assist" ? brief || spoken : spoken;
+  useEffect(() => setCopied(""), [replyId, displayReply, tab]);
+  const lastRead = useRef<{ id: string; question: string; reply: string } | null>(null);
+  useEffect(() => {
+    if (question && typeof replyId === "string")
+      lastRead.current = { id: replyId, question: question[1], reply: displayReply };
+  }, [replyId, question, displayReply]);
+  const expired = pinnedIndex === -1 && pinned?.id === lastRead.current?.id ? lastRead.current : null;
   useEffect(() => { replyDialog.current?.close(); }, [replyId, active, session?.id]);
   const done = selected !== null && answered.includes(selected);
-  const candidates = filter === "优先" ? priority : pending;
-  const next =
-    (w
-      ? priority.find(
-          (i) =>
-            i !== selected && w.messages[i].payload.group !== record?.group,
-        )
-      : undefined) ??
-    candidates.find((i) => i > (selected ?? -1)) ??
-    candidates.find((i) => i !== selected);
+  const candidates = visible(filter === "优先" ? "优先" : "待回答");
+  const next = visible("优先").find(i => i !== selected && (!record?.group || w?.messages[i].payload.group !== record.group)) ??
+    candidates.find(i => i > (selected ?? -1)) ?? candidates.find(i => i !== selected);
   const speech = w?.data.events.filter((e) => e.kind === "speech").at(-1);
   const mayHaveAnswered = !!(
     speech &&
@@ -346,26 +396,26 @@ export function Live({
       !(await w.act("answer", {
         event: w.messages[selected].event_id,
         answered: !done,
-        together: !done && (record?.count ?? 0) > 1,
+        together: !viewer && !done && (record?.count ?? 0) > 1,
       }))
     )
       return;
     if (done) {
-      const remaining = answered.filter((id) => id !== selected);
-      mark(remaining);
-      if (filter === "已回答") choose(remaining[0] ?? null);
+      if (!w) setDemoMarks(marks => ({ ...marks, [selected]: false }));
+      if (filter === "已回答") choose(visible("已回答").find(i => i !== selected) ?? null);
     } else {
-      mark([...answered, selected]);
+      if (!w) setDemoMarks(marks => ({ ...marks, [selected]: true }));
       if (next !== undefined) choose(next);
       else if (filter === "待回答" || filter === "优先") choose(null);
     }
   }
-  return (
-    <>
+  const sessionHeading = (
       <div className="heading">
         {w && session ? (
           <>
-            <h2>{session.title}</h2>
+            <span className="session-title" title={session.title}>{session.title}</span>
+            <span className="live-dot"><i />{session.ended ? "已结束" : session.mode === "demo" ? "模拟中" : "直播中"}</span>
+            <SessionDuration started={session.started} ended={session.ended} />
             {session.mode === "demo" && (
               <Button
                 variant="secondary"
@@ -382,10 +432,10 @@ export function Live({
             <h2>{title}</h2>
             <span className="live-dot">
               <i />
-              直播中
+              模拟直播
             </span>
             <time>
-              {last.minute === 24 ? "00:24:18" : "00:" + last.minute + ":00"}
+              {new Date(feed.elapsed * 1000).toISOString().slice(11, 19)}
             </time>
             <Button variant="secondary" size="small" onClick={play}>
               {feed.running
@@ -395,7 +445,7 @@ export function Live({
                   : "重新回放"}
             </Button>
             {feed.state !== "未开始" && (
-              <small role="status">{captureName} · {feed.state}</small>
+              <small role="status">样例弹幕 · {feed.state}</small>
             )}
           </>
         )}
@@ -406,7 +456,7 @@ export function Live({
             key={session?.id ?? demoSeed}
             seed={session?.id ?? demoSeed}
             active={active}
-            closing={stage === stages.length - 1}
+            closing={w ? stage === stages.length - 1 : feed.finalStage}
             busy={w?.busy}
             onEnd={w && session ? async () => {
               const ok = await w.act("end");
@@ -417,6 +467,10 @@ export function Live({
           {review && <Button variant="secondary" trailingIcon={RiArrowRightLine} onClick={review}>查看复盘</Button>}
         </div>
       </div>
+  );
+  return (
+    <>
+      {active && (headerSlot ? createPortal(sessionHeading, headerSlot) : sessionHeading)}
       {active && statusRow}
       <PanePicker value={pane} onChange={setPane} />
       <div className="live-grid" data-pane={pane}>
@@ -437,6 +491,7 @@ export function Live({
                 added={() => {
                   filterBy("全部");
                   setCategory("");
+                  setViewer("");
                   choose(questions.length);
                 }}
               />
@@ -445,14 +500,23 @@ export function Live({
             )}
           </div>
           <div className={chatStyles.filters}>
-            <ChatFilter value={filter} onChange={switchGroup} pending={visible("待回答").length}
-              priority={w ? visible("优先").length : undefined} />
-            <label className={chatStyles.category}>问题分类
-              <select value={category} onChange={e => switchGroup(filter, e.target.value)}>
+            <div className="audience-filters">
+              <label title="按本场观众昵称筛选"><RiUserLine size={15} aria-hidden />
+                <select aria-label="观众昵称" value={viewer} onChange={e => switchGroup(filter, category, e.target.value)}>
+                  <option value="">全部观众</option>
+                  {viewer && !viewers.has(viewer) && <option value={viewer}>{viewer}（0）</option>}
+                  {Array.from(viewers, ([name, count]) => <option key={name} value={name}>{name}（{count}）</option>)}
+                </select>
+              </label>
+              <label><RiEqualizerLine size={15} aria-hidden /><select aria-label="问题分类" value={category}
+                onChange={e => switchGroup(filter, e.target.value)}>
                 <option value="">全部分类</option>
                 {categories.map(tag => <option key={tag} value={tag}>{tag}</option>)}
-              </select>
-            </label>
+              </select></label>
+            </div>
+            <ChatFilter value={filter} onChange={switchGroup} pending={visible("待回答").length}
+              priority={w ? visible("优先").length : undefined} />
+
           </div>
           {w && session?.mode === "demo" && (
             <form
@@ -472,6 +536,7 @@ export function Live({
                   ).value = "";
                   filterBy("全部");
                   setCategory("");
+                  setViewer("");
                   choose(Math.min(w.messages.length, 499));
                 }
               }}
@@ -493,7 +558,7 @@ export function Live({
               </Button>
             </form>
           )}
-          <LiveChatFeed key={session?.id} w={w} showAll={filter === "全部" && !category}
+          <LiveChatFeed key={JSON.stringify([session?.id ?? demoSeed, filter, category, viewer])} w={w} showAll={filter === "全部" && !category && !viewer}
             byPriority={filter === "优先"} indices={ids}
             empty={category ? `暂无「${category}」分类下的${filter === "全部" ? "消息" : filter + "消息"}`
               : session?.mode === "dyhub" && filter === "全部"
@@ -503,7 +568,7 @@ export function Live({
               const [name, text, kind, time] = questions[i];
               const payload = w?.messages[i].payload;
               const scene = payload?.scene;
-              const negative = scene === "负面反馈";
+              const negative = (scene ?? kind) === "负面反馈";
               const isAnswered = answered.includes(i);
               return (
                 <button
@@ -512,7 +577,7 @@ export function Live({
                   data-negative={negative || undefined}
                   data-handled={isAnswered || payload?.ignored || undefined}
                   aria-pressed={selected === i}
-                  onClick={() => {choose(i);setManualPick(n=>n+1);setPane("reply");}}
+                  onClick={() => { choose(i); setTab("assist"); setPane("reply"); }}
                 >
                   <ChatAvatar nickname={name || ""} avatarUrl={payload?.avatarUrl} />
                   <span className="content">
@@ -537,10 +602,18 @@ export function Live({
           </LiveChatFeed>
         </section>
         <div className="focus-stack">
-          <ReplyPanel openAssistant={openAssistant} alert={active && alertPerch}
-            controls={w && session?.mode === "dyhub" && !session.ended ? <AutoReply w={w} /> : null}>
-          <LivePrompter w={w} active={active} select={choose} manualPick={manualPick} hasCurrentReply={!!question && !done}>
-            {question ? (
+          <ReplyPanel tab={tab} switchTab={setTab} openAssistant={openAssistant} alert={active && alertPerch}
+            controls={w && session?.mode === "dyhub" && !session.ended && <div className="assist-settings">
+              <button type="button" aria-haspopup="dialog" onClick={() => replySettings.current?.showModal()}>
+                <RiEqualizerLine size={15} />自动回复设置
+              </button>
+              <dialog className="kb-dialog" ref={replySettings} aria-label="自动回复设置">
+                <header className="kb-dialog-head"><h2>自动回复设置</h2>
+                  <Button variant="ghost" onClick={() => replySettings.current?.close()}>关闭</Button></header>
+                <div className="kb-dialog-body"><AutoReply w={w} /></div>
+              </dialog>
+            </div>}>
+          {tab === "topics" ? <LiveTopics w={w} active={active} topic={w ? stages[stage]?.[3] ?? "暂无本环节提问" : feed.topic} /> : (question ? (
               <>
                 <div
                   className="quoted reply-preview"
@@ -548,7 +621,7 @@ export function Live({
                 >
                   <div className="row">
                     <ChatAvatar nickname={question[0]} avatarUrl={record?.avatarUrl} />
-                    {question[0]}
+                    <strong>{question[0]}</strong><time>{question[3]}</time>
                     <em
                       data-kind={question[2]}
                       data-negative={record?.scene === "负面反馈" || undefined}
@@ -576,7 +649,31 @@ export function Live({
                     )
                   )}
                 </div>
-                <ReplyReader key={replyId} text={spoken} />
+                <div className="assist-answer">
+                  <h3>{tab === "voice" ? <RiChatVoiceLine /> : <RiMessage3Line />}
+                    {tab === "voice" ? "主播口播建议" : "助手回复建议"}</h3>
+                  <ReplyReader key={replyId} text={displayReply || "正在等待回复建议"} />
+                  <div className="assist-actions">
+                    <Button leadingIcon={RiFileCopyLine} variant="secondary" size="small" disabled={!displayReply}
+                      onClick={async () => {
+                        try { await navigator.clipboard.writeText(displayReply); setCopied("已复制"); }
+                        catch { setCopied("请选中文字复制"); }
+                      }}>{copied || "复制"}</Button>
+                    {record && session?.mode === "dyhub" && !session.ended && selected !== null && w?.messages[selected]?.source === "dyhub" &&
+                      <Button size="small" aria-haspopup="dialog" onClick={() => replyDialog.current?.showModal()}>
+                        {w.messages[selected].delivery ? "查看发送状态" : "编辑公屏回复"}
+                      </Button>}
+                  </div>
+                </div>
+                {tab === "assist" && <div className="assist-followup">
+                  <h3><RiChatVoiceLine />主播口播建议</h3>
+                  <p>{spoken && spoken !== displayReply ? spoken : record?.followup ||
+                    (record?.missing?.length ? "回答前先核实：" + record.missing.join("、") :
+                      question[2] === "预约" ? "先和观众确认到店日期、时间和人数，再核对可预约的位置。" :
+                      question[2] === "套餐" || question[2] === "购买意向" ? "可以把套餐清单拿到镜头前，逐项说明份量和适用人数。" :
+                      question[2] === "互动" ? "回应观众刚提到的细节，再邀请对方说说想看什么。" :
+                      "先回应观众问到的细节。涉及价格、余位或营业时间时，核实后再给答复。")}</p>
+                </div>}
                 <dialog className="kb-dialog reply-dialog" ref={replyDialog} aria-label="回复详情">
                   <header className="kb-dialog-head row">
                     <h2>回复详情</h2>
@@ -593,7 +690,7 @@ export function Live({
                   !session.ended &&
                   selected !== null &&
                   w.messages[selected]?.source === "dyhub" && (
-                    <DesktopReply suggestion={spoken}
+                    <DesktopReply suggestion={displayReply}
                       key={w.messages[selected].event_id}
                       w={w}
                       event={w.messages[selected]}
@@ -739,11 +836,7 @@ export function Live({
                     <small>
                       {w
                         ? (record?.reference ?? "规则建议 · 请主播核实")
-                        : selected !== null && selected >= sample.length
-                          ? "模拟弹幕 · 规则建议，请核实"
-                          : selected === 0
-                            ? "预约规则 · 具体余位待核实"
-                            : "演示话术 · 请核对实际情况"}
+                        : "模拟话术 · 阿富哥椰奶鸡样例"}
                     </small>
                   )}
                   {w && record?.material && (
@@ -763,7 +856,7 @@ export function Live({
                       >
                         {done
                           ? "撤销已回答"
-                          : (record?.count ?? 0) > 1
+                          : !viewer && (record?.count ?? 0) > 1
                             ? "整组已回答"
                             : next === undefined
                               ? "标记已回答"
@@ -777,29 +870,33 @@ export function Live({
                     )}
                     <Button variant="secondary" size="small" aria-haspopup="dialog"
                       onClick={() => replyDialog.current?.showModal()}>
-                      {record && session?.mode === "dyhub" && !session.ended
-                        ? selected !== null && w?.messages[selected]?.delivery === "submitted" ? "已提交 · 详情" : "公屏回复与详情"
-                        : "回复详情"}
+                      回复详情
                     </Button>
                   </div>
                 </div>
               </>
+            ) : expired ? (
+              <div className="assist-answer"><h3>已移出本场消息窗口</h3><p>{expired.question}</p>
+                <ReplyReader text={expired.reply} /></div>
             ) : (
               <p>
                 {w && !questions.length
                   ? "收到本场第一条咨询后，这里会显示回复建议。"
                   : "请从弹幕列表选择一条咨询。"}
               </p>
-            )}
-          </LivePrompter>
+            ))}
           </ReplyPanel>
         </div>
         <aside className="tools">
           <TrafficCard points={points} answered={answeredQuestions.length} pending={pending.length}>
-            {advice && <details className="traffic-details"><summary>流量诊断</summary>
-              <p>{advice.action}</p><small>{advice.fact} · {advice.queue}</small>
-              <p>规则分析 · 低置信度　{advice.guess}</p>
-            </details>}
+            {advice && <><button type="button" className="live-diagnosis" aria-haspopup="dialog"
+              onClick={() => diagnostics.current?.showModal()}>查看流量诊断 ↗</button>
+              <dialog className="kb-dialog" ref={diagnostics} aria-label="流量诊断">
+                <header className="kb-dialog-head"><h2>流量诊断</h2>
+                  <Button variant="ghost" onClick={() => diagnostics.current?.close()}>关闭</Button></header>
+                <div className="kb-dialog-body"><p>{advice.action}</p><small>{advice.fact} · {advice.queue}</small>
+                  <p>规则分析 · 低置信度　{advice.guess}</p></div>
+              </dialog></>}
           </TrafficCard>
           {active && <LiveWeather />}
         </aside>
